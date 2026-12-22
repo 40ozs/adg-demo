@@ -107,6 +107,7 @@ __all__ = [
     "NotHomogeneous",
     "QueueEntry",
     "ReviewerProgress",
+    "may_answer",
 ]
 
 logger = logging.getLogger("adg.governance")
@@ -238,6 +239,9 @@ class DriftReport:
     campaign_id: UUID
     compared_at: dt.datetime
     total_items: int
+    offset: int
+    """Where this page starts in the campaign's item order."""
+
     covered: int
     counts: Mapping[str, int]
     """Items by :class:`app.governance.drift.DriftVerdict`, over the part covered."""
@@ -248,7 +252,8 @@ class DriftReport:
 
     @property
     def has_more(self) -> bool:
-        return self.covered < self.total_items
+        # Items after this page, not "not all of it here": a last page is not "more" (B17).
+        return self.offset + self.covered < self.total_items
 
     @property
     def drifted_count(self) -> int:
@@ -913,33 +918,26 @@ class GovernanceService:
         return record
 
     async def _assignment_for(self, item: ReviewItem, actor: Actor) -> ReviewAssignment:
-        """The active assignment that entitles ``actor`` to answer ``item``, or 403.
-
-        Three refusals, worded apart because they send an operator to three different places:
-        nobody was asked, somebody else was asked, or the person asked has been stood down.
-        """
-        if item.assignment_id is None:
-            raise GovernanceForbidden(
-                f"Review item {item.item_id} is assigned to nobody, so no one can decide it. "
-                "A governance administrator must assign a reviewer to its scope first."
-            )
-        assignment = await self._repository.get_assignment(item.assignment_id)
-        if assignment is None:  # pragma: no cover - the foreign key prevents this
-            raise GovernanceForbidden(
-                f"Review item {item.item_id} names an assignment that no longer exists."
-            )
-        if assignment.reviewer_subject != actor.subject:
-            raise GovernanceForbidden(
-                f"Review item {item.item_id} is assigned to another reviewer. An item may be "
-                "answered only by the person it was asked of, so that every decision is "
-                "attributable to somebody who was accountable for it."
-            )
-        if not assignment.is_active:
-            raise GovernanceForbidden(
-                f"Your assignment on campaign {item.campaign_id} was revoked, so you can no "
-                "longer record decisions on it. Decisions you already made stay recorded."
-            )
+        """The active assignment that entitles ``actor`` to answer ``item``, or 403."""
+        assignment = await self._assignment(item)
+        refusal = may_answer(item, assignment, actor.subject)
+        if refusal is not None:
+            raise GovernanceForbidden(refusal)
+        assert assignment is not None  # may_answer refuses a missing one
         return assignment
+
+    async def answer_refusal(self, item: ReviewItem, subject: str) -> str | None:
+        """Why ``subject`` may not answer ``item`` (the decide path's 403), or None.
+
+        The decide path's own check, without raising: an explanation's permitted-action hint
+        (B16) reads it, so the hint and the command cannot disagree about who may answer.
+        """
+        return may_answer(item, await self._assignment(item), subject)
+
+    async def _assignment(self, item: ReviewItem) -> ReviewAssignment | None:
+        if item.assignment_id is None:
+            return None
+        return await self._repository.get_assignment(item.assignment_id)
 
     # ---------------------------------------------------------------------- remediation
 
@@ -1137,6 +1135,7 @@ class GovernanceService:
             campaign_id=campaign_id,
             compared_at=now,
             total_items=page.total if page.total is not None else len(page.items),
+            offset=offset,
             covered=len(page.items),
             counts=counts,
             drifted=tuple(drifted),
@@ -1498,3 +1497,30 @@ def _verification_explanation(
         "past the baseline instant. The decisions remain attributable; what can no longer "
         "be shown is that they were made against the state the estate actually held."
     )
+
+
+def may_answer(item: ReviewItem, assignment: ReviewAssignment | None, subject: str) -> str | None:
+    """Why ``subject`` may not answer ``item``, or None when the assignment entitles them.
+
+    Three refusals, worded apart because they send an operator to three different places:
+    nobody was asked, somebody else was asked, or the person asked has been stood down.
+    """
+    if item.assignment_id is None:
+        return (
+            f"Review item {item.item_id} is assigned to nobody, so no one can decide it. "
+            "A governance administrator must assign a reviewer to its scope first."
+        )
+    if assignment is None:  # pragma: no cover - the foreign key prevents this
+        return f"Review item {item.item_id} names an assignment that no longer exists."
+    if assignment.reviewer_subject != subject:
+        return (
+            f"Review item {item.item_id} is assigned to another reviewer. An item may be "
+            "answered only by the person it was asked of, so that every decision is "
+            "attributable to somebody who was accountable for it."
+        )
+    if not assignment.is_active:
+        return (
+            f"Your assignment on campaign {item.campaign_id} was revoked, so you can no "
+            "longer record decisions on it. Decisions you already made stay recorded."
+        )
+    return None

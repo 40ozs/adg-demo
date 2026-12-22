@@ -18,6 +18,7 @@ import {
   DemoCoverageAndRecovery,
   DemoGuide,
   DemoInvestigationList,
+  DemoPolicySummary,
   DemoScenarioList,
   WALKTHROUGH,
 } from "@/components/DemoGuide";
@@ -49,7 +50,11 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
-vi.mock("@/lib/api/adg", () => ({ fetchRuntime: vi.fn(), fetchDemoOverview: vi.fn() }));
+vi.mock("@/lib/api/adg", () => ({
+  fetchRuntime: vi.fn(),
+  fetchDemoOverview: vi.fn(),
+  fetchDemoScenarios: vi.fn(),
+}));
 
 const MOVER = "S-1-5-21-3949361974-1583827165-633756269-1243";
 const SALES_OPS = "S-1-5-21-3949361974-1583827165-633756269-1437";
@@ -248,6 +253,40 @@ describe("the guide", () => {
   });
 });
 
+describe("the policy summary (OD-8 disclosure)", () => {
+  const unavailable = {
+    method: "POST",
+    path: "/api/v1/simulations",
+    operation: "store a simulation",
+    treatment: "unavailable" as const,
+    reason: "This public demo is read-only (LIVE_READ_ONLY): nothing a visitor does is stored.",
+  };
+  const supported = {
+    method: "POST",
+    path: "/api/v1/simulations/preview",
+    operation: "preview a simulation",
+    treatment: "supported" as const,
+    reason: "Computed, never stored.",
+  };
+
+  it("says why each unavailable operation is unavailable, in the API's words", () => {
+    render(<DemoPolicySummary policy={[unavailable, supported]} />);
+
+    const item = screen.getByText(/store a simulation/).closest("li");
+    expect(item).toHaveTextContent(
+      "store a simulation POST /api/v1/simulations — This public demo is read-only (LIVE_READ_ONLY)",
+    );
+  });
+
+  it("adds nothing to an available operation", () => {
+    render(<DemoPolicySummary policy={[unavailable, supported]} />);
+
+    const item = screen.getByText(/preview a simulation/).closest("li");
+    expect(item?.textContent).toBe("preview a simulation POST /api/v1/simulations/preview");
+    expect(screen.queryByText(/Computed, never stored/)).toBeNull();
+  });
+});
+
 describe("the page", () => {
   const demo: RuntimeInfo = {
     runtime_mode: "demo",
@@ -268,6 +307,10 @@ describe("the page", () => {
     } as never);
     vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: demo });
     vi.mocked(adg.fetchDemoOverview).mockResolvedValue({ ok: true, data: overview });
+    vi.mocked(adg.fetchDemoScenarios).mockResolvedValue({
+      ok: false,
+      failure: { kind: "not_found", status: 404, message: "no such route on this server" },
+    });
 
     render(await DemoPage());
 

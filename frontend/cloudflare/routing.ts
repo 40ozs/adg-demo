@@ -17,6 +17,8 @@
  */
 
 import {
+  CLIENT_IP_HEADER,
+  EDGE_SECRET_HEADER,
   ORIGIN_KEY_HEADER,
   type OriginUpstream,
   REQUIRED_RUNTIME_MODE,
@@ -41,10 +43,28 @@ export interface RoutingDependencies {
   log?: (entry: Record<string, unknown>) => void;
 }
 
-function refusal(status: number, detail: string): Response {
+/** C6: the only inbound ids adopted, as in `lib/api/relay.ts` and `backend/app/api/errors.py`. */
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+/** The catalogue's code and constant message (C5) for each status the Worker answers itself. */
+const REFUSALS = {
+  502: { code: "upstream_unreachable", message: "The ADG API could not be reached." },
+  503: { code: "service_unavailable", message: "A dependency this request needs is unavailable." },
+} as const;
+
+/** A validated inbound `X-Request-ID`, else a new one. */
+function requestIdFor(request: Request): string {
+  const inbound = request.headers.get("X-Request-ID") ?? "";
+  return REQUEST_ID_PATTERN.test(inbound) ? inbound : crypto.randomUUID().replaceAll("-", "");
+}
+
+/** B19 (D-25 decision 2, D-29): the C5 envelope, `detail` kept beside it, and the C6 id in both. */
+function refusal(status: keyof typeof REFUSALS, detail: string, requestId: string): Response {
   return Response.json(
-    { detail },
-    { status, headers: { "Cache-Control": "no-store", "X-ADG-Staging": "refused" } },
+    { detail, error: { ...REFUSALS[status], request_id: requestId } },
+    {
+      status,
+      headers: { "Cache-Control": "no-store", "X-ADG-Staging": "refused", "X-Request-ID": requestId },
+    },
   );
 }
 
@@ -54,16 +74,18 @@ export async function routeRequest(request: Request, dependencies: RoutingDepend
   try {
     return await forwardToOrigin(request, dependencies.upstream(), dependencies.fetch);
   } catch (error) {
+    const requestId = requestIdFor(request);
     if (error instanceof StagingConfigurationError) {
-      log({ event: "adg.staging.misconfigured", detail: error.message });
-      return refusal(503, error.message);
+      log({ event: "adg.staging.misconfigured", detail: error.message, request_id: requestId });
+      return refusal(503, error.message, requestId);
     }
     log({
       event: "adg.staging.origin_unavailable",
       path: new URL(request.url).pathname,
       error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      request_id: requestId,
     });
-    return refusal(502, "The ADG demo service did not answer.");
+    return refusal(502, "The ADG demo service did not answer.", requestId);
   }
 }
 
@@ -88,7 +110,7 @@ const HOP_BY_HOP = [
  *
  * Method, path, query, body, cookies and other end-to-end headers go through unchanged; hop-by-hop
  * headers do not. The origin key is always the Worker's: a visitor who sends `X-ADG-Origin-Key`
- * has it replaced. An API answer must carry the API's demo marker. That is the Worker's half of
+ * has it replaced, and so are `X-ADG-Client-IP` (from `CF-Connecting-IP`) and `X-ADG-Edge-Secret`. An API answer must carry the API's demo marker. That is the Worker's half of
  * "this deployment serves Genesee Press only": an API in any other mode, or anything else
  * answering at that address, is a 502, never a page.
  */
@@ -106,6 +128,17 @@ export async function forwardToOrigin(
     }
   }
   headers.set(ORIGIN_KEY_HEADER, upstream.key);
+  // B12F: the visitor's address as Cloudflare saw it, never as the visitor claims it. Any
+  // visitor-sent copy of either header is dropped first, as the origin key is replaced.
+  headers.delete(CLIENT_IP_HEADER);
+  headers.delete(EDGE_SECRET_HEADER);
+  const address = request.headers.get("cf-connecting-ip");
+  if (address) {
+    headers.set(CLIENT_IP_HEADER, address);
+  }
+  if (upstream.edgeSecret) {
+    headers.set(EDGE_SECRET_HEADER, upstream.edgeSecret);
+  }
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const response = await fetchUpstream(
     new Request(`${upstream.origin}${url.pathname}${url.search}`, {

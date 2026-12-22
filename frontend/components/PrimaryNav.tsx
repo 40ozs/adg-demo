@@ -3,6 +3,7 @@
 import type { JSX } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 
 import { NAV_ITEMS, activeNavItem, groupNavItems, visibleNavItems, type NavItem } from "@/lib/nav";
 
@@ -38,10 +39,23 @@ export function PrimaryNav({
   const pathname = usePathname() ?? "/";
   const items = visibleNavItems(capabilities, source);
   const current = activeNavItem(pathname, items);
+  // Below 1024px the list is collapsed behind a Menu button; CSS ignores `open` at >=1024px.
+  // Remember the path the menu was opened on: navigating elsewhere closes it without an effect.
+  const [openedOn, setOpenedOn] = useState<string | null>(null);
+  const open = openedOn === pathname;
 
   return (
-    <nav className="shell-nav" aria-label="Primary">
-      <ul>
+    <nav className="shell-nav" aria-label="Primary" data-open={open ? "true" : "false"}>
+      <button
+        type="button"
+        className="nav-toggle"
+        aria-expanded={open}
+        aria-controls="primary-nav-list"
+        onClick={() => setOpenedOn(open ? null : pathname)}
+      >
+        Menu{current ? <span className="muted"> · {current.label}</span> : null}
+      </button>
+      <ul id="primary-nav-list">
         {groupNavItems(items).map((group) => (
           <li key={group.id} className="nav-group">
             <span className="nav-group-label" id={`nav-group-${group.id}`}>

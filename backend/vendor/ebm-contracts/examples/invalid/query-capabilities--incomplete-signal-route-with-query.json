@@ -1,0 +1,56 @@
+{
+  "contract": "ebm.query/1",
+  "paging": {
+    "style": "keyset",
+    "limit_default": 50,
+    "limit_max": 200,
+    "cursor_binding": [
+      "session",
+      "caller",
+      "role_set",
+      "sort",
+      "snapshot"
+    ],
+    "total": "absent"
+  },
+  "unknown_names": "refused",
+  "filters": [
+    {
+      "name": "status",
+      "values": "closed",
+      "repeatable": false,
+      "restricted": false
+    }
+  ],
+  "sort": {
+    "param": "sort",
+    "direction": {
+      "param": "order"
+    },
+    "keys": [
+      "display_name",
+      "status"
+    ],
+    "default": "display_name",
+    "tiebreak": "id",
+    "nulls": "last"
+  },
+  "search": {
+    "param": "q",
+    "fields": [
+      "display_name"
+    ],
+    "match": "prefix",
+    "normalization": "NFKC case-fold collation key",
+    "min_length": 1,
+    "max_length": 200,
+    "visible_fields_only": true,
+    "screening": null,
+    "cap": null
+  },
+  "incomplete_signals": [
+    {
+      "route": "/api/v1/ingestion-runs/latest?x=1"
+    }
+  ]
+}

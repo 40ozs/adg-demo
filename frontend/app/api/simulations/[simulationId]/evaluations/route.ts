@@ -10,30 +10,31 @@
  * Still nothing is applied. The row written is ADG's own record of an answer.
  */
 
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
+
+import { REQUEST_ID_HEADER, refusal, relayData, relayFailure, requestIdFor } from "@/lib/api/relay";
 
 import { evaluateSimulation } from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
+import { crossSiteRefusal, isSameOrigin } from "@/lib/auth/origin";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ simulationId: string }> },
 ): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  if (!isSameOrigin(request)) {
+    return crossSiteRefusal(requestId);
+  }
   const session = await currentSession();
   if (session === null) {
-    return NextResponse.json(
-      { detail: "Your session has ended. Sign in again to continue." },
-      { status: 401 },
-    );
+    return refusal(401, "unauthenticated", "Your session has ended. Sign in again to continue.", requestId);
   }
   const { simulationId } = await context.params;
-  const result = await evaluateSimulation(session.accessToken, simulationId);
+  const result = await evaluateSimulation(session.accessToken, simulationId, { [REQUEST_ID_HEADER]: requestId });
 
   if (result.ok) {
-    return NextResponse.json(result.data, { status: 201 });
+    return relayData(result.data, requestId, { status: 201, upstreamId: result.requestId });
   }
-  return NextResponse.json(
-    { detail: result.failure.detail ?? result.failure.message },
-    { status: result.failure.status ?? 502 },
-  );
+  return relayFailure(result.failure, requestId);
 }

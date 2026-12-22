@@ -21,7 +21,7 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import { pathToFileURL } from "node:url";
@@ -99,12 +99,26 @@ export function keyMatches(supplied: string | string[] | undefined, expectedDige
   return typeof supplied === "string" && timingSafeEqual(sha256(supplied), expectedDigest);
 }
 
+/**
+ * The gate's own refusals carry what the API's do (ebm-contracts C5/C6, as
+ * `backend/app/api/errors.py` and `backend/app/origin_gate.py`): `detail` unchanged, an
+ * `error` member, and an `X-Request-ID` that the body repeats. Codes follow the API's status
+ * map, whose fallback for a status outside its catalogue is `http_<status>`.
+ */
+export const REFUSAL_CODES: Readonly<Record<number, { code: string; message: string }>> = {
+  403: { code: "forbidden", message: "The caller is not permitted to do this." },
+};
+const UNCATALOGUED_MESSAGE = "The request could not be completed.";
+
 function refuse(response: http.ServerResponse, status: number, detail: string): void {
-  const body = JSON.stringify({ detail });
+  const requestId = randomUUID().replaceAll("-", "");
+  const { code, message } = REFUSAL_CODES[status] ?? { code: `http_${status}`, message: UNCATALOGUED_MESSAGE };
+  const body = JSON.stringify({ detail, error: { code, message, request_id: requestId } });
   response.writeHead(status, {
     "Content-Type": "application/json",
     "Content-Length": Buffer.byteLength(body),
     "Cache-Control": "no-store",
+    "X-Request-ID": requestId,
   });
   response.end(body);
 }

@@ -41,9 +41,17 @@ export interface ApiFailure {
   message: string;
   /** The API's own detail, when it sent one worth showing.  */
   detail?: string;
+  /** The envelope's `error.code` (C5), when the API sent an envelope. */
+  code?: string;
+  /** The request id the API answered with (C6): the envelope's, else its header. */
+  requestId?: string;
+  /** The API's envelope as it was sent, for a relay to pass through unchanged. */
+  envelope?: string;
 }
 
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; failure: ApiFailure };
+export type ApiResult<T> =
+  | { ok: true; data: T; requestId?: string }
+  | { ok: false; failure: ApiFailure };
 
 export interface RequestOptions {
   /** The session's access token, or null for an unauthenticated call such as /auth/config. */
@@ -60,6 +68,8 @@ export interface RequestOptions {
   /** Milliseconds. A hung API must not hang the page. */
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Extra request headers (B12F: the edge's client identity on a sign-in). */
+  headers?: Record<string, string>;
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -81,7 +91,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
   }
 
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { ...options.headers, Accept: "application/json" };
   if (options.token) {
     headers.Authorization = `Bearer ${options.token}`;
   }
@@ -126,7 +136,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   if (response.ok) {
     try {
-      return { ok: true, data: (await response.json()) as T };
+      const requestId = response.headers.get("X-Request-ID") ?? undefined;
+      return { ok: true, data: (await response.json()) as T, requestId };
     } catch (error) {
       return {
         ok: false,
@@ -154,54 +165,74 @@ function isTimeout(error: unknown): boolean {
 }
 
 async function describeFailure(response: Response): Promise<ApiFailure> {
-  const detail = await readDetail(response);
+  const { detail, code, requestId, envelope } = await readBody(response);
+  const failure = (kind: FailureKind, message: string): ApiFailure => ({
+    kind,
+    status: response.status,
+    message,
+    detail,
+    ...(code === undefined ? {} : { code }),
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(envelope === undefined ? {} : { envelope }),
+  });
 
   switch (response.status) {
     case 401:
-      return {
-        kind: "unauthenticated",
-        status: 401,
-        message: "Your session has ended. Sign in again to continue.",
-        detail,
-      };
+      return failure("unauthenticated", "Your session has ended. Sign in again to continue.");
     case 403:
       // The API's own message names the missing capability and the roles held, which is
       // exactly what the person needs to forward to an administrator.
-      return {
-        kind: "forbidden",
-        status: 403,
-        message: detail ?? "Your account does not have access to this.",
-        detail,
-      };
+      return failure("forbidden", detail ?? "Your account does not have access to this.");
     case 404:
-      return {
-        kind: "not_found",
-        status: 404,
-        message: "ADG holds nothing under that identifier.",
-        detail,
-      };
+      return failure("not_found", "ADG holds nothing under that identifier.");
     case 422:
-      return {
-        kind: "invalid_request",
-        status: 422,
-        message: detail ?? "That request could not be understood.",
-        detail,
-      };
+      return failure("invalid_request", detail ?? "That request could not be understood.");
     case 503:
-      return {
-        kind: "unreachable",
-        status: 503,
-        message: "The ADG API is running but cannot reach its database.",
-        detail,
-      };
+      // C18: the API's own deadline stopped the request. Not an outage: the same request may
+      // answer later, and a write it carried may or may not have been made.
+      return code === "query_timeout"
+        ? failure("timeout", "The ADG API stopped this request because it took too long.")
+        : failure("unreachable", "The ADG API is running but cannot reach its database.");
     default:
-      return {
-        kind: response.status >= 500 ? "server_error" : "invalid_request",
-        status: response.status,
-        message: `The ADG API returned ${response.status}.`,
-        detail,
-      };
+      return failure(
+        response.status >= 500 ? "server_error" : "invalid_request",
+        `The ADG API returned ${response.status}.`,
+      );
   }
+}
+
+interface FailureBody {
+  detail?: string;
+  code?: string;
+  requestId?: string;
+  envelope?: string;
+}
+
+/** Everything an error body says: its detail, and its envelope (C5) when it is one. */
+async function readBody(response: Response): Promise<FailureBody> {
+  const header = response.headers.get("X-Request-ID") ?? undefined;
+  let text: string;
+  let body: unknown;
+  try {
+    text = await response.text();
+    body = JSON.parse(text);
+  } catch {
+    return { requestId: header };
+  }
+  const error = typeof body === "object" && body !== null && "error" in body
+    ? (body as { error: unknown }).error
+    : undefined;
+  const isEnvelope =
+    typeof error === "object" &&
+    error !== null &&
+    typeof (error as { code?: unknown }).code === "string" &&
+    typeof (error as { message?: unknown }).message === "string" &&
+    typeof (error as { request_id?: unknown }).request_id === "string";
+  if (!isEnvelope) {
+    return { detail: readDetail(body), requestId: header };
+  }
+  const { code, request_id: requestId } = error as { code: string; request_id: string };
+  return { detail: readDetail(body), code, requestId, envelope: text };
 }
 
 /**
@@ -211,13 +242,7 @@ async function describeFailure(response: Response): Promise<ApiFailure> {
  * and a list for a request-validation error. All three are rendered rather than dropped:
  * these messages are written for the operator and are the most useful thing on the screen.
  */
-async function readDetail(response: Response): Promise<string | undefined> {
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return undefined;
-  }
+function readDetail(body: unknown): string | undefined {
   if (typeof body !== "object" || body === null || !("detail" in body)) {
     return undefined;
   }

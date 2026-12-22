@@ -7,23 +7,34 @@ process actually imported and executed while a demo application was built and se
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from app import build_info
+from app.api import demo as demo_api
+from app.api.ebm import EVERY_MODE_PATHS, capabilities_document
 from app.api.remediation import ExportDetailView, _demo_safe
 from app.auth.roles import Role
 from app.config import Settings, build_settings
 from app.demo_mode import providers
+from app.demo_mode.datasets import CANONICAL_DATASET
 from app.demo_mode.policy import (
+    LIVE_READ_ONLY_REASON,
     MUTATION_POLICY,
+    NON_PERSISTING,
     SIMULATION_NOTICE,
     Treatment,
     defang_runbook,
+    effective_policy,
 )
 from app.demo_mode.providers import (
     CollectorObservationSource,
@@ -31,7 +42,7 @@ from app.demo_mode.providers import (
     observation_source_for,
 )
 from app.main import DEMO_NOTICE_HEADER, RUNTIME_MODE_HEADER, create_app
-from tests.conftest import StubDatabase
+from tests.conftest import SessionStubDatabase, StubDatabase
 from tests.support.auth import token_for_roles
 
 DEMO_DB = "postgresql+psycopg://adg:pw@localhost:5432/adg_demo"
@@ -288,7 +299,9 @@ class TestTheRuntimeSurface:
         self, production_settings: Settings
     ) -> None:
         paths = create_app(production_settings).openapi()["paths"]
-        assert not [path for path in paths if path.startswith("/api/v1/demo")]
+        demo_paths = {path for path in paths if path.startswith("/api/v1/demo")}
+        # The shared runtime metadata and capability documents answer in every mode (B01 C1/C2).
+        assert demo_paths == EVERY_MODE_PATHS
 
     async def test_no_route_changes_the_mode(self, demo_settings: Settings) -> None:
         """There is no switch: the runtime surface is read-only and no path names a switch."""
@@ -298,6 +311,172 @@ class TestTheRuntimeSurface:
             assert set(paths["/runtime"]) == {"get"}
             for path in paths:
                 assert not switch_words & set(path.strip("/").split("/")), path
+
+
+SOURCE = "1" * 40
+HOSTED_DEV_AUTH_USERS = (
+    "viewer:viewer:Demo Viewer,planner:remediation_planner:Demo Remediation Planner"
+)
+
+
+class CountingExplodingDatabase(StubDatabase):
+    """Counts every session opened, and fails it: a refused write must open none."""
+
+    def __init__(self) -> None:
+        super().__init__(_ok())
+        self.opened = 0
+
+    def session(self) -> Any:
+        self.opened += 1
+        raise AssertionError("a database session was opened for a refused write")
+
+
+@pytest.fixture
+def release_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    """A deployment of an exported release (LIVE_READ_ONLY), built from the record's commit."""
+    monkeypatch.setattr(build_info, "source_revision", lambda: SOURCE)
+    record = tmp_path / "demo-release.json"
+    record.write_text(
+        json.dumps(
+            {
+                "schema": "genesee-press-demo-release/1",
+                "application": "adg",
+                "release_id": "adg-demo-2026.12.02-1",
+                "application_upstream_sha": SOURCE,
+                "exporter": {"repository": "40ozs/synthetic-enterprise", "tool_sha256": "a" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return build_settings(
+        environment="test",
+        log_format="text",
+        runtime_mode="demo",
+        database_url=DEMO_DB,
+        demo_dataset=CANONICAL_DATASET,
+        demo_release_record=str(record),
+        dev_auth_users=HOSTED_DEV_AUTH_USERS,
+    )
+
+
+def _concrete(template: str) -> str:
+    return re.sub(r"\{[a-z_]+\}", "00000000-0000-0000-0000-000000000001", template)
+
+
+PERSISTING = sorted(set(MUTATION_POLICY) - NON_PERSISTING)
+
+
+class TestLiveReadOnly:
+    """B12F T8: on a release no visitor-reachable route writes demo data."""
+
+    @pytest.mark.parametrize("who", ["anonymous", "viewer", "planner"])
+    @pytest.mark.parametrize("route", PERSISTING, ids=[f"{m} {p}" for m, p in PERSISTING])
+    async def test_every_persisting_write_is_refused_on_a_release(
+        self, release_settings: Settings, route: tuple[str, str], who: str
+    ) -> None:
+        roles = {"anonymous": (), "viewer": (Role.VIEWER,), "planner": (Role.REMEDIATION_PLANNER,)}
+        headers = (
+            {"Authorization": f"Bearer {token_for_roles(release_settings, *roles[who])}"}
+            if roles[who]
+            else {}
+        )
+        app = create_app(release_settings)
+        database = CountingExplodingDatabase()
+        app.state.database = database
+        method, template = route
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+            headers=headers,
+        ) as client:
+            response = await client.request(method, _concrete(template), json={})
+
+        assert response.status_code == 403, response.text
+        body = response.json()
+        assert body["status"] == "demo_only"
+        assert body["error"]["code"] == "demo_only"
+        assert body["operation"] == MUTATION_POLICY[route].operation
+        if MUTATION_POLICY[route].treatment is not Treatment.UNAVAILABLE:
+            assert LIVE_READ_ONLY_REASON in body["detail"]
+        assert database.opened == 0
+
+    async def test_preview_sign_in_and_sign_out_remain_on_a_release(
+        self, release_settings: Settings
+    ) -> None:
+        app = create_app(release_settings)
+        app.state.database = SessionStubDatabase()
+        planner = token_for_roles(release_settings, Role.REMEDIATION_PLANNER)
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+        ) as client:
+            login = await client.post("/auth/dev/login", json={"username": "viewer"})
+            bearer = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            logout = await client.post("/auth/dev/logout", headers=bearer)
+            # An empty body is a validation error: the guard let the request through.
+            preview = await client.post(
+                "/api/v1/simulations/preview",
+                json={},
+                headers={"Authorization": f"Bearer {planner}"},
+            )
+
+        assert (login.status_code, logout.status_code) == (200, 200)
+        assert preview.status_code == 422
+
+    async def test_a_checkout_demo_keeps_every_write(self, demo_settings: Settings) -> None:
+        assert effective_policy(demo_settings) is MUTATION_POLICY
+        app = create_app(demo_settings)
+        app.state.database = CountingExplodingDatabase()
+        planner = token_for_roles(demo_settings, Role.REMEDIATION_PLANNER)
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://testserver",
+            headers={"Authorization": f"Bearer {planner}"},
+        ) as client:
+            store = await client.post("/api/v1/simulations", json={})
+            plan = await client.post("/api/v1/remediation", json={})
+
+        assert store.status_code != 403 and plan.status_code != 403
+
+    def test_the_non_persisting_set_is_a_subset_of_the_policy(self) -> None:
+        assert set(MUTATION_POLICY) >= NON_PERSISTING
+        assert {MUTATION_POLICY[key].treatment for key in NON_PERSISTING} == {Treatment.SUPPORTED}
+
+    async def test_the_demo_overview_and_c2_and_the_guard_agree(
+        self, release_settings: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        policy = effective_policy(release_settings)
+        refused = {key for key, entry in policy.items() if entry.treatment is Treatment.UNAVAILABLE}
+        assert refused == set(PERSISTING)
+
+        c2 = {
+            (c["operations"][0]["method"], c["operations"][0]["path"]): c["native_class"]
+            for c in capabilities_document(release_settings)["capabilities"]
+        }
+        assert c2 == {key: entry.treatment.value for key, entry in policy.items()}
+
+        class Engine:
+            @asynccontextmanager
+            async def connect(self) -> AsyncIterator[None]:
+                yield None
+
+        async def no_generations(*_: object) -> list[Any]:
+            return []
+
+        monkeypatch.setattr(demo_api, "generation_states", no_generations)
+        app = create_app(release_settings)
+        database = StubDatabase(_ok())
+        database.engine = Engine()  # type: ignore[attr-defined]
+        app.state.database = database
+        viewer = token_for_roles(release_settings, Role.VIEWER)
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+            headers={"Authorization": f"Bearer {viewer}"},
+        ) as client:
+            overview = (await client.get("/api/v1/demo")).json()
+        listed = {(p["method"], p["path"]): p["treatment"] for p in overview["mutation_policy"]}
+        assert listed == c2
 
 
 class TestTheRunbookIsInert:

@@ -20,13 +20,15 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.deps import Session
+from app.api.deps import MachineSession, Session
+from app.api.ebm_views import scan_run_operation
 from app.api.pagination import (
     MAX_LIMIT,
     PageInfo,
@@ -40,7 +42,7 @@ from app.contracts.v1 import ObservationBatch, ScanRunCompletion, ScanRunStart
 from app.domain import Checkpoint, CollectorKind, ReconciliationDrift, ScanStatus
 from app.ingestion.checkpoints import CheckpointAdvance
 from app.ingestion.service import IngestionService, RunSummary
-from app.services.alerts import PostRunOutcome, evaluate_run_after_commit
+from app.services.alerts import PostRunOutcome, evaluate_run_after_commit, failure_code
 
 logger = logging.getLogger("adg.api.ingestion")
 
@@ -170,6 +172,16 @@ class ScanRunCompletedResponse(BaseModel):
     already_completed: bool
     reconciled_scopes: int
     downgrade_reason: str | None = None
+    post_run_failed: Literal["query_timeout", "error"] | None = Field(
+        default=None,
+        description=(
+            "Set when the risk and alert pass after the commit did not finish (query_timeout: "
+            "a statement passed the machine ceiling). The run is recorded; the findings and "
+            "alerts it would have raised were not, until the next risk evaluation. Also set "
+            "when only watch detection failed: the finding alerts were raised, the run's watch "
+            "alerts were not."
+        ),
+    )
     drift: list[ReconciliationDriftView] = Field(
         default_factory=list,
         description=(
@@ -248,7 +260,7 @@ class ScanRunView(BaseModel):
 )
 async def start_scan_run(
     start: ScanRunStart,
-    session: Session,
+    session: MachineSession,
     response: Response,
     principal: IngestPrincipal,
 ) -> ScanRunStartedResponse:
@@ -285,7 +297,7 @@ async def start_scan_run(
 async def submit_batch(
     run_id: RunIdPath,
     batch: ObservationBatch,
-    session: Session,
+    session: MachineSession,
     principal: IngestPrincipal,
 ) -> BatchAcceptedResponse:
     if UUID(batch.run_id) != run_id:
@@ -350,7 +362,7 @@ async def submit_batch(
 async def complete_scan_run(
     run_id: RunIdPath,
     completion: ScanRunCompletion,
-    session: Session,
+    session: MachineSession,
     principal: IngestPrincipal,
     request: Request,
 ) -> ScanRunCompletedResponse:
@@ -389,6 +401,7 @@ async def complete_scan_run(
         already_completed=outcome.already_completed,
         reconciled_scopes=outcome.reconciled_scopes,
         downgrade_reason=outcome.downgrade_reason,
+        post_run_failed=post_run.failure_code,
         drift=[_drift_view(item) for item in outcome.drift],
         checkpoint=_advance_view(outcome.checkpoint),
     )
@@ -396,7 +409,7 @@ async def complete_scan_run(
 
 async def _post_run(
     request: Request,
-    session: Session,
+    session: MachineSession,
     run_id: UUID,
     completion: ScanRunCompletion,
 ) -> PostRunOutcome:
@@ -421,7 +434,7 @@ async def _post_run(
         )
     except Exception as error:
         logger.exception("ingestion.run.post_run_failed", extra={"run_id": str(run_id)})
-        return PostRunOutcome(ran=True, failed=str(error))
+        return PostRunOutcome(ran=True, failed=str(error), failure_code=failure_code(error))
 
 
 @router.get(
@@ -468,6 +481,35 @@ async def get_scan_run(run_id: RunIdPath, session: Session) -> ScanRunView:
         baseline=_checkpoint_view(snapshot.baseline),
         result_checkpoint=_checkpoint_view(snapshot.result_checkpoint),
         drift=[_drift_view(item) for item in snapshot.drift],
+    )
+
+
+@router.get(
+    "/{run_id}/operation",
+    response_model=None,
+    summary="A scan run as an operation (ebm.operation/1)",
+    dependencies=[READ_RUNS],
+    responses={
+        200: {
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/EbmOperationStatus"}}
+            }
+        },
+        404: {"description": "No such run."},
+    },
+)
+async def get_scan_run_operation(run_id: RunIdPath, session: Session) -> JSONResponse:
+    """The same run as ``GET /api/v1/scan-runs/{run_id}``, in the shared operation shape (C10):
+    pending is queued, running is running, partial succeeded with incomplete coverage, failed
+    is failed with ``failure_class: error``, canceled is cancelled. The authorization and the
+    404 are the run's own."""
+    snapshot = await IngestionService(session).get_run(run_id)
+    if snapshot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No scan run {run_id}.")
+    return JSONResponse(
+        scan_run_operation(
+            snapshot.run_id, snapshot.status.value, snapshot.started_at, snapshot.completed_at
+        )
     )
 
 

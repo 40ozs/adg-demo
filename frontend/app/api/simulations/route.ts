@@ -10,10 +10,13 @@
  * a listing nobody can identify later, which is the same as not having stored it.
  */
 
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
+
+import { REQUEST_ID_HEADER, refusal, relayData, relayFailure, requestIdFor } from "@/lib/api/relay";
 
 import { storeSimulation } from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
+import { crossSiteRefusal, isSameOrigin } from "@/lib/auth/origin";
 import type { SimulationRequestBody } from "@/lib/simulation";
 
 interface StoreBody extends SimulationRequestBody {
@@ -22,26 +25,21 @@ interface StoreBody extends SimulationRequestBody {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  if (!isSameOrigin(request)) {
+    return crossSiteRefusal(requestId);
+  }
   const session = await currentSession();
   if (session === null) {
-    return NextResponse.json(
-      { detail: "Your session has ended. Sign in again to continue." },
-      { status: 401 },
-    );
+    return refusal(401, "unauthenticated", "Your session has ended. Sign in again to continue.", requestId);
   }
 
   const body = (await request.json().catch(() => null)) as StoreBody | null;
   if (body === null || !Array.isArray(body.changes)) {
-    return NextResponse.json(
-      { detail: "A proposal is a list of changes. Send at least one." },
-      { status: 400 },
-    );
+    return refusal(400, "validation_failed", "A proposal is a list of changes. Send at least one.", requestId);
   }
   if (typeof body.name !== "string" || body.name.trim() === "") {
-    return NextResponse.json(
-      { detail: "Name the proposal. A stored proposal nobody can identify is not stored." },
-      { status: 400 },
-    );
+    return refusal(400, "validation_failed", "Name the proposal. A stored proposal nobody can identify is not stored.", requestId);
   }
 
   const result = await storeSimulation(session.accessToken, {
@@ -52,13 +50,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     ...(typeof body.description === "string" && body.description.trim() !== ""
       ? { description: body.description }
       : {}),
-  });
+  }, { [REQUEST_ID_HEADER]: requestId });
 
   if (result.ok) {
-    return NextResponse.json(result.data, { status: 201 });
+    return relayData(result.data, requestId, { status: 201, upstreamId: result.requestId });
   }
-  return NextResponse.json(
-    { detail: result.failure.detail ?? result.failure.message },
-    { status: result.failure.status ?? 502 },
-  );
+  return relayFailure(result.failure, requestId);
 }

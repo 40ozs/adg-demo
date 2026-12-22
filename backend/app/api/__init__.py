@@ -23,6 +23,8 @@ Deliberately public:
 * ``/auth/config`` — a client cannot authenticate before it knows how to.
 * ``/runtime`` — whether this deployment runs on real or synthetic data. The demo indicator
   must be visible before anyone signs in, and it discloses no infrastructure.
+* ``/api/v1/demo/info`` — the same facts in the shared runtime-metadata shape (C1), and,
+  on a demo, ``/api/v1/demo/personas`` — the sign-in page's account list (C16).
 
 **Every route also carries the demo policy guard** (:mod:`app.demo_mode.policy`). In
 production it does nothing. In demo mode it refuses the routes the mutation policy marks
@@ -41,6 +43,8 @@ from app.api import (
     changes,
     collection,
     demo,
+    ebm,
+    explanations,
     governance,
     graph,
     groups,
@@ -63,7 +67,24 @@ from app.demo_mode.policy import demo_policy_guard
 #: the list because it *is* the way a development session is obtained — and it exists only
 #: when ``ADG_AUTH_MODE=development``, which cannot be combined with production.
 PUBLIC_PATHS: frozenset[str] = frozenset(
-    {"/health/live", "/health/ready", "/version", "/runtime", "/auth/config", "/auth/dev/login"}
+    {
+        "/health/live",
+        "/health/ready",
+        "/version",
+        "/runtime",
+        "/auth/config",
+        "/auth/dev/login",
+        # The shared runtime metadata (C1, OQ-B01-9): public for the reason /runtime is.
+        "/api/v1/demo/info",
+    }
+)
+
+#: Public paths a demo deployment adds. Absent elsewhere, like every demo route.
+DEMO_PUBLIC_PATHS: frozenset[str] = frozenset(
+    {
+        # The sign-in page's persona list (C16): public for the reason /auth/config is.
+        "/api/v1/demo/personas",
+    }
 )
 
 
@@ -76,6 +97,9 @@ def build_api_router(settings: Settings) -> APIRouter:
     api_router.include_router(health.router)
     api_router.include_router(meta.router)
     api_router.include_router(runtime.router)
+    # Shared-contract metadata (ebm-contracts): /api/v1/demo/info is public in every mode;
+    # /api/v1/demo/capabilities declares collectors:read itself (app.api.ebm).
+    api_router.include_router(ebm.router)
 
     # Authentication: /auth/config is public, /auth/me requires only a valid token, and
     # /auth/dev/login exists only in development mode.
@@ -132,6 +156,18 @@ def build_api_router(settings: Settings) -> APIRouter:
     # running a review are separately held: see app/auth/roles.py and ADR-0029.
     api_router.include_router(governance.router)
 
+    # C19 explanations (B16): each requires the capability of the native route it explains.
+    api_router.include_router(
+        explanations.access_router, dependencies=[Depends(requires(Capability.ACCESS_READ))]
+    )
+    api_router.include_router(
+        explanations.risk_router, dependencies=[Depends(requires(Capability.RISKS_READ))]
+    )
+    api_router.include_router(
+        explanations.governance_router,
+        dependencies=[Depends(requires(Capability.GOVERNANCE_READ))],
+    )
+
     # What-if proposals. Two capabilities divide them and the router declares each at its
     # own route, so it is included without a blanket dependency here. Reading a proposal
     # somebody else ran and computing a new one are separately held: a simulation discloses
@@ -158,8 +194,9 @@ def build_api_router(settings: Settings) -> APIRouter:
     # capability.
     if settings.is_demo:
         api_router.include_router(demo.router)
+        api_router.include_router(ebm.scenarios_router)
 
     return api_router
 
 
-__all__ = ["PUBLIC_PATHS", "build_api_router"]
+__all__ = ["DEMO_PUBLIC_PATHS", "PUBLIC_PATHS", "build_api_router"]

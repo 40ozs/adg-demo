@@ -545,3 +545,44 @@ async def _an_exported_plan(
         exported = await operator.post(f"/api/v1/remediation/{plan_id}/exports")
         assert exported.status_code == 201, exported.text
     return plan_id
+
+
+class TestPagingByCursor:
+    """B17 3.4: next_cursor walks the plan list once, each plan once, and stops (C7)."""
+
+    async def test_the_cursor_walk_sees_every_plan_once(
+        self,
+        estate: None,
+        session: AsyncSession,
+        as_role: Callable[..., AbstractAsyncContextManager[AsyncClient]],
+    ) -> None:
+        async with as_role(Role.REMEDIATION_PLANNER) as planner:
+            made = {await a_plan_over_http(planner, session) for _ in range(5)}
+
+            seen: list[str] = []
+            cursors: set[str] = set()
+            params: dict[str, str | int] = {"limit": 2}
+            for _ in range(10):  # bounded: a cursor that never ends fails, not hangs
+                response = await planner.get("/api/v1/remediation", params=params)
+                assert response.status_code == 200, response.text
+                body = response.json()
+                seen += [plan["plan_id"] for plan in body["plans"]]
+                page = body["page"]
+                assert page["offset"] == len(seen) - len(body["plans"])
+                assert (page["next_cursor"] is not None) == page["has_more"]
+                if not page["has_more"]:
+                    break
+                assert page["next_cursor"] not in cursors
+                cursors.add(page["next_cursor"])
+                params = {"limit": 2, "cursor": page["next_cursor"]}
+            else:
+                pytest.fail("the cursor walk never reached a last page")
+
+            both = await planner.get(
+                "/api/v1/remediation", params={"offset": 2, "cursor": next(iter(cursors))}
+            )
+
+        assert len(seen) == len(set(seen)) == 5
+        assert set(seen) == made
+        assert both.status_code == 422
+        assert both.json()["error"]["code"] == "invalid_cursor"

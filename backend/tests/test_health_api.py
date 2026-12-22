@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 from httpx import AsyncClient
 
 from app import __version__
 from app.config import Settings
-from app.db import Database
+from app.db import ConnectivityResult, Database, revision_result
 from app.main import create_app
+from tests.conftest import StubDatabase, build_client
 
 
 async def test_liveness_reports_alive_without_touching_dependencies(
@@ -37,7 +39,8 @@ async def test_readiness_reports_ready_when_postgresql_answers(
     assert response.status_code == 200
     assert body["status"] == "ready"
     assert body["dependencies"] == [
-        {"name": "postgresql", "ok": True, "latency_ms": 1.5, "error": None}
+        {"name": "postgresql", "ok": True, "latency_ms": 1.5, "error": None},
+        {"name": "alembic_head", "ok": True, "latency_ms": 0.5, "error": None},
     ]
 
 
@@ -52,6 +55,47 @@ async def test_readiness_returns_503_with_an_actionable_diagnostic(
     dependency = body["dependencies"][0]
     assert dependency["ok"] is False
     assert "connection to server" in dependency["error"]
+
+
+async def test_readiness_is_503_when_the_schema_is_not_at_the_expected_revision(
+    settings: Settings,
+) -> None:
+    # B01 C11: ready means the database answers AND holds the revision this build expects.
+    stale = ConnectivityResult(
+        ok=False, latency_ms=0.7, error="database schema revision is 0018_x; this build expects y"
+    )
+    database = StubDatabase(ConnectivityResult(ok=True, latency_ms=1.5), revision=stale)
+    async with build_client(settings, database) as client:
+        response = await client.get("/health/ready")
+    body = response.json()
+
+    assert response.status_code == 503
+    assert body["status"] == "not_ready"
+    assert body["dependencies"][0]["ok"] is True
+    assert body["dependencies"][1] == {
+        "name": "alembic_head",
+        "ok": False,
+        "latency_ms": 0.7,
+        "error": stale.error,
+    }
+    # The readiness body is the C11 body, not the C5 error envelope (carve-out (a)).
+    assert "error" not in body
+
+
+async def test_readiness_does_not_probe_the_revision_when_postgresql_is_down(
+    unhealthy_client: AsyncClient,
+) -> None:
+    body = (await unhealthy_client.get("/health/ready")).json()
+
+    assert body["dependencies"][1]["name"] == "alembic_head"
+    assert body["dependencies"][1]["ok"] is False
+
+
+def test_revision_result_requires_exactly_the_expected_single_head() -> None:
+    assert revision_result(("a",), "a", 1.0).ok
+    assert not revision_result(("b",), "a", 1.0).ok
+    assert not revision_result((), "a", 1.0).ok
+    assert not revision_result(("a", "b"), "a", 1.0).ok
 
 
 async def test_version_endpoint_reports_name_version_and_environment(
@@ -80,10 +124,21 @@ async def test_supplied_request_id_is_echoed_back(healthy_client: AsyncClient) -
     assert response.headers["X-Request-ID"] == "abc123"
 
 
-def test_lifespan_builds_and_disposes_the_database(settings: Settings) -> None:
+def test_lifespan_builds_and_disposes_the_database(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The engine is lazy. Since B12 the one startup query is the development-auth revocation
+    # load; it is replaced here (tests/auth/test_revocations.py covers it), so this test
+    # neither waits for a connect timeout nor depends on a database.
+    loaded: list[object] = []
+
+    async def record_load(database: object, revocations: object) -> None:
+        loaded.append(database)
+
+    monkeypatch.setattr("app.main.load_revocations", record_load)
     app = create_app(settings)
 
     with TestClient(app) as client:
-        # The engine is lazy, so no connection is attempted during startup.
         assert isinstance(app.state.database, Database)
+        assert loaded == [app.state.database]  # development auth: loaded before any request
         assert client.get("/health/live").status_code == 200

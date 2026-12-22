@@ -657,14 +657,16 @@ def _listing_filter(kinds: Sequence[PrincipalKind], term: str | None) -> Any:
     like a SID (``S-1-``) is matched against the SID, so a whole SID and a domain prefix
     both work.
     ``DOMAIN\\name`` is matched on the part after the backslash: ADG stores the account
-    name, not the NetBIOS domain in front of it.
+    name, not the NetBIOS domain in front of it. A bare ``DOMAIN\\`` has no name part, so
+    it is matched whole, as ``/api/v1/search`` matches it; an empty prefix would match
+    every principal.
     """
     clauses: list[Any] = [current_principals.c.principal_kind.in_([kind.value for kind in kinds])]
     text = (term or "").strip()
     if text.upper().startswith("S-1-"):
         clauses.append(current_principals.c.sid.like(f"{escape_like(text.upper())}%", escape="\\"))
     elif text:
-        name = text.rsplit("\\", 1)[-1]
+        name = text.rsplit("\\", 1)[-1] or text
         pattern = f"{escape_like(name)}%"
         clauses.append(
             or_(

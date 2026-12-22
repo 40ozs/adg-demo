@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:persona:1",
+  "title": "ebm.persona/1 - one item of GET /api/v1/demo/personas",
+  "description": "A fictional demo persona. Presentation state only: holding or naming a persona grants nothing; the server authorizes every request from its own session and role bindings.",
+  "type": "object",
+  "required": ["id", "display_name", "roles", "presentation_only", "sign_in"],
+  "properties": {
+    "contract": { "const": "ebm.persona/1", "description": "Optional on this item shape." },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+      "description": "The app's own persona id, verbatim (ADG username, OGWA subject, CSW persona_id, AO user_id)."
+    },
+    "display_name": { "type": "string", "minLength": 1 },
+    "description": { "type": ["string", "null"] },
+    "roles": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "App role names, verbatim. Not normalized across apps." },
+    "presentation_only": { "const": true },
+    "sign_in": {
+      "enum": ["passwordless_demo", "anonymous_visitor", "captured_view", "unavailable"],
+      "description": "passwordless_demo: a real server session is created; anonymous_visitor: the server assigns it, the client cannot choose; captured_view: STATIC_REPLAY selects which captured answers are shown; unavailable: listed but cannot be used here."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "list": {
+      "title": "ebm.persona/1 list - body of GET /api/v1/demo/personas",
+      "type": "object",
+      "required": ["items", "page", "notice"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "urn:ebm:contracts:persona:1" } },
+        "page": { "$ref": "urn:ebm:contracts:pagination-meta:1" },
+        "notice": { "type": "string", "minLength": 1, "description": "Presentation-only statement shown with the list." }
+      },
+      "additionalProperties": true
+    }
+  }
+}

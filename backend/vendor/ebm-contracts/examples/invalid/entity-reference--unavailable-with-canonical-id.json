@@ -1,0 +1,15 @@
+{
+  "resolution": "unavailable_projection",
+  "dataset": {
+    "dataset": "synthetic-enterprise-world@2.1.0",
+    "contract_version": "0.2.0",
+    "projection": "csw@0.3.0"
+  },
+  "reason": "Certificates are app-owned; no canonical kind.",
+  "app_local": {
+    "application": "csw",
+    "type": "certificate",
+    "id": "5b1f0c1e-1111-4222-8333-444455556666"
+  },
+  "canonical_id": "hst_8M4K2Q7ZB1XD"
+}

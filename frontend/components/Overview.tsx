@@ -20,7 +20,7 @@ import { formatUtc } from "@/lib/operations";
 import { hrefWith } from "@/lib/paging";
 import { coverageNotice, ruleTallies } from "@/lib/risks";
 import { classify } from "@/lib/state";
-import { StateMessage } from "@/components/Banners";
+import { ReferenceNotice, StateMessage } from "@/components/Banners";
 import { SeverityBadge } from "@/components/Changes";
 import { StateBadge } from "@/components/Coverage";
 
@@ -192,11 +192,14 @@ export function RecentChanges({
   feed,
   collection,
   days,
+  reference,
 }: {
   summary: ApiResult<ChangeSummaryResponse>;
   feed: ApiResult<ChangesResponse>;
   collection: CollectionStatus | null;
   days: number;
+  /** A demo window ends at this declared reference time (EBM PR-02); null on real time. */
+  reference: string | null;
 }): JSX.Element {
   const changes = sectionHref("changes");
   // The coverage verdict words an empty window: "no changes" is only an answer when
@@ -212,6 +215,7 @@ export function RecentChanges({
   return (
     <section className="card" aria-labelledby="overview-changes">
       <h2 id="overview-changes">Recent changes</h2>
+      {reference !== null && <ReferenceNotice reference={reference} />}
       {state.kind !== "ready" ? (
         <StateMessage state={state} />
       ) : (

@@ -597,6 +597,57 @@ class TestThePostRunHook:
         assert not outcome.ran
         assert "disabled" in outcome.summary
 
+    async def test_a_watch_detection_the_ceiling_cancels_is_reported_to_the_collector(
+        self, migrated_database: str, estate: DemoEstate, monkeypatch: Any
+    ) -> None:
+        """B17 R3 (m-new-1): watch detection passes the machine ceiling and PostgreSQL cancels
+        it (57014); the findings retry succeeds. The collector's completion answer says
+        ``post_run_failed: query_timeout``, not null, and carries no statement text."""
+        from httpx import ASGITransport
+        from httpx import AsyncClient as HttpClient
+
+        from app.config import build_settings
+        from app.db import Database
+        from app.main import create_app
+        from tests.support.auth import auth_headers
+
+        async def past_the_ceiling(self: AlertService, **kwargs: Any) -> Any:
+            await self._session.execute(sa.text("SELECT pg_sleep(1.5)"))
+            raise AssertionError("the machine ceiling should have cancelled the statement")
+
+        monkeypatch.setattr(AlertService, "evaluate_window", past_the_ceiling)
+        settings = build_settings(
+            environment="test",
+            log_format="text",
+            database_url=migrated_database,
+            alerts_on_run_completion=True,
+        )
+        database = Database(settings, machine_statement_timeout_ms=1_000)
+        app = create_app(settings)
+        app.state.database = database
+        transcript = build_transcripts(estate)[0]
+        try:
+            async with HttpClient(
+                transport=ASGITransport(app=app),
+                base_url="http://testserver",
+                headers=auth_headers(settings),
+            ) as http:
+                started = await http.post("/api/v1/scan-runs", json=transcript.start)
+                assert started.status_code in (200, 201)
+                for batch in transcript.batches if started.status_code == 201 else ():
+                    sent = await http.post(
+                        f"/api/v1/scan-runs/{transcript.run_id}/batches", json=batch
+                    )
+                    assert sent.status_code == 202
+                completed = await http.post(
+                    f"/api/v1/scan-runs/{transcript.run_id}/completion", json=transcript.completion
+                )
+            assert completed.status_code == 200
+            assert completed.json()["post_run_failed"] == "query_timeout"
+            assert "pg_sleep" not in completed.text
+        finally:
+            await database.dispose()
+
     async def test_when_enabled_a_completed_run_evaluates_the_rules_and_alerts(
         self, migrated_database: str, estate: DemoEstate
     ) -> None:

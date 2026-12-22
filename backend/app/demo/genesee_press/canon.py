@@ -46,11 +46,12 @@ import datetime as dt
 import hashlib
 import re
 import uuid
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property, lru_cache
-from typing import Any, Final, TypeVar
+from typing import Any, Final, Literal, TypeVar
 
 from app.demo.genesee_press import vendor
 
@@ -80,11 +81,13 @@ __all__ = [
     "Era",
     "Group",
     "Level",
+    "Link",
     "Nesting",
     "build_canon",
     "draw_key",
     "era_of",
     "legacy_key",
+    "recorded_pairs",
 ]
 
 T = TypeVar("T")
@@ -529,6 +532,21 @@ class Nesting:
     canonical_id: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class Link:
+    """A cross-scope canonical relationship ADG holds (``links.jsonl``, ``adg@0.4.0``).
+
+    Held as a ``rel_`` record with both ends. ``from_id`` is a person or account ADG holds;
+    ``to_id`` lies in another application's scope and is only *referenced*, never held, so a
+    C15 ``exact`` answer for it stays impossible here (B18 design 3.2)."""
+
+    canonical_id: str
+    kind: str
+    from_id: str
+    to_id: str
+    to_kind: str
+
+
 # ---------------------------------------------------------------------------
 # The canon.
 # ---------------------------------------------------------------------------
@@ -544,6 +562,8 @@ class Canon:
     assignments: tuple[tuple[str, str, dt.date | None, dt.date | None], ...]
     """Direct person-to-group memberships: ``(group, employee_id, since, until)``. ``since``
     of ``None`` means "from when both exist"; ``until`` of ``None`` means "still"."""
+    links: tuple[Link, ...] = ()
+    """Cross-scope ``rel_`` records held beside the nesting ones (B18, ``links.jsonl``)."""
 
     @cached_property
     def active(self) -> tuple[Employee, ...]:
@@ -561,7 +581,16 @@ class Canon:
     def employees_by_id(self) -> dict[str, Employee]:
         return {person.employee_id: person for person in self.employees}
 
+    @cached_property
+    def ambiguous_group_names(self) -> frozenset[str]:
+        counts = Counter(group.name for group in self.groups)
+        return frozenset(name for name, count in counts.items() if count > 1)
+
     def group(self, name: str) -> Group:
+        """The one projection group with this name. Two groups sharing it are ambiguous
+        (ebm-contracts C15): refused, never resolved to whichever came last."""
+        if name in self.ambiguous_group_names:
+            raise LookupError(f"Two projection groups are named {name!r}; the name is ambiguous.")
         return self.groups_by_name[name]
 
     def tagged(self, tag: str) -> tuple[Employee, ...]:
@@ -714,12 +743,66 @@ def build_canon() -> Canon:
                 nesting.append(Nesting(parent, member, since, until, record["canonical_id"]))
         elif record["member_canonical_id"] in by_account:
             assignments.add((parent, by_account[record["member_canonical_id"]], since, until))
+
+    # B18 (adg@0.4.0): a cross-scope link starts at a person or account ADG holds and ends at
+    # one it does not. A record that breaks either rule is refused, never half-held.
+    held = {*employee_of, *by_account, *(record["canonical_id"] for record in catalogue)}
+    links = tuple(
+        sorted(
+            (
+                Link(
+                    canonical_id=record["canonical_id"],
+                    kind=record["relationship_kind"],
+                    from_id=record["from_canonical_id"],
+                    to_id=record["to_canonical_id"],
+                    to_kind=record["to_kind"],
+                )
+                for record in vendor.records("links.jsonl")
+            ),
+            key=lambda link: link.canonical_id,
+        )
+    )
+    for link in links:
+        if (
+            not link.canonical_id.startswith("rel_")
+            or link.from_id not in held
+            or link.to_id in held
+        ):
+            raise vendor.VendorError(
+                f"links.jsonl {link.canonical_id}: its from end must be held and its to end not."
+            )
     return Canon(
         employees=employees,
         groups=groups,
         nesting=tuple(sorted(nesting, key=lambda edge: (edge.parent, edge.member))),
         assignments=tuple(sorted(assignments, key=lambda row: (row[0], row[1], str(row[2])))),
+        links=links,
     )
+
+
+PairKind = Literal["account", "group", "host"]
+
+
+@lru_cache(maxsize=1)
+def recorded_pairs() -> dict[tuple[str, str], tuple[tuple[PairKind, str], ...]]:
+    """``("sid", SID)`` or ``("host", server name)`` -> every ``(kind, canonical id)`` a held
+    projection record carries beside that identifier (C15 1.2.0, CD-B15-3, B15 design §4).
+
+    Over the held set only (design §3.2): the employees (a person is presented as its
+    account, ADG's C14 choice), the catalogue groups and the ``file_server`` hosts, so the 303
+    non-catalogue groups (all ``sid: null``) and the domain controller never match. Reading a
+    record's own pair is not matching: no identifier is compared across applications.
+    """
+    pairs: dict[tuple[str, str], list[tuple[PairKind, str]]] = {}
+    canon = build_canon()
+    for person in canon.employees:
+        pairs.setdefault(("sid", person.sid), []).append(("account", person.account_canonical_id))
+    for group in canon.groups:
+        pairs.setdefault(("sid", group.sid), []).append(("group", group.canonical_id))
+    for host in vendor.records("hosts.jsonl"):
+        if host["role"] == "file_server":  # the estate's SERVERS filter
+            pairs.setdefault(("host", host["name"]), []).append(("host", host["canonical_id"]))
+    return {pair: tuple(found) for pair, found in pairs.items()}
 
 
 def iter_dates(start: dt.date, end: dt.date) -> Iterable[dt.date]:

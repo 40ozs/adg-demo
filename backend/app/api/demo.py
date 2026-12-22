@@ -41,9 +41,15 @@ from app.demo_mode.datasets import (
 )
 from app.demo_mode.lifecycle import DemoLifecycleError, generation_states, run_synthetic_scan
 from app.demo_mode.marker import DemoTargetRefused
-from app.demo_mode.policy import MUTATION_POLICY
+from app.demo_mode.policy import effective_policy
 
 router = APIRouter(prefix="/api/v1/demo", tags=["demo"])
+
+#: D-25 R1 (B19): ``_dataset`` answers 503 when the selected dataset cannot load. The
+#: generator appends the C18 query_timeout text to this description.
+_DATASET_UNAVAILABLE = {
+    "description": "service_unavailable (C5): the selected demo dataset cannot be loaded."
+}
 
 
 class GenerationView(BaseModel):
@@ -199,6 +205,7 @@ def _dataset(settings: Settings) -> SyntheticDataset:
     response_model=DemoView,
     summary="The demo dataset, its scan generations and the mutation policy",
     dependencies=[Depends(requires(Capability.COLLECTORS_READ))],
+    responses={503: _DATASET_UNAVAILABLE},
 )
 async def demo_overview(request: Request) -> DemoView:
     settings: Settings = request.app.state.settings
@@ -232,7 +239,9 @@ async def demo_overview(request: Request) -> DemoView:
                 treatment=entry.treatment.value,
                 reason=entry.reason,
             )
-            for (method, path), entry in sorted(MUTATION_POLICY.items(), key=lambda i: i[0][::-1])
+            for (method, path), entry in sorted(
+                effective_policy(settings).items(), key=lambda i: i[0][::-1]
+            )
         ],
     )
 
@@ -243,7 +252,10 @@ async def demo_overview(request: Request) -> DemoView:
     status_code=status.HTTP_201_CREATED,
     summary="Run the dataset's next synthetic scan generation",
     dependencies=[Depends(requires(Capability.COLLECTORS_INGEST))],
-    responses={409: {"description": "The baseline is missing, or no generation remains."}},
+    responses={
+        409: {"description": "The baseline is missing, or no generation remains."},
+        503: _DATASET_UNAVAILABLE,
+    },
 )
 async def run_scan(request: Request) -> ScanResultView:
     settings: Settings = request.app.state.settings

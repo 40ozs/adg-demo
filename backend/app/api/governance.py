@@ -580,7 +580,10 @@ class DriftReportResponse(BaseModel):
             "as more than 'nothing in the part that was checked'."
         )
     )
-    has_more: bool
+    has_more: bool = Field(description="Whether campaign items follow this page.")
+    page: PageInfo = Field(
+        description="Where this page sits in the campaign's items; total is total_items (C7)."
+    )
     counts: DriftCountsView
     drifted: list[DriftItemView] = Field(
         description=(
@@ -1277,16 +1280,16 @@ async def campaign_drift(
     refreshed its own items would make every past attestation a statement about whatever the
     grant became.
 
-    Computed on read against live state, so it is bounded and says so: ``covered`` against
+    Computed on read against live state, so it is paged and says so: ``covered`` against
     ``total_items`` is what keeps "nothing has changed" from being read as more than "nothing
-    in the part that was checked".
+    in the part that was checked", and ``page.next_cursor`` continues with the next items.
     """
     page_size = min(normalize_limit(limit), MAX_DRIFT_ITEMS)
     offset = decode_offset_cursor(cursor)
     report = await GovernanceService(session).campaign_drift(
         campaign_id, limit=page_size, offset=offset
     )
-    return _drift_report_view(report)
+    return _drift_report_view(report, page_size)
 
 
 @router.get(
@@ -1591,7 +1594,9 @@ async def list_owners(
     owner_subject: Annotated[
         str | None, Query(max_length=320, pattern=PRINTABLE_IDENTIFIER)
     ] = None,
-    include_revoked: Annotated[bool, Query()] = False,
+    include_revoked: Annotated[
+        bool, Query(description="Also list ownership records that were revoked.")
+    ] = False,
     limit: Annotated[int | None, Query(ge=1, le=MAX_LIMIT)] = None,
     cursor: Annotated[str | None, Query(description="Opaque cursor from a previous page.")] = None,
 ) -> OwnerListResponse:
@@ -1888,13 +1893,21 @@ def _drift_view(drift: ItemDrift, *, at: dt.datetime) -> DriftView:
     )
 
 
-def _drift_report_view(report: DriftReport) -> DriftReportResponse:
+def _drift_report_view(report: DriftReport, page_size: int) -> DriftReportResponse:
     return DriftReportResponse(
         campaign_id=report.campaign_id,
         compared_at=report.compared_at,
         total_items=report.total_items,
         covered=report.covered,
         has_more=report.has_more,
+        page=PageInfo(
+            limit=page_size,
+            has_more=report.has_more,
+            next_cursor=(
+                encode_offset_cursor(report.offset + page_size) if report.has_more else None
+            ),
+            total=report.total_items,
+        ),
         counts=DriftCountsView(
             unchanged=report.counts.get("unchanged", 0),
             modified=report.counts.get("modified", 0),

@@ -52,10 +52,11 @@ if (SCREENSHOTS) mkdirSync(SCREENSHOTS, { recursive: true });
 /** Every API request the web tier made, in order. */
 const requests = [];
 /**
- * pathname → { status } | { delayMs } | { transform(json) → json } | { shiftMs }, applied by the
- * proxy. `shiftMs` moves a request's `from`/`to` back in time, so a window that ends now reads
- * the dataset's own last week (its scans are dated, not "now"), and every page asking the same
- * question gets the same shift.
+ * pathname → { status } | { delayMs } | { transform(json) → json } | { shiftMs } | { anchor },
+ * applied by the proxy. `shiftMs` moves a request's `from`/`to` back in time by that much.
+ * `anchor` (an instant) moves a window that ends after it back so it ends there and keeps its
+ * length: the dataset's own last week (its scans are dated, not "now"). A demo page already
+ * ends its windows at the dataset's C3 clock (EBM PR-02), so for it `anchor` moves nothing.
  */
 const faults = new Map();
 const proxy = http.createServer((req, res) => {
@@ -63,9 +64,12 @@ const proxy = http.createServer((req, res) => {
   const fault = faults.get(url.pathname) ?? null;
   const entry = { method: req.method, path: url.pathname, query: url.search, start: performance.now(), end: null, status: null, fault: fault ? Object.keys(fault)[0] : null };
   requests.push(entry);
-  for (const name of fault?.shiftMs ? ["from", "to"] : []) {
+  const shiftMs = fault?.anchor === undefined
+    ? fault?.shiftMs ?? 0
+    : Math.max(0, Date.parse(url.searchParams.get("to")) - fault.anchor) || 0;
+  for (const name of shiftMs ? ["from", "to"] : []) {
     const value = url.searchParams.get(name);
-    if (value) url.searchParams.set(name, new Date(Date.parse(value) - fault.shiftMs).toISOString());
+    if (value) url.searchParams.set(name, new Date(Date.parse(value) - shiftMs).toISOString());
   }
   const finish = (status) => {
     entry.status = status;
@@ -487,17 +491,31 @@ await check("fault: findings summary HTTP 500 shows an error, no zero, and the o
 
 /* ------------------------------------------------------------------ recent changes */
 
-/** The dataset's newest change, plus a margin: "now" for the shifted change window. */
+/** The dataset's newest change, plus a margin (its C3 clock.as_of): "now" for the change window. */
 const DATASET_NOW = Date.parse(process.env.DATASET_NOW ?? "2026-10-01T12:00:00Z");
 const shiftChanges = () => {
-  const shift = { shiftMs: Date.now() - DATASET_NOW };
+  const shift = { anchor: DATASET_NOW };
   faults.set("/api/v1/changes", shift);
   faults.set("/api/v1/changes/summary", shift);
-  return shift.shiftMs;
 };
 
-await check("demo dataset as it is: the last 7 days hold no changes, worded against collection rather than as a quiet week", async () => {
+await check("demo dataset as it is: the 7-day window ends at the dataset's reference time, and the section says so (EBM PR-02)", async () => {
   const page = await pageFor("planner");
+  const first = requests.length;
+  await overview(page);
+  const asked = requests.slice(first).filter((r) => r.path === "/api/v1/changes/summary");
+  const to = asked.map((r) => new URLSearchParams(r.query).get("to"));
+  expect(asked.length >= 1 && to.every((t) => Date.parse(t) === DATASET_NOW), `windows end at ${to.join(", ")}`);
+  const text = await regionText(page, "Recent changes");
+  expect(/reference time/.test(text), `no reference-time notice: ${text.slice(0, 160)}`);
+  return `to=${to[0]}`;
+});
+
+await check("fixture window a year back: no changes, worded against collection rather than as a quiet week", async () => {
+  const page = await pageFor("planner");
+  const yearBack = { shiftMs: 365 * 86_400_000 };
+  faults.set("/api/v1/changes", yearBack);
+  faults.set("/api/v1/changes/summary", yearBack);
   await overview(page);
   const section = region(page, "Recent changes");
   const text = await regionText(page, "Recent changes");
@@ -509,8 +527,8 @@ await check("demo dataset as it is: the last 7 days hold no changes, worded agai
 
 await check("fixture time shift: count, excluded, most severe match the API's 7-day default view; rows link to history", async () => {
   const page = await pageFor("planner");
-  const shiftMs = shiftChanges();
-  const now = Date.now() - shiftMs;
+  shiftChanges();
+  const now = DATASET_NOW;
   const window = `from=${encodeURIComponent(new Date(now - 7 * 86_400_000).toISOString())}&to=${encodeURIComponent(new Date(now).toISOString())}`;
   const summary = (await api(planner, `/api/v1/changes/summary?${window}`)).body;
   await overview(page);
@@ -856,8 +874,8 @@ await check("progressive, 500 /api/v1/governance/queue: Reviews alone shows the 
 
 await check("progressive, 12 s /api/v1/changes/summary: other sections render long before the 10 s timeout; only Recent changes times out", async () => {
   const page = await pageFor("planner", { width: 1440, height: 940 });
-  const shiftMs = shiftChanges();
-  faults.set("/api/v1/changes/summary", { shiftMs, delayMs: 12_000 });
+  shiftChanges();
+  faults.set("/api/v1/changes/summary", { anchor: DATASET_NOW, delayMs: 12_000 });
   const m = await progressive(page);
   const section = region(page, "Recent changes");
   expect((await section.getByRole("alert").innerText()).includes("ADG did not answer in time"), "no timeout message");
@@ -916,8 +934,8 @@ for (const viewport of VIEWPORTS) {
 await check("fixture long names at 320 px and 1440 px: an unbroken rule title, change headline and campaign name keep the page in bounds", async () => {
   faults.set("/api/v1/risks/rules", { transform: (r) => ({ ...r, rules: r.rules.map((rule) => ({ ...rule, title: `${LONG}-${rule.rule_id}` })) }) });
   faults.set("/api/v1/risks/summary", { transform: COMPLETE });
-  const shiftMs = shiftChanges();
-  faults.set("/api/v1/changes", { shiftMs, transform: (f) => ({ ...f, changes: f.changes.map((c) => ({ ...c, edit: null, reasons: [`\\\\GP-FS-01\\${LONG}\\${LONG}`] })) }) });
+  shiftChanges();
+  faults.set("/api/v1/changes", { anchor: DATASET_NOW, transform: (f) => ({ ...f, changes: f.changes.map((c) => ({ ...c, edit: null, reasons: [`\\\\GP-FS-01\\${LONG}\\${LONG}`] })) }) });
   faults.set("/api/v1/governance/queue", { transform: (q) => ({ ...q, entries: q.entries.map((e) => ({ ...e, name: LONG })) }) });
   const out = [];
   for (const viewport of [VIEWPORTS[5], VIEWPORTS[0]]) {

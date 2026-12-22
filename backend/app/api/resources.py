@@ -42,13 +42,14 @@ partial scan legitimately produces.
 from __future__ import annotations
 
 import datetime as dt
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import PRINTABLE_IDENTIFIER, Session
+from app.api.ebm_explanations import ListCoverageField, list_coverage
 from app.api.graph import PrincipalSummary, principal_summary
 from app.api.pagination import (
     DEFAULT_LIMIT,
@@ -60,6 +61,7 @@ from app.api.pagination import (
     encode_offset_cursor,
     normalize_limit,
 )
+from app.auth.dependencies import CurrentPrincipal
 from app.domain import (
     ACL_HASH_ALGORITHM,
     ACL_NORMAL_FORM_VERSION,
@@ -512,6 +514,7 @@ class ShareAceView(BaseModel):
 class ServersResponse(BaseModel):
     items: list[ServerSummary]
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 class SharesResponse(BaseModel):
@@ -520,6 +523,7 @@ class SharesResponse(BaseModel):
     )
     items: list[ShareSummary]
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 class RawShareAclResponse(BaseModel):
@@ -539,6 +543,7 @@ class RawShareAclResponse(BaseModel):
     )
     entries: list[ShareAceView]
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 class RawNtfsAclResponse(BaseModel):
@@ -571,6 +576,7 @@ class RawNtfsAclResponse(BaseModel):
     )
     entries: list[NtfsAceView]
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 class TrusteeShareView(BaseModel):
@@ -591,6 +597,7 @@ class TrusteeSharesResponse(BaseModel):
     )
     items: list[TrusteeShareView]
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 # ----------------------------------------------------------------- endpoints
@@ -598,12 +605,16 @@ class TrusteeSharesResponse(BaseModel):
 
 @router.get("/servers", response_model=ServersResponse, summary="Servers ADG has observed")
 async def list_servers(
-    session: Session, limit: LimitQuery = None, cursor: CursorQuery = None
+    session: Session,
+    caller: CurrentPrincipal,
+    limit: LimitQuery = None,
+    cursor: CursorQuery = None,
 ) -> ServersResponse:
     repository = ResourceRepository(session)
     page_size = normalize_limit(limit)
     page = await repository.list_servers(limit=page_size, after=decode_keyset_cursor(cursor))
     return ServersResponse(
+        coverage=await list_coverage(session, caller),
         items=[_server_summary(record) for record in page.items],
         page=PageInfo(
             limit=page_size,
@@ -642,6 +653,7 @@ async def get_server(server: ServerPath, session: Session) -> ServerDetail:
 async def list_shares(
     server: ServerPath,
     session: Session,
+    caller: CurrentPrincipal,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> SharesResponse:
@@ -656,6 +668,7 @@ async def list_shares(
             detail=f"No server {key!r} and no shares recorded for that name.",
         )
     return SharesResponse(
+        coverage=await list_coverage(session, caller),
         # A server row may be missing while its shares are present: an ACL scan can describe
         # shares before anything describes the machine.
         server=None if record is None else _server_summary(record),
@@ -714,6 +727,7 @@ async def get_share(share: SharePath, session: Session) -> ShareDetailView:
 async def get_share_acl(
     share: SharePath,
     session: Session,
+    caller: CurrentPrincipal,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> RawShareAclResponse:
@@ -730,6 +744,7 @@ async def get_share_acl(
             ),
         )
     return RawShareAclResponse(
+        coverage=await list_coverage(session, caller),
         share_key=acl.share_key,
         share=None if acl.share is None else _share_summary(acl.share),
         entries=[_ace_view(entry) for entry in acl.entries],
@@ -754,6 +769,7 @@ async def get_share_acl(
 async def get_share_root_acl(
     share: SharePath,
     session: Session,
+    caller: CurrentPrincipal,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> RawNtfsAclResponse:
@@ -780,7 +796,9 @@ async def get_share_root_acl(
                 f"collected, is at /api/v1/shares/{identity.identity_key}/acl."
             ),
         )
-    return _ntfs_acl_response(acl, page_size=page_size, offset=offset)
+    return _ntfs_acl_response(
+        acl, page_size=page_size, offset=offset, coverage=await list_coverage(session, caller)
+    )
 
 
 @router.get(
@@ -826,6 +844,7 @@ async def get_resource(resource: ResourcePath, session: Session) -> NtfsResource
 async def get_resource_acl(
     resource: ResourcePath,
     session: Session,
+    caller: CurrentPrincipal,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> RawNtfsAclResponse:
@@ -842,7 +861,9 @@ async def get_resource_acl(
                 "was observed."
             ),
         )
-    return _ntfs_acl_response(acl, page_size=page_size, offset=offset)
+    return _ntfs_acl_response(
+        acl, page_size=page_size, offset=offset, coverage=await list_coverage(session, caller)
+    )
 
 
 @router.get(
@@ -854,6 +875,7 @@ async def get_resource_acl(
 async def shares_for_trustee(
     trustee: TrusteePath,
     session: Session,
+    caller: CurrentPrincipal,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> TrusteeSharesResponse:
@@ -868,6 +890,7 @@ async def shares_for_trustee(
     membership = MembershipRepository(session)
     key = trustee_key or sid.value if sid is not None else trustee
     return TrusteeSharesResponse(
+        coverage=await list_coverage(session, caller),
         trustee=principal_summary(key, await membership.get_principal(key)),
         scope="principal" if trustee_key is not None else "sid",
         items=[
@@ -1094,8 +1117,11 @@ def _acl_hash_view(recomputation: NtfsAclRecomputation) -> AclHashView:
     )
 
 
-def _ntfs_acl_response(acl: NtfsAcl, *, page_size: int, offset: int) -> RawNtfsAclResponse:
+def _ntfs_acl_response(
+    acl: NtfsAcl, *, page_size: int, offset: int, coverage: dict[str, Any] | None
+) -> RawNtfsAclResponse:
     return RawNtfsAclResponse(
+        coverage=coverage,
         resource_key=acl.resource_key,
         resource=None if acl.resource is None else _ntfs_resource_summary(acl.resource),
         acl_hash=None if acl.recomputation is None else _acl_hash_view(acl.recomputation),

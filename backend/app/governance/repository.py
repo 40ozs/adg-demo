@@ -95,6 +95,7 @@ __all__ = [
     "ItemPage",
     "ScopeTooLarge",
     "StatusCounts",
+    "decision_events_statement",
 ]
 
 MAX_SCOPE_TARGETS: Final = 20_000
@@ -1331,8 +1332,32 @@ class GovernanceRepository:
     ) -> tuple[tuple[GovernanceEvent, ...], bool]:
         return await self.events_for_chain(campaign_chain(campaign_id), limit=limit, offset=offset)
 
+    async def decision_events(
+        self, item_id: UUID, decision_ids: Sequence[UUID]
+    ) -> dict[UUID, GovernanceEvent]:
+        """The ``decision.recorded`` event of each decision on ``item_id``, by decision id (B16).
+
+        One statement on the item's audit index, bounded by the decisions asked about; each
+        decision is recorded once.
+        """
+        if not decision_ids:
+            return {}
+        statement = decision_events_statement(item_id, decision_ids)
+        rows = (await self._session.execute(statement)).all()
+        return {row.decision_id: _event(row) for row in rows}
+
 
 # ------------------------------------------------------------------------------- helpers
+
+
+def decision_events_statement(item_id: UUID, decision_ids: Sequence[UUID]) -> Select[Any]:
+    """The ``decision.recorded`` audit events of ``decision_ids`` on one item. The item
+    predicate puts the read on ``ix_governance_audit_events_item``."""
+    return select(governance_audit_events).where(
+        governance_audit_events.c.item_id == item_id,
+        governance_audit_events.c.decision_id.in_(list(decision_ids)),
+        governance_audit_events.c.event_type == GovernanceEventType.DECISION_RECORDED.value,
+    )
 
 
 def _item_filters(

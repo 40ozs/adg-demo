@@ -28,7 +28,10 @@ target_metadata = metadata
 
 
 def _database_url() -> str:
-    return get_settings().database_url
+    # The migrator role when one is configured (database-standards §1); otherwise the one URL
+    # every deployment has always migrated with.
+    settings = get_settings()
+    return settings.migration_database_url or settings.database_url
 
 
 def run_migrations_offline() -> None:
@@ -57,6 +60,9 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            # One transaction per revision (database-standards §3): a failed upgrade keeps
+            # every revision before the failing one instead of rolling all of them back.
+            transaction_per_migration=True,
         )
         with context.begin_transaction():
             context.run_migrations()

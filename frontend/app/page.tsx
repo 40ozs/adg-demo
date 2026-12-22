@@ -35,6 +35,7 @@ import { RecentlyViewed } from "@/components/RecentlyViewed";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { sectionTitle, visibleNavItems } from "@/lib/nav";
 import { recentOwner } from "@/lib/recent-owner";
+import { fetchReportingClock, windowEnding, type ReportingClock } from "@/lib/reporting-clock";
 
 import styles from "@/components/overview.module.css";
 
@@ -67,12 +68,6 @@ export default async function OverviewPage() {
   const token = viewer.session.accessToken;
   const held = new Set(viewer.principal.capabilities);
   const can = (capability: string) => held.has(capability);
-  const now = new Date();
-  const window = {
-    from: new Date(now.getTime() - CHANGE_DAYS * 86_400_000).toISOString(),
-    to: now.toISOString(),
-  };
-
   // Independent reads, all started here, in parallel; a section the account cannot open is
   // never requested. Each section waits for its own reads only (ADG-UX-PERF-01), so one slow
   // summary holds back its own section rather than the whole page.
@@ -80,13 +75,11 @@ export default async function OverviewPage() {
   const runtime = fetchRuntime();
   const risk = can("risks:read") ? fetchRiskSummary(token) : null;
   const rules = can("risks:read") ? fetchRiskRules(token) : null;
-  const changes = can("changes:read")
-    ? {
-        summary: fetchChangeSummary(token, window),
-        feed: fetchChanges(token, { ...window, limit: CHANGE_FEED_LIMIT }),
-      }
-    : null;
   const queue = can("governance:read") ? fetchReviewerQueue(token) : null;
+  // The change window ends at a demo's declared clock (EBM PR-02). Known from `/runtime`,
+  // which the shell is already waiting for, so in production this adds no read and no wait.
+  const clock = can("changes:read") ? await fetchReportingClock(runtime, new Date()) : null;
+  const changes = clock === null ? null : changeReads(token, clock);
 
   const health = { status, risk, runtime, canOpenCollectors: can("collectors:read") };
   const sections = visibleNavItems(viewer.principal.capabilities).filter(
@@ -170,6 +163,16 @@ export default async function OverviewPage() {
 
 type Read<T> = Promise<ApiResult<T>>;
 
+/** The Overview's two change reads, over the same window. */
+function changeReads(token: string, clock: ReportingClock) {
+  const window = windowEnding(clock.now, CHANGE_DAYS);
+  return {
+    reference: clock.reference,
+    summary: fetchChangeSummary(token, window),
+    feed: fetchChanges(token, { ...window, limit: CHANGE_FEED_LIMIT }),
+  };
+}
+
 /*
  * Each slot reads its own promises with `use`, inside its own Suspense boundary: the server
  * streams the rest of the page and fills a slot in when its reads settle. A failure or a
@@ -218,10 +221,12 @@ function AttentionSlot({
 }
 
 function ChangesSlot({
+  reference,
   summary,
   feed,
   status,
 }: {
+  reference: string | null;
   summary: Read<ChangeSummaryResponse>;
   feed: Read<ChangesResponse>;
   status: Read<CollectionStatus>;
@@ -236,6 +241,7 @@ function ChangesSlot({
       feed={feedResult}
       collection={statusResult.ok ? statusResult.data : null}
       days={CHANGE_DAYS}
+      reference={reference}
     />
   );
 }

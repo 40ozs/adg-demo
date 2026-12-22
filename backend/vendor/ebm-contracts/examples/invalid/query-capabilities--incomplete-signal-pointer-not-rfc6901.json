@@ -1,0 +1,38 @@
+{
+  "contract": "ebm.query/1",
+  "paging": {
+    "style": "bounded",
+    "limit_default": null,
+    "limit_max": null,
+    "cursor_binding": [],
+    "total": "absent"
+  },
+  "unknown_names": "ignored",
+  "filters": [],
+  "sort": null,
+  "default_order": "By category, then by display name.",
+  "search": {
+    "param": "q",
+    "fields": [
+      "display_name",
+      "sam_account_name",
+      "path"
+    ],
+    "match": "prefix",
+    "normalization": "case-insensitive",
+    "min_length": 2,
+    "max_length": 512,
+    "visible_fields_only": true,
+    "screening": null,
+    "cap": {
+      "per": "category",
+      "limit": 10,
+      "signal": "/truncated"
+    }
+  },
+  "incomplete_signals": [
+    {
+      "pointer": "truncated"
+    }
+  ]
+}

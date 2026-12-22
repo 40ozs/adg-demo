@@ -134,6 +134,9 @@ async def optional_principal(
             detail=str(exc),
             headers=_BEARER_CHALLENGE,
         ) from exc
+    # The verified claims, for the one route that needs more than the principal: the
+    # development sign-out revokes this token by its 'jti' (app.api.auth).
+    request.state.token_claims = claims
 
     mapping: ClaimsMapping = request.app.state.claims_mapping
     try:

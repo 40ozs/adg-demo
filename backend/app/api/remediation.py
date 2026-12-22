@@ -46,11 +46,15 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from app.api.deps import PRINTABLE_IDENTIFIER, RequestSettings, Session
 
-# PageInfo carries limit/has_more/next_cursor/total and no offset -- these two routes page
-# by offset, so the caller's own offset is the only place it is recorded. Passing one here
-# type-checks under no configuration and is silently dropped by Pydantic at runtime, which
-# is how a response comes to describe a field it does not contain.
-from app.api.pagination import PageInfo, normalize_limit
+# These two routes page by offset (existing clients send one) and, since B17, also by the
+# cursor every other list uses: next_cursor is set exactly when has_more is (C7), and
+# OffsetPageInfo records where the page starts.
+from app.api.pagination import (
+    OffsetPageInfo,
+    encode_offset_cursor,
+    normalize_limit,
+    offset_start,
+)
 from app.auth.dependencies import CurrentPrincipal, requires
 from app.auth.principal import AuthenticatedPrincipal
 from app.auth.roles import Capability
@@ -88,6 +92,13 @@ from app.remediation.preconditions import summarize_verdict
 from app.remediation.repository import PlanCandidate
 from app.remediation.service import RemediationService
 from app.simulation.describe import NON_DESTRUCTIVE_NOTICE
+
+#: The remediation lists' cursor (B17): an offset position, refused with 422 invalid_cursor
+#: when malformed, and not given together with ``offset``.
+CursorQuery = Annotated[
+    str | None,
+    Query(description="next_cursor from the previous page. Give it or offset, not both."),
+]
 
 router = APIRouter(prefix="/api/v1/remediation", tags=["remediation"])
 
@@ -349,7 +360,7 @@ class PlanDetailView(PlanView):
 
 class PlanPage(BaseModel):
     plans: list[PlanView]
-    page: PageInfo
+    page: OffsetPageInfo
 
 
 class CandidateView(BaseModel):
@@ -372,7 +383,7 @@ class CandidateView(BaseModel):
 
 class CandidatePage(BaseModel):
     candidates: list[CandidateView]
-    page: PageInfo
+    page: OffsetPageInfo
 
 
 class ExportView(BaseModel):
@@ -472,6 +483,7 @@ async def candidates(
     campaign_id: Annotated[UUID | None, Query(description="Restrict to one campaign.")] = None,
     limit: Annotated[int | None, Query(ge=1, le=200)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: CursorQuery = None,
 ) -> CandidatePage:
     """ "Decided in March, and nothing has happened since" — the outstanding work.
 
@@ -481,12 +493,13 @@ async def candidates(
     would send the next planner to write it a second time.
     """
     capped = normalize_limit(limit)
+    start = offset_start(offset, cursor)
     found, more = await _service(session, settings).candidates(
-        campaign_id=campaign_id, limit=capped, offset=offset
+        campaign_id=campaign_id, limit=capped, offset=start
     )
     return CandidatePage(
         candidates=[_candidate_view(item) for item in found],
-        page=PageInfo(limit=capped, has_more=more),
+        page=_offset_page(capped, start, more),
     )
 
 
@@ -539,18 +552,29 @@ async def list_plans(
     requested_by: Annotated[str | None, Query(max_length=320)] = None,
     limit: Annotated[int | None, Query(ge=1, le=200)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
+    cursor: CursorQuery = None,
 ) -> PlanPage:
     capped = normalize_limit(limit)
+    start = offset_start(offset, cursor)
     plans, more = await _service(session, settings).list_plans(
         status=plan_status,
         campaign_id=campaign_id,
         requested_by=requested_by,
         limit=capped,
-        offset=offset,
+        offset=start,
     )
     return PlanPage(
         plans=[_plan_view(plan) for plan in plans],
-        page=PageInfo(limit=capped, has_more=more),
+        page=_offset_page(capped, start, more),
+    )
+
+
+def _offset_page(limit: int, start: int, more: bool) -> OffsetPageInfo:
+    return OffsetPageInfo(
+        limit=limit,
+        has_more=more,
+        next_cursor=encode_offset_cursor(start + limit) if more else None,
+        offset=start,
     )
 
 

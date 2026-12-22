@@ -25,7 +25,7 @@ import json
 import socket
 import subprocess
 import urllib.parse
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -33,12 +33,15 @@ import pytest
 import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 
+from app.api.ebm import persona_list, scenario_documents
 from app.auth.roles import Role
+from app.changes.service import COMPARISON_CEILING
 from app.config import Settings, build_settings
 from app.db import Database
 from app.demo.genesee_press.canon import SNAPSHOT, Canon, build_canon
 from app.demo.genesee_press.estate import build_estate
 from app.demo.genesee_press.generations import GENERATIONS, TRANSCRIPT_NAMESPACE
+from app.demo.genesee_press.guides import GUIDE_IDS
 from app.demo.genesee_press.scenarios import investigations
 from app.demo_mode.datasets import CANONICAL_DATASET, load_dataset
 from app.demo_mode.lifecycle import (
@@ -55,8 +58,11 @@ from app.main import create_app
 from app.models.current import current_ntfs_resources, current_principals
 from tests.db.conftest import BASE_DATABASE_URL, _render
 from tests.support.auth import auth_headers, token_for_roles
+from tests.support.databases import create_database, drop_database, run_database_url
 
 G1, G2, G3 = (generation.day for generation in GENERATIONS)
+#: The day the Campaigns folder's All Staff entry gave way to MKT-Demand-Gen (estate.py).
+CAMPAIGNS_EDITED = dt.date(2026, 9, 15)
 MANIFEST = Path(__file__).resolve().parents[3] / "docs" / "demo" / "genesee-press.manifest.json"
 #: The Genesee Press branch's pre-integration reset evaluated risk at this instant; the
 #: dataset contract now carries it as the last generation's ``evaluated_at``.
@@ -65,37 +71,29 @@ CANONICAL_RISK_PASS = dt.datetime(2026, 10, 1, 6, 0, tzinfo=dt.UTC)
 STATE_SOURCES_EXCLUDING_RISK = "risk_findings"
 
 
-def _demo_database_url() -> str:
-    url = sa.engine.make_url(BASE_DATABASE_URL)
-    return _render(url.set(database=f"{url.database}_nm_demo_test"))
-
-
-DEMO_URL = _demo_database_url()
+#: This run's own database: ``<dev database>_nm_demo_test_<run id>``.
+DEMO_URL = _render(run_database_url(BASE_DATABASE_URL, "nm_demo_test"))
 
 
 def _recreate_database(url: str) -> None:
     """A new, empty, unmarked database: what an operator creates for a demo."""
-    parsed = sa.engine.make_url(url)
-    admin = sa.create_engine(_render(parsed.set(database="postgres")), isolation_level="AUTOCOMMIT")
-    try:
-        with admin.connect() as connection:
-            connection.execute(sa.text(f'DROP DATABASE IF EXISTS "{parsed.database}" WITH (FORCE)'))
-            connection.execute(sa.text(f'CREATE DATABASE "{parsed.database}"'))
-    finally:
-        admin.dispose()
+    create_database(sa.engine.make_url(url), replace=True)
 
 
 @pytest.fixture(scope="module")
-def demo_settings() -> Settings:
+def demo_settings() -> Iterator[Settings]:
     _recreate_database(DEMO_URL)
-    # No ADG_DEMO_DATASET: the default is the canonical dataset.
-    return build_settings(
-        environment="test",
-        log_format="text",
-        log_level="WARNING",
-        runtime_mode="demo",
-        database_url=DEMO_URL,
-    )
+    try:
+        # No ADG_DEMO_DATASET: the default is the canonical dataset.
+        yield build_settings(
+            environment="test",
+            log_format="text",
+            log_level="WARNING",
+            runtime_mode="demo",
+            database_url=DEMO_URL,
+        )
+    finally:
+        drop_database(sa.engine.make_url(DEMO_URL))
 
 
 @pytest.fixture(scope="module")
@@ -131,6 +129,33 @@ async def api(demo_settings: Settings, first_reset: ResetReport) -> AsyncIterato
 @pytest.fixture(scope="module")
 def canon() -> Canon:
     return build_canon()
+
+
+def _assert_six_group_chain(body: dict[str, Any], person: str) -> None:
+    """Scenario G's answer, as guide outcome ``six-group-chain`` states it: complete; the
+    documented chain through six groups; every NTFS chain ends at Share_Engineering_Modify;
+    and the longest, eight nodes (the person and seven groups), is the detour through the
+    application group APP-GitHub-Users that became a share dependency."""
+    assert body["complete"] is True
+    chains = [
+        [node["display_name"] for node in item["chain"]]
+        for item in body["paths"]
+        if item["layer"] == "ntfs"
+    ]
+    documented = [
+        person,
+        "ENG-Payments-Oncall",
+        "ENG-Payments",
+        "Engineering-Backend",
+        "Engineering",
+        "Engineering-FS",
+        "Share_Engineering_Modify",
+    ]
+    assert documented in chains, chains
+    assert all(chain[-1] == "Share_Engineering_Modify" for chain in chains)
+    assert max(len(chain) for chain in chains) == 8
+    detour = [*documented[:5], "APP-GitHub-Users", *documented[5:]]
+    assert all(chain == detour for chain in chains if len(chain) == 8), chains
 
 
 def _dicts(value: Any) -> Iterator[dict[str, Any]]:
@@ -387,26 +412,7 @@ class TestTheGoldenScenariosThroughTheApi:
             f"/api/v1/access/paths/principals/{person.sid}/resources/{_q(path)}"
         )
         assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["complete"] is True
-        chains = [
-            [node["display_name"] for node in item["chain"]]
-            for item in body["paths"]
-            if item["layer"] == "ntfs"
-        ]
-        documented = [
-            person.display_name,
-            "ENG-Payments-Oncall",
-            "ENG-Payments",
-            "Engineering-Backend",
-            "Engineering",
-            "Engineering-FS",
-            "Share_Engineering_Modify",
-        ]
-        assert documented in chains, chains
-        # And the detour through the application group that became a share dependency.
-        assert max(len(chain) for chain in chains) == 8
-        assert all(chain[-1] == "Share_Engineering_Modify" for chain in chains)
+        _assert_six_group_chain(response.json(), person.display_name)
 
     async def test_h_the_empty_group_is_a_finding(self, engine: sa.Engine, canon: Canon) -> None:
         with engine.connect() as connection:
@@ -1047,6 +1053,321 @@ class TestTheCoverageAndRecoveryDemo:
         assert finished["requested_scope"]["kinds"] == ["ntfs_ace"]
         assert finished["differences_found"] == 221
         assert finished["recovery"] == []
+
+
+class TestThePermissionChangeComparison:
+    r"""B14 ADG-3: one share compared between the first scan and the latest (point in time).
+
+    On 2026-09-15 the Campaigns folder of ``\\GP-MKT-FS01\Marketing`` had its All Staff
+    entry replaced by one for MKT-Demand-Gen. Scoped to that share and to folder permission
+    entries, the comparison reads far fewer objects than one comparison may, so it finishes;
+    and each entry change names its trustee and folder, so its impact resolves.
+    """
+
+    SHARE = "GP-MKT-FS01|Marketing"
+    CAMPAIGNS = r"\\GP-MKT-FS01\Marketing\Campaigns"
+
+    async def compare(self, api: AsyncClient) -> dict[str, Any]:
+        [drill] = (await api.get("/api/v1/demo")).json()["comparisons"]
+        response = await api.get(
+            "/api/v1/changes/compare",
+            params={
+                "from": drill["at_from"],
+                "to": drill["at_to"],
+                "share": self.SHARE,
+                "kind": "ntfs_ace",
+            },
+        )
+        assert response.status_code == 200, response.text
+        body: dict[str, Any] = response.json()
+        return body
+
+    async def test_one_share_compared_between_two_scans_is_complete(
+        self, api: AsyncClient, canon: Canon
+    ) -> None:
+        body = await self.compare(api)
+
+        assert (body["outcome"], body["complete"], body["recovery"]) == ("complete", True, [])
+        assert body["requested_scope"]["target"] == "share"
+        assert body["requested_scope"]["kinds"] == ["ntfs_ace"]
+        assert {change["kind"] for change in body["changes"]} == {"ntfs_ace"}
+        campaigns = {
+            (change["action"], change["subject"]["related_key"])
+            for change in body["changes"]
+            if change["subject"]["container_key"].casefold() == self.CAMPAIGNS.casefold()
+        }
+        assert ("removed", canon.group("All Staff").sid) in campaigns
+        assert ("added", canon.group("MKT-Demand-Gen").sid) in campaigns
+
+    async def test_each_entry_change_resolves_its_impact(self, api: AsyncClient) -> None:
+        changes = (await self.compare(api))["changes"]
+
+        assert changes
+        for change in changes:
+            response = await api.get(
+                "/api/v1/changes/impact",
+                params={"kind": change["kind"], "key": change["key"], "at": change["at"]},
+            )
+            assert response.status_code == 200, response.text
+            impact = response.json()
+            assert impact["verdict"] == "resolved", change
+            access = impact["access"]
+            assert (access["subject_key"], access["resource_key"]) == (
+                change["subject"]["related_key"],
+                change["subject"]["container_key"],
+            )
+
+
+def _pointer(body: Any, pointer: str) -> str:
+    """RFC 6901, as a guide's bindings use it; the value must be a non-empty string."""
+    value = body
+    for token in pointer.split("/")[1:]:
+        token = token.replace("~1", "/").replace("~0", "~")
+        value = value[int(token)] if isinstance(value, list) else value[token]
+    assert isinstance(value, str) and value, (pointer, value)
+    return value
+
+
+def _request(call: dict[str, Any], answers: dict[int, Any]) -> tuple[str, dict[str, str]]:
+    """A guide step's or evidence link's request with every binding filled in."""
+    segments = call["path"].split("/")
+    for binding in call.get("path_bindings", ()):
+        value = _pointer(answers[binding["from_step"]], binding["pointer"])
+        segments[binding["segment"]] = urllib.parse.quote(value, safe="")
+    query = {
+        name: value
+        if isinstance(value, str)
+        else _pointer(answers[value["from_step"]], value["pointer"])
+        for name, value in call.get("query", {}).items()
+    }
+    return "/".join(segments), query
+
+
+def _six_group_chain(body: dict[str, Any], _answers: dict[int, Any], canon: Canon) -> None:
+    _assert_six_group_chain(body, canon.one("golden:deep-chain").display_name)
+
+
+def _access_qualified(body: dict[str, Any], _answers: dict[int, Any], _canon: Canon) -> None:
+    verdict = body["verdict"]
+    assert (verdict["outcome"], verdict["conclusive"], verdict["certainty"]) == (
+        "granted",
+        True,
+        "at_least",
+    )
+    assert body["effective"]["rights"]["label"] == "Modify"
+    assert body["effective"]["acl_provenance"] == "observed"
+    assert body["complete"] is True
+
+
+def _unconfirmed_named(body: dict[str, Any], _answers: dict[int, Any], canon: Canon) -> None:
+    [seed] = investigations()
+    investigation = body["investigation"]
+    open_ = {
+        item["about"]["sid"]: item
+        for item in investigation["open_questions"]
+        if item["about"] is not None
+    }
+    orphan = open_[seed["former"]["sid"]]
+    zephyr = open_[canon.group("Proj-Zephyr-RW").sid]
+    assert orphan["about"]["kind"] == "unresolved"
+    for item in (orphan, zephyr):
+        assert (item["condition"], item["impact"]) == ("trustee_membership_unobserved", "extent")
+    assert (investigation["impact"], investigation["affects_conclusion"]) == ("extent", False)
+
+
+def _system_ambiguous(body: dict[str, Any], _answers: dict[int, Any], _canon: Canon) -> None:
+    [mapping] = [w for w in body["warnings"] if w["condition"].startswith("system_mapping_")]
+    assert mapping["detail"]["state"] == "ambiguous"
+    verdict = body["verdict"]
+    assert (verdict["outcome"], verdict["conclusive"], verdict["certainty"]) == (
+        "indeterminate",
+        False,
+        "uncertain",
+    )
+    assert body["effective"]["ntfs"]["granted_by"] == []
+    assert body["paths"] == []
+
+
+def _coverage_incomplete(body: dict[str, Any], _answers: dict[int, Any], _canon: Canon) -> None:
+    assert body["verdict"] == "incomplete"
+    counts = body["counts"]
+    assert [counts[name] for name in ("scopes", "collected", "partial", "unavailable")] == [
+        100,
+        98,
+        1,
+        1,
+    ]
+    incomplete = {item["label"]: item for item in body["scopes"] if item["state"] != "collected"}
+    assert set(incomplete) == {"ntfs (GP-FS-03)", "ntfs (GP-MIG-FS01)"}
+    assert incomplete["ntfs (GP-MIG-FS01)"]["state"] == "partial"
+    fs03 = incomplete["ntfs (GP-FS-03)"]
+    assert (fs03["state"], fs03["failure_codes"], fs03["evidence"]) == (
+        "unavailable",
+        ["host_unreachable"],
+        "stale",
+    )
+    assert fs03["evidence_collected_at"].startswith(G2.isoformat())  # the second scan
+
+
+def _apollo_complete(body: dict[str, Any], _answers: dict[int, Any], _canon: Canon) -> None:
+    relevant = body["relevant"]
+    assert sorted(item["label"] for item in relevant["scopes"]) == [
+        "active_directory (corp.geneseepress.example)",
+        "local_groups (GP-ENG-FS01)",
+        "ntfs (GP-ENG-FS01)",
+        "smb (GP-ENG-FS01)",
+    ]
+    assert (
+        relevant["complete"],
+        relevant["could_change_answer"],
+        relevant["incomplete_elsewhere"],
+    ) == (True, False, 2)
+
+
+def _risk_totals_incomplete(body: dict[str, Any], _answers: dict[int, Any], _canon: Canon) -> None:
+    interpretation = body["interpretation"]
+    assert (interpretation["reading"], interpretation["exhaustive"]) == ("incomplete", False)
+    held = {item["scope"]: item for item in interpretation["held"]}["ntfs (GP-FS-03)"]
+    assert (held["open_findings"], held["evidence"]) == (189, "stale")
+    assert held["evidence_collected_at"].startswith(G2.isoformat())  # the second scan
+
+
+def _scoped_complete(body: dict[str, Any], _answers: dict[int, Any], canon: Canon) -> None:
+    assert (body["outcome"], body["complete"], body["recovery"]) == ("complete", True, [])
+    scope = body["requested_scope"]
+    assert (scope["target"], scope["kinds"]) == ("share", ["ntfs_ace"])
+    assert {change["kind"] for change in body["changes"]} == {"ntfs_ace"}
+    campaigns = {
+        (change["action"], change["subject"]["related_key"]): change
+        for change in body["changes"]
+        if change["subject"]["container_key"].casefold()
+        == TestThePermissionChangeComparison.CAMPAIGNS.casefold()
+    }
+    # The 2026-09-15 edit (between the first and second scans), first seen by the second.
+    assert G1 < CAMPAIGNS_EDITED <= G2
+    for pair in (
+        ("removed", canon.group("All Staff").sid),
+        ("added", canon.group("MKT-Demand-Gen").sid),
+    ):
+        assert campaigns[pair]["at"].startswith(G2.isoformat()), (pair, campaigns[pair]["at"])
+
+
+def _impact_resolved(body: dict[str, Any], answers: dict[int, Any], _canon: Canon) -> None:
+    first = answers[1]["changes"][0]
+    assert body["verdict"] == "resolved"
+    assert body["change"]["key"] == first["key"]
+    assert (body["access"]["subject_key"], body["access"]["resource_key"]) == (
+        first["subject"]["related_key"],
+        first["subject"]["container_key"],
+    )
+    # Both answers, either side of the change.
+    assert dt.datetime.fromisoformat(body["at_before"]) < dt.datetime.fromisoformat(
+        body["at_after"]
+    )
+    assert body["access"]["before"] and body["access"]["after"]
+
+
+def _drill_timed_out(body: dict[str, Any], _answers: dict[int, Any], _canon: Canon) -> None:
+    assert (body["outcome"], body["complete"], body["changes"]) == ("timed_out", False, [])
+    assert {item["action"] for item in body["recovery"]} == {
+        "retry_standard_window",
+        "narrow_kind",
+    }
+
+
+def _standard_window_incomplete(
+    body: dict[str, Any], answers: dict[int, Any], _canon: Canon
+) -> None:
+    # Timing-dependent: the cut must come from the 5000-object ceiling inside the 4000 ms
+    # window; a host too loaded to read that much in time answers timed_out instead.
+    assert (body["outcome"], body["complete"], body["recovered"]) == ("incomplete", False, False)
+    assert body["retry_of"] == answers[1]["comparison_id"]
+    # Both sides cut at the same group-membership key: nothing later reads as unseen.
+    assert body["compared_through"]["kind"] == "membership_edge"
+    assert (body["objects_read_to"], body["unobserved_at_to"]) == (COMPARISON_CEILING, 0)
+
+
+def _narrowed_recovers(body: dict[str, Any], answers: dict[int, Any], _canon: Canon) -> None:
+    # Timing-dependent as well: 3947 and 4124 entries a side must be read inside 4000 ms.
+    assert (body["outcome"], body["complete"], body["recovered"]) == ("complete", True, True)
+    assert body["retry_of"] == answers[2]["comparison_id"]
+    assert body["requested_scope"]["kinds"] == ["ntfs_ace"]
+    assert (body["differences_found"], body["recovery"]) == (221, [])
+
+
+#: Every key fact of each guide outcome's statement, checked on the answer of the step that
+#: reveals it, with the answers of the steps before it.
+OUTCOME_CHECKS: dict[str, Callable[[dict[str, Any], dict[int, Any], Canon], None]] = {
+    "six-group-chain": _six_group_chain,
+    "access-qualified": _access_qualified,
+    "unconfirmed-named": _unconfirmed_named,
+    "system-ambiguous": _system_ambiguous,
+    "coverage-incomplete": _coverage_incomplete,
+    "apollo-complete": _apollo_complete,
+    "risk-totals-incomplete": _risk_totals_incomplete,
+    "scoped-complete": _scoped_complete,
+    "impact-resolved": _impact_resolved,
+    "drill-timed-out": _drill_timed_out,
+    "standard-window-incomplete": _standard_window_incomplete,
+    "narrowed-recovers": _narrowed_recovers,
+}
+
+
+class TestTheGuidedWalkthroughs:
+    """B14 ADG-5: every guide the scenario list serves, walked on the reset estate.
+
+    Each guide is walked once, as its starting persona (or a step's own persona): each step's
+    request, its bindings filled from the earlier answers, must answer 200 and show every key
+    fact of each outcome the step reveals, and each evidence link must answer 200.
+
+    Then every other persona the guide lists requests every step and evidence link with the
+    same bindings, and must be answered 200: the authorization check. Outcomes are checked
+    once, not per persona: the comparison route never reads the caller (its comparison_id is
+    fresh per call and is all that differs), and every persona holds the same read
+    capabilities. A comparison step that names a time budget is asked of the other personas
+    inside one millisecond instead: the same route and the same authorization, answered 200 at
+    once, so each estate-wide 4-second comparison runs once per walk, not once per persona.
+    No step writes.
+    """
+
+    async def test_every_step_answers_every_listed_persona(
+        self, api: AsyncClient, demo_settings: Settings, canon: Canon
+    ) -> None:
+        guides = [item for item in scenario_documents(demo_settings) if "guide" in item]
+        assert [item["id"] for item in guides] == list(GUIDE_IDS)
+        listed = {o["id"] for item in guides for o in item["guide"]["expected_outcomes"]}
+        assert listed == set(OUTCOME_CHECKS)
+        c16 = {persona["id"] for persona in persona_list(demo_settings)["items"]}
+
+        for item in guides:
+            guide = item["guide"]
+            starting = guide["personas"][0]
+            assert set(guide["personas"]) <= c16
+            assert guide["starting_context"]["persona"] == starting
+            steps = guide["investigation_steps"]
+            answers: dict[int, Any] = {}
+            for step in steps:
+                assert step["mutates"] is False
+                path, query = _request(step["request"], answers)
+                headers = auth_headers(demo_settings, step["persona"] or starting)
+                response = await api.get(path, params=query, headers=headers)
+                assert response.status_code == 200, (item["id"], step["n"], response.text)
+                answers[step["n"]] = response.json()
+                for outcome in step["outcomes"]:
+                    OUTCOME_CHECKS[outcome](answers[step["n"]], answers, canon)
+
+            calls = [(step["request"], step["persona"]) for step in steps]
+            links = [(link, None) for link in guide["evidence_links"]]
+            for persona in guide["personas"]:
+                for call, own in links if persona == starting else calls + links:
+                    path, query = _request(call, answers)
+                    if "time_budget_ms" in query:
+                        query["time_budget_ms"] = "1"
+                    response = await api.get(
+                        path, params=query, headers=auth_headers(demo_settings, own or persona)
+                    )
+                    where = (item["id"], persona, call.get("rel", call["path"]))
+                    assert response.status_code == 200, (*where, response.text)
 
 
 class TestTheBoundary:

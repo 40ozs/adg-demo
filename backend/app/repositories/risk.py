@@ -102,6 +102,7 @@ __all__ = [
     "MAX_RESOURCES",
     "MAX_TRUSTEES",
     "ChangedFacts",
+    "EvaluationBasis",
     "FactLoad",
     "FindingCoverage",
     "FindingPage",
@@ -111,6 +112,7 @@ __all__ = [
     "RiskFindingRepository",
     "RiskReportRepository",
     "StoredFinding",
+    "evaluation_statement",
 ]
 
 MAX_RESOURCES: Final = 5_000
@@ -1262,6 +1264,32 @@ class FindingCoverage:
 
 
 @dataclass(frozen=True, slots=True)
+class EvaluationBasis:
+    """One evaluation, as an explanation of a finding it decided needs it (B16)."""
+
+    evaluation_id: UUID
+    basis_token: str | None
+    """The collection basis token it read; None when it predates migration 0018."""
+    complete: bool
+    """The same rule as :meth:`RiskReportRepository.coverage`: whole scope, no truncation."""
+    truncation: str | None
+    rules_skipped: tuple[str, ...]
+    completed_at: dt.datetime | None
+
+
+def evaluation_statement(evaluation_id: UUID) -> sa.Select[Any]:
+    """The columns of one ``risk_evaluations`` row an explanation reads."""
+    return sa.select(
+        risk_evaluations.c.evaluation_id,
+        risk_evaluations.c.basis_token,
+        risk_evaluations.c.scope_complete,
+        risk_evaluations.c.error,
+        risk_evaluations.c.rules_skipped,
+        risk_evaluations.c.completed_at,
+    ).where(risk_evaluations.c.evaluation_id == evaluation_id)
+
+
+@dataclass(frozen=True, slots=True)
 class FindingPage:
     """One page of findings, with the counts that put it in proportion."""
 
@@ -1440,6 +1468,20 @@ class RiskReportRepository:
             truncation=row.error,
             evaluation_id=row.evaluation_id,
             basis_token=row.basis_token,
+        )
+
+    async def evaluation_basis(self, evaluation_id: UUID) -> EvaluationBasis | None:
+        """One evaluation's basis and coverage, or None when no such row exists."""
+        row = (await self._session.execute(evaluation_statement(evaluation_id))).one_or_none()
+        if row is None:
+            return None
+        return EvaluationBasis(
+            evaluation_id=row.evaluation_id,
+            basis_token=row.basis_token,
+            complete=bool(row.scope_complete) and row.error is None,
+            truncation=row.error,
+            rules_skipped=tuple(row.rules_skipped or ()),
+            completed_at=row.completed_at,
         )
 
     async def open_findings_on_servers(self, servers: Sequence[str]) -> dict[str, int]:

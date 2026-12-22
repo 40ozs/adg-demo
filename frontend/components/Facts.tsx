@@ -1,4 +1,6 @@
-import { Fragment, type JSX, type ReactNode } from "react";
+import type { JSX, ReactNode } from "react";
+
+import { DescriptionList } from "enterprise-ui";
 
 import type { Note } from "@/lib/acl";
 import type { ProvenanceView } from "@/lib/contracts";
@@ -8,20 +10,17 @@ export interface Fact {
   value: ReactNode;
 }
 
-/** A definition list of collected facts. */
+/**
+ * A definition list of collected facts.
+ *
+ * Renders through enterprise-ui's `DescriptionList` rather than a bespoke `<dl>` — same
+ * term/detail shape, pure markup, server-renderable, and this was the one duplicated piece
+ * of "two-column key/value list" logic ADG had wrapped in a reusable component (the many
+ * hand-written `<dl className="facts">` blocks elsewhere in the app are page-local markup,
+ * not this component, and are left as they are).
+ */
 export function FactList({ facts }: { facts: readonly Fact[] }): JSX.Element {
-  return (
-    // Fragments rather than wrapper elements: `dl.facts` is a two-column grid, and a
-    // wrapper would become the grid item instead of the term and its value.
-    <dl className="facts">
-      {facts.map((fact) => (
-        <Fragment key={fact.term}>
-          <dt>{fact.term}</dt>
-          <dd>{fact.value}</dd>
-        </Fragment>
-      ))}
-    </dl>
-  );
+  return <DescriptionList items={facts.map((fact) => ({ term: fact.term, detail: fact.value }))} />;
 }
 
 /**

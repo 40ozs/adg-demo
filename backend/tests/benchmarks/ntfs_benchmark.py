@@ -76,6 +76,7 @@ from app.models.schema import (
     smb_shares,
 )
 from app.runtime import install_selector_event_loop_policy
+from tests.support.auth import auth_headers
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
@@ -512,7 +513,12 @@ async def run_query_suite(suite: Suite, url: str, keys: dict[str, Any]) -> None:
     resource = quote(keys["deep_path"], safe="")
     share = quote(keys["share_key"], safe="")
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://benchmark") as client:
+    # Signed in, as tests/db and the other benchmarks are: every read route needs a credential.
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://benchmark",
+        headers=auth_headers(settings),
+    ) as client:
         try:
             small = {}
             large = {}

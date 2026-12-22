@@ -36,7 +36,16 @@ def test_a_request_without_the_key_is_refused(headers: dict[str, str]) -> None:
     response = _client().get("/runtime", headers=headers)
 
     assert response.status_code == 403
-    assert response.json() == {"detail": "This API answers only its staging proxy."}
+    body = response.json()
+    assert body.pop("detail") == "This API answers only its staging proxy."
+    # The C5 envelope beside detail (B08), carrying the response's own request id (C6).
+    assert body == {
+        "error": {
+            "code": "forbidden",
+            "message": "The caller is not permitted to do this.",
+            "request_id": response.headers["X-Request-ID"],
+        }
+    }
 
 
 def test_a_request_with_the_key_reaches_the_api() -> None:

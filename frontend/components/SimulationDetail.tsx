@@ -145,10 +145,13 @@ export function SimulationRerun({
   simulationId,
   name,
   stale,
+  refused = null,
 }: {
   simulationId: string;
   name: string;
   stale: boolean;
+  /** The demo policy's reason re-running is refused (a public release), or null. */
+  refused?: string | null;
 }): JSX.Element {
   const [report, setReport] = useState<SimulationReportView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -187,11 +190,17 @@ export function SimulationRerun({
             : "Measures the proposal against the estate as it stands now, and keeps the result beside the others."}
         </p>
         <div className={styles.actions}>
-          <button type="button" className="button" disabled={busy} onClick={() => void run()}>
+          <button
+            type="button"
+            className="button"
+            disabled={busy || refused !== null}
+            onClick={() => void run()}
+          >
             {busy ? "Evaluating…" : "Run this proposal again"}
           </button>
           <span className="muted">
-            Reads ADG&rsquo;s collected facts and records an answer. Changes no permission.
+            {refused ??
+              "Reads ADG’s collected facts and records an answer. Changes no permission."}
           </span>
         </div>
         {error && (

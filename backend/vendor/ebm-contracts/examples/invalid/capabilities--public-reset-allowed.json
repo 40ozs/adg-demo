@@ -1,0 +1,51 @@
+{
+  "contract": "ebm.demo-capabilities/1",
+  "runtime_type": "NON_CONFORMING",
+  "nonconformance": {
+    "rules_unmet": [
+      "R0",
+      "public-writes-persist"
+    ],
+    "reason": "Live API over one writable PostgreSQL shared by all visitors; public planner writes persist.",
+    "tracking": "OQ-B01-1"
+  },
+  "public_reset_allowed": true,
+  "capabilities": [
+    {
+      "id": "remediation.plans",
+      "title": "Write a change plan",
+      "treatment": "available",
+      "native_class": "supported",
+      "persistence": "shared_demo_store",
+      "reason": "Planner writes persist in the shared demo database.",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/api/v1/remediation"
+        }
+      ]
+    },
+    {
+      "id": "demo.scans",
+      "title": "Run a synthetic scan",
+      "treatment": "simulated",
+      "native_class": "simulated",
+      "persistence": "none",
+      "reason": "Admin only; simulated."
+    }
+  ],
+  "session": {
+    "create": null,
+    "read": {
+      "method": "GET",
+      "path": "/auth/me",
+      "success_status": 200
+    },
+    "terminate": null,
+    "reset": null
+  },
+  "health": {
+    "live": "/health/live",
+    "ready": "/health/ready"
+  }
+}

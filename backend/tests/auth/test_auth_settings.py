@@ -8,11 +8,14 @@ directions here rather than trusted to one validator.
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
-from app.auth.roles import Role
-from app.config import MIN_COLLECTOR_KEY_LENGTH, build_settings
+from app.auth.roles import ROLE_CAPABILITIES, Capability, Role
+from app.config import MIN_COLLECTOR_KEY_LENGTH, Settings, build_settings
 
 PRODUCTION = {
     "environment": "production",
@@ -157,3 +160,103 @@ class TestTheDevelopmentAccountList:
             build_settings(dev_auth_token_lifetime_minutes=0)
         with pytest.raises(ValidationError):
             build_settings(dev_auth_token_lifetime_minutes=10_000)
+
+
+class TestAReleaseDeploymentOffersNoPrivilegedAccount:
+    """B12 T12: a deployment of an exported demo release is public, so its account list is
+    the visitor policy and may not offer 'admin' or any role holding 'collectors:ingest'."""
+
+    @staticmethod
+    def _demo(tmp_path: Path, *, record: bool, **overrides: Any) -> Settings:
+        path = tmp_path / "demo-release.json"
+        path.write_text("{}", encoding="utf-8")
+        return build_settings(
+            environment="test",
+            runtime_mode="demo",
+            database_url="postgresql+psycopg://adg:pw@localhost:5432/adg_demo",
+            demo_release_record=str(path) if record else "",
+            **overrides,
+        )
+
+    def test_the_default_list_is_refused_naming_admin(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="offers admin"):
+            self._demo(tmp_path, record=True)
+
+    def test_an_explicit_admin_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValidationError, match="offers boss"):
+            self._demo(tmp_path, record=True, dev_auth_users="viewer:viewer,boss:admin")
+
+    def test_a_role_holding_collectors_ingest_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(
+            ROLE_CAPABILITIES,
+            Role.AUDITOR,
+            ROLE_CAPABILITIES[Role.AUDITOR] | {Capability.COLLECTORS_INGEST},
+        )
+        with pytest.raises(ValidationError, match="offers auditor"):
+            self._demo(tmp_path, record=True, dev_auth_users="viewer:viewer,auditor:auditor")
+
+    def test_the_public_accounts_are_accepted(self, tmp_path: Path) -> None:
+        settings = self._demo(
+            tmp_path, record=True, dev_auth_users="viewer:viewer,planner:remediation_planner"
+        )
+
+        assert [user.username for user in settings.development_users] == ["viewer", "planner"]
+
+    def test_a_checkout_demo_keeps_the_default_list(self, tmp_path: Path) -> None:
+        settings = self._demo(tmp_path, record=False)
+
+        assert "admin" in [user.username for user in settings.development_users]
+
+    def test_a_visitor_account_above_viewer_is_refused(self, tmp_path: Path) -> None:
+        """B12F T1: the first account is the one-click visitor; it must be viewer-level."""
+        with pytest.raises(ValidationError, match=r"account \(planner\) is the account"):
+            self._demo(
+                tmp_path, record=True, dev_auth_users="planner:remediation_planner,viewer:viewer"
+            )
+
+    def test_the_viewer_first_list_names_the_visitor(self, tmp_path: Path) -> None:
+        settings = self._demo(
+            tmp_path, record=True, dev_auth_users="viewer:viewer,planner:remediation_planner"
+        )
+
+        assert settings.visitor_account == "viewer"
+
+    def test_a_checkout_demo_accepts_any_order_and_has_no_visitor(self, tmp_path: Path) -> None:
+        settings = self._demo(
+            tmp_path, record=False, dev_auth_users="planner:remediation_planner,viewer:viewer"
+        )
+
+        assert settings.visitor_account is None
+
+
+class TestClientAddressTrust:
+    """B12F, D-12 condition 2: a client address is trusted only behind an edge secret."""
+
+    EDGE = "an-edge-secret-for-these-tests-only-0123456789"
+
+    def test_it_is_off_by_default_with_no_secret(self) -> None:
+        settings = build_settings(environment="test")
+        assert settings.client_ip_trust is False
+        assert settings.client_ip_edge_secret == ""
+
+    def test_trust_without_a_secret_does_not_start(self) -> None:
+        with pytest.raises(ValidationError, match="ADG_CLIENT_IP_EDGE_SECRET must be set"):
+            build_settings(environment="test", client_ip_trust=True)
+
+    def test_trust_with_a_short_secret_does_not_start(self) -> None:
+        with pytest.raises(ValidationError, match="at least 32"):
+            build_settings(environment="test", client_ip_trust=True, client_ip_edge_secret="short")
+
+    def test_trust_with_a_secret_starts(self) -> None:
+        settings = build_settings(
+            environment="test", client_ip_trust=True, client_ip_edge_secret=self.EDGE
+        )
+        assert settings.client_ip_trust is True
+
+    def test_the_secret_comes_from_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("ADG_CLIENT_IP_TRUST", "true")
+        monkeypatch.setenv("ADG_CLIENT_IP_EDGE_SECRET", self.EDGE)
+        settings = Settings(_env_file=None)  # type: ignore[call-arg]
+        assert (settings.client_ip_trust, settings.client_ip_edge_secret) == (True, self.EDGE)

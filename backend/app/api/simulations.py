@@ -59,7 +59,7 @@ from app.access_engine import AccessPath, CausalPath
 from app.api.access import RightsView, render_rights
 from app.api.deps import Session
 from app.api.graph import PrincipalSummary, principal_summary
-from app.api.pagination import PageInfo, normalize_limit
+from app.api.pagination import InvalidCursor, PageInfo, normalize_limit
 from app.auth.dependencies import CurrentPrincipal, requires
 from app.auth.principal import AuthenticatedPrincipal
 from app.auth.roles import Capability
@@ -879,7 +879,8 @@ async def list_simulations(
     try:
         page = await SimulationStore(session).list(limit=page_size, after=cursor)
     except DomainValidationError as error:
-        raise _unprocessable(error) from error
+        # Only the cursor can be invalid here: same 422 and detail, code invalid_cursor (C7).
+        raise InvalidCursor(str(error)) from error
     current = await SimulationService(session).current_basis()
     return StoredSimulationsResponse(
         notice=NON_DESTRUCTIVE_NOTICE,
@@ -898,7 +899,9 @@ async def list_simulations(
 async def get_simulation(
     simulation_id: SimulationIdPath,
     session: Session,
-    evaluation_limit: Annotated[int, Query(ge=1, le=50)] = 10,
+    evaluation_limit: Annotated[
+        int, Query(ge=1, le=50, description="The most recent runs to include.")
+    ] = 10,
 ) -> SimulationDetailView:
     """The proposal as it was written, and every time it has been run.
 

@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:scenario:1",
+  "title": "ebm.scenario/1 - one item of GET /api/v1/demo/scenarios, or GET /api/v1/demo/scenarios/{id}",
+  "description": "Navigation metadata for a demo scenario. It names where to start and what it is about; it never carries the computed answer.",
+  "type": "object",
+  "required": ["id", "application", "title", "summary", "kind", "native_kind", "canonical_scenario_id", "entities", "start"],
+  "properties": {
+    "contract": { "const": "ebm.scenario/1", "description": "Optional on this item shape." },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "description": "App-scoped scenario key, verbatim (ADG scenario key, OGWA scenario key, AO DD-nn)."
+    },
+    "application": { "enum": ["adg", "ogwa", "csw", "ao"] },
+    "title": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string", "minLength": 1 },
+    "kind": { "enum": ["investigation", "comparison", "walkthrough", "lifecycle", "finding", "collection", "other"] },
+    "native_kind": { "type": "string", "minLength": 1 },
+    "canonical_scenario_id": {
+      "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^scn_[0-9A-HJKMNP-TV-Z]{12}$" }],
+      "description": "The synthetic-enterprise scenario this is derived from, only when a recorded mapping exists. Null otherwise; never guessed."
+    },
+    "entities": { "type": "array", "items": { "$ref": "urn:ebm:contracts:entity-reference:1" } },
+    "start": {
+      "type": "array",
+      "description": "Existing API calls the client makes to begin. Paths are this app's existing endpoints.",
+      "items": {
+        "type": "object",
+        "required": ["rel", "method", "path"],
+        "properties": {
+          "rel": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+          "method": { "enum": ["GET", "POST"] },
+          "path": { "type": "string", "pattern": "^/" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "native": { "type": "object", "description": "The app's existing scenario object, verbatim, for clients that need app detail." },
+    "guide": {
+      "$ref": "#/$defs/guide",
+      "description": "ebm-contracts 1.1.0. Present only on a guided walkthrough. Authored, dataset-scoped navigation and expectations; never computed at request time."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "list": {
+      "title": "ebm.scenario/1 list - body of GET /api/v1/demo/scenarios",
+      "type": "object",
+      "required": ["items", "page"],
+      "properties": { "items": { "type": "array", "items": { "$ref": "urn:ebm:contracts:scenario:1" } }, "page": { "$ref": "urn:ebm:contracts:pagination-meta:1" } },
+      "additionalProperties": true
+    },
+    "guide": {
+      "type": "object",
+      "required": ["objective", "personas", "estimated_minutes", "starting_context", "investigation_steps", "expected_outcomes", "required_capabilities", "evidence_links", "limitations", "dataset_requirements", "presentation"],
+      "properties": {
+        "objective": { "type": "string", "minLength": 1, "description": "What the visitor will be able to explain at the end." },
+        "personas": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "$ref": "#/$defs/persona_id" },
+          "description": "C16 persona ids (this app's GET /api/v1/demo/personas) that can complete every non-mutating step. A consumer shows only those its C16 list offers with sign_in other than unavailable."
+        },
+        "estimated_minutes": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "starting_context": {
+          "type": "object",
+          "required": ["persona", "snapshot", "ui_path", "preconditions"],
+          "properties": {
+            "persona": { "$ref": "#/$defs/persona_id", "description": "Default persona; MUST be listed in personas." },
+            "snapshot": { "type": ["string", "null"], "minLength": 1, "description": "The app's own snapshot or point-in-time selector, verbatim (AO 'current' or an epoch id); null = the app's default." },
+            "ui_path": { "type": ["string", "null"], "pattern": "^[/#]", "description": "The app's own UI route where the walkthrough starts (ADG /access/explain, AO #/privilege); null if none." },
+            "preconditions": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          },
+          "additionalProperties": false
+        },
+        "investigation_steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/guide_step" }, "description": "Ordered; n runs 1..len without gaps (checked by contract tests and the probe)." },
+        "expected_outcomes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/guide_outcome" } },
+        "required_capabilities": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/guide_capability" } },
+        "evidence_links": { "type": "array", "items": { "$ref": "#/$defs/guide_evidence_link" } },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["code", "text"],
+            "properties": { "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])" }, "text": { "type": "string", "minLength": 1 } },
+            "additionalProperties": false
+          }
+        },
+        "dataset_requirements": { "$ref": "#/$defs/dataset_requirements" },
+        "presentation": { "$ref": "#/$defs/presentation" }
+      },
+      "additionalProperties": false
+    },
+    "persona_id": { "$ref": "urn:ebm:contracts:persona:1#/properties/id" },
+    "guide_step": {
+      "type": "object",
+      "required": ["n", "title", "instruction", "request", "ui_path", "persona", "mutates", "outcomes", "evidence"],
+      "properties": {
+        "n": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "instruction": { "type": "string", "minLength": 1, "description": "What to look at; never the answer." },
+        "request": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "required": ["method", "path", "query"],
+              "properties": {
+                "method": { "enum": ["GET", "POST"] },
+                "path": { "$ref": "#/$defs/concrete_path", "description": "Concrete path of an existing route: segments percent-encoded (upper-case hex), no template braces, no query or fragment. A segment filled from an earlier step is the placeholder _ named by path_bindings." },
+                "path_bindings": { "$ref": "#/$defs/path_bindings" },
+                "query": { "$ref": "#/$defs/query" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "ui_path": { "type": ["string", "null"], "pattern": "^[/#]" },
+        "persona": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/persona_id" }], "description": "Overrides starting_context.persona for this step only." },
+        "mutates": { "type": "boolean", "description": "true: the step writes. Consumers MUST NOT offer it under LIVE_READ_ONLY or STATIC_REPLAY; only development or the caller's own ISOLATED_SANDBOX." },
+        "outcomes": { "type": "array", "items": { "$ref": "#/$defs/local_id" }, "uniqueItems": true, "description": "Ids of expected_outcomes observable after this step." },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/local_id" }, "uniqueItems": true, "description": "rels of evidence_links relevant to this step." }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        { "if": { "properties": { "mutates": { "const": true } } }, "then": { "properties": { "request": { "type": "object", "properties": { "method": { "const": "POST" } } } } } },
+        { "if": { "properties": { "request": { "type": "object", "properties": { "method": { "const": "POST" } }, "required": ["method"] } }, "required": ["request"] }, "then": { "properties": { "mutates": { "const": true } } } }
+      ]
+    },
+    "step_binding": {
+      "type": "object", "required": ["from_step", "pointer"],
+      "properties": { "from_step": { "type": "integer", "minimum": 1 }, "pointer": { "$ref": "#/$defs/json_pointer" } },
+      "additionalProperties": false
+    },
+    "local_id": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+    "json_pointer": { "type": "string", "pattern": "^(?:/(?:[^/~\\u0000-\\u001f]|~[01])*)+(?![\\s\\S])", "description": "RFC 6901 pointer into an earlier step's response body (no control characters)." },
+    "concrete_path": {
+      "type": "string",
+      "pattern": "^(?:/(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-F]{2})+)+(?![\\s\\S])",
+      "not": { "pattern": "^/(?:[^/]*/){0,2}(?:[^/]*%|_(?:/|(?![\\s\\S])))|/(?:\\.|%2E){1,2}(?:/|(?![\\s\\S]))" },
+      "description": "A concrete route path: one or more non-empty segments of RFC 3986 pchar, percent-encoded with upper-case hex. No ?, #, braces, whitespace or control characters. No % and no _ placeholder in the first three segments (the fixed /api/v<N>/<resource> part, so a route prefix cannot be disguised by encoding or substitution) and no dot segments, literal or percent-encoded (%2E)."
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": { "oneOf": [{ "type": "string" }, { "$ref": "#/$defs/step_binding" }] },
+      "description": "Query parameters by name. String values are unencoded (the client encodes them); a step_binding takes the value from an earlier step's response."
+    },
+    "path_bindings": {
+      "type": "array", "minItems": 1,
+      "items": { "$ref": "#/$defs/path_binding" },
+      "description": "Path segments filled from an earlier step's response (e.g. a run id). Each bound segment is the placeholder _ in path; the client substitutes the percent-encoded value."
+    },
+    "path_binding": {
+      "type": "object", "required": ["segment", "from_step", "pointer"],
+      "properties": {
+        "segment": { "type": "integer", "minimum": 1, "description": "1-based index of the path segment it fills (/api/v1/scan-runs/_ : segment 4)." },
+        "from_step": { "type": "integer", "minimum": 1, "description": "The investigation step whose response supplies the value. On a step it is lower than that step's n; on an evidence link it is no higher than the lowest step listing the link in evidence." },
+        "pointer": { "$ref": "#/$defs/json_pointer" }
+      },
+      "additionalProperties": false
+    },
+    "guide_outcome": {
+      "type": "object", "required": ["id", "statement", "asserted_by"],
+      "properties": {
+        "id": { "$ref": "#/$defs/local_id" },
+        "statement": { "type": "string", "minLength": 1, "description": "An observable state of the app's real views on this dataset, as a test asserts it. Authored text, not computed (D-B14-1)." },
+        "asserted_by": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z0-9_./-]+::", "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]|::(?:[ \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000]|(?![\\s\\S]))|[ \\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000](?![\\s\\S])" } }, "description": "Repository-relative test node ids at the serving commit: a strict file path, then :: and the test name (pytest node form, or a TS path::name whose name may contain spaces and punctuation). The name is not empty, has no leading or trailing whitespace after any ::, and holds no control (C0, DEL, C1), line/paragraph separator, zero-width, bidi or BOM character. The app's contract test resolves each id." }
+      },
+      "additionalProperties": false
+    },
+    "guide_capability": {
+      "type": "object", "required": ["method", "path", "c2_capability"],
+      "properties": {
+        "method": { "enum": ["GET", "POST"] },
+        "path": { "type": "string", "pattern": "^/", "description": "Route template exactly as in the app's OpenAPI document." },
+        "c2_capability": { "type": ["string", "null"], "minLength": 1, "description": "The C2 capability id covering this route when the app's full C2 declares one; null otherwise (never invented)." }
+      },
+      "additionalProperties": false
+    },
+    "guide_evidence_link": {
+      "type": "object", "required": ["rel", "kind", "method", "path", "ref"],
+      "properties": {
+        "rel": { "$ref": "#/$defs/local_id" },
+        "kind": { "enum": ["observation", "collection_run", "audit_event", "export", "explanation"], "description": "C12 evidence kind of what the route returns, or explanation: the route is a C19 route under /api/v1/explanations/ answering ebm.explanation/1 (CD-B16-7). An explanation is not a C12 record, so its ref is null." },
+        "method": { "const": "GET" },
+        "path": { "$ref": "#/$defs/concrete_path", "description": "Concrete existing route returning the evidence records (C12 kinds: the payload shape is the app's) or the explanation (kind explanation). Same form as a step path." },
+        "path_bindings": { "$ref": "#/$defs/path_bindings" },
+        "query": { "$ref": "#/$defs/query" },
+        "ref": { "oneOf": [{ "type": "null" }, { "$ref": "urn:ebm:contracts:evidence-ref:1" }], "description": "A C12 reference only when the record id is stable for this dataset (e.g. a captured export); otherwise null." }
+      },
+      "additionalProperties": false,
+      "if": { "properties": { "kind": { "const": "explanation" } }, "required": ["kind"] },
+      "then": { "properties": { "path": { "pattern": "^/api/v1/explanations/" }, "ref": { "type": "null" } } },
+      "else": { "properties": { "path": { "not": { "pattern": "^/api/v1/explanations(?:/|(?![\\s\\S]))" } } } }
+    },
+    "dataset_requirements": {
+      "type": "object", "required": ["dataset", "contract_version", "projection", "snapshots", "se_scenario_keys"],
+      "properties": {
+        "dataset": { "type": "string", "pattern": "^[a-z0-9-]+@[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "contract_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "projection": { "type": "string", "pattern": "^(adg|ogwa|csw|ao)@[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "snapshots": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "se_scenario_keys": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}(?![\\s\\S])" }, "description": "synthetic-enterprise scenario keys this guide relies on; each MUST appear in the vendored projection header's scenarios list." }
+      },
+      "additionalProperties": false
+    },
+    "presentation": {
+      "type": "object", "required": ["source", "capture_source_revision"],
+      "properties": {
+        "source": { "enum": ["live", "captured"] },
+        "capture_source_revision": { "oneOf": [{ "type": "null" }, { "type": "string", "pattern": "^[0-9a-f]{40}$" }] }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        { "if": { "properties": { "source": { "const": "live" } } }, "then": { "properties": { "capture_source_revision": { "type": "null" } } } },
+        { "if": { "properties": { "source": { "const": "captured" } } }, "then": { "properties": { "capture_source_revision": { "type": "string" } } } }
+      ]
+    }
+  }
+}

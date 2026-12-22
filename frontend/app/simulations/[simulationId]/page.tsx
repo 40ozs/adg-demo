@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import type { JSX } from "react";
 import Link from "next/link";
 
-import { fetchSimulation, fetchSimulationExport } from "@/lib/api/adg";
+import { fetchDemoPolicy, fetchSimulation, fetchSimulationExport } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
-import { readStoredReport } from "@/lib/simulation";
+import { RERUN_ROUTE, demoRefusal, readStoredReport } from "@/lib/simulation";
 import { classify } from "@/lib/state";
 import { StateMessage } from "@/components/Banners";
 import { BaselinePanel, EvaluationHistory, SimulationNotice } from "@/components/Simulation";
@@ -41,9 +41,10 @@ export default async function SimulationDetailPage({
   }
 
   const token = viewer.session.accessToken;
-  const [detail, exported] = await Promise.all([
+  const [detail, exported, policy] = await Promise.all([
     fetchSimulation(token, simulationId),
     fetchSimulationExport(token, simulationId),
+    fetchDemoPolicy(token),
   ]);
   const state = classify(detail, { isEmpty: () => false, subject: "this proposal" });
 
@@ -101,7 +102,12 @@ export default async function SimulationDetailPage({
         </div>
       )}
 
-      <SimulationRerun simulationId={simulationId} name={simulation.name} stale={stale} />
+      <SimulationRerun
+        simulationId={simulationId}
+        name={simulation.name}
+        stale={stale}
+        refused={demoRefusal(policy, RERUN_ROUTE)}
+      />
 
       <EvaluationHistory evaluations={evaluations} />
 

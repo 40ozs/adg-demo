@@ -24,11 +24,30 @@
  */
 
 import type {
+  DemoPolicyEntry,
   SimulationCaveatView,
   SimulationDeltaView,
   SimulationReportView,
   SimulationSummaryView,
 } from "@/lib/contracts";
+
+// ------------------------------------------------------------------- the demo policy
+
+/** The API route that stores a proposal, and the one that runs a stored one again. */
+export const STORE_ROUTE = ["POST", "/api/v1/simulations"] as const;
+export const RERUN_ROUTE = ["POST", "/api/v1/simulations/{simulation_id}/evaluations"] as const;
+
+/**
+ * Why the demo's effective policy refuses `route`, or null when it is served (B12F: a public
+ * release refuses every write that would be stored). The reason is the API's own sentence.
+ */
+export function demoRefusal(
+  policy: readonly DemoPolicyEntry[] | undefined,
+  [method, path]: readonly [string, string],
+): string | null {
+  const entry = policy?.find((item) => item.method === method && item.path === path);
+  return entry?.treatment === "unavailable" ? entry.reason : null;
+}
 
 // ------------------------------------------------------------------- the proposal
 

@@ -25,9 +25,12 @@ exactly how the capability audit distinguishes "allowed through" from "refused".
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 from typing import Any
 
+import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -39,9 +42,11 @@ from app.auth.roles import (
     Role,
     capabilities_for,
 )
+from app.auth.tokens import DEVELOPMENT_AUDIENCE, DEVELOPMENT_ISSUER
 from app.config import Settings, build_settings
 from app.db import ConnectivityResult
 from app.main import create_app
+from tests.conftest import SessionStubDatabase
 from tests.support.auth import auth_headers, development_token, token_for_roles
 
 #: Values substituted into path parameters. Any syntactically acceptable value does: the
@@ -73,6 +78,9 @@ class ExplodingDatabase:
     """A database that fails loudly if anything opens a session."""
 
     async def check_connectivity(self) -> ConnectivityResult:
+        return ConnectivityResult(ok=True, latency_ms=1.0)
+
+    async def check_schema_revision(self, expected: str) -> ConnectivityResult:
         return ConnectivityResult(ok=True, latency_ms=1.0)
 
     async def dispose(self) -> None:
@@ -193,9 +201,15 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     # Real or synthetic data. Public so the demo indicator shows before sign-in; it discloses
     # the runtime mode and, on a demo only, the synthetic dataset's name card.
     ("GET", "/runtime"): None,
+    # The shared runtime metadata (C1): public for the reason /runtime is. Its capability
+    # document (C2) keeps the collectors:read gate of the operations view it describes.
+    ("GET", "/api/v1/demo/info"): None,
+    ("GET", "/api/v1/demo/capabilities"): Capability.COLLECTORS_READ.value,
     ("GET", "/auth/config"): None,
     ("POST", "/auth/dev/login"): None,
     ("GET", "/auth/me"): AUTHENTICATED,
+    # B12 E24: ends the presented token; any valid token may end itself.
+    ("POST", "/auth/dev/logout"): AUTHENTICATED,
     # Ingestion. Written by a collector key far more often than by a person.
     ("POST", "/api/v1/scan-runs"): INGEST,
     ("POST", "/api/v1/scan-runs/{run_id}/batches"): INGEST,
@@ -204,6 +218,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     # at an empty page has to be able to find out whether anything ran.
     ("GET", "/api/v1/scan-runs"): Capability.COLLECTORS_READ.value,
     ("GET", "/api/v1/scan-runs/{run_id}"): Capability.COLLECTORS_READ.value,
+    ("GET", "/api/v1/scan-runs/{run_id}/operation"): Capability.COLLECTORS_READ.value,
     ("GET", "/api/v1/collection/status"): Capability.COLLECTORS_READ.value,
     ("GET", "/api/v1/collection/operations"): Capability.COLLECTORS_READ.value,
     ("GET", "/api/v1/collection/coverage"): Capability.COLLECTORS_READ.value,
@@ -233,6 +248,10 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ): Capability.ACCESS_READ.value,
     ("GET", "/api/v1/access/resources/{resource}/principals"): Capability.ACCESS_READ.value,
     ("GET", "/api/v1/access/explain"): Capability.ACCESS_READ.value,
+    # C19 explanations (B16): the capability of the native route each explains.
+    ("GET", "/api/v1/explanations/access"): Capability.ACCESS_READ.value,
+    ("GET", "/api/v1/explanations/risk-findings/{key}"): Capability.RISKS_READ.value,
+    ("GET", "/api/v1/explanations/governance-items/{item_id}"): Capability.GOVERNANCE_READ.value,
     ("GET", "/api/v1/access/paths"): Capability.ACCESS_READ.value,
     (
         "GET",
@@ -732,6 +751,297 @@ class TestTheDevelopmentLoginRoute:
         assert response.status_code == 404
 
 
+EDGE_SECRET = "an-edge-secret-for-these-tests-only-0123456789"
+
+
+def _claims(response: Any) -> dict[str, Any]:
+    assert response.status_code == 200, response.text
+    return dict(jwt.decode(response.json()["access_token"], options={"verify_signature": False}))
+
+
+class TestClientIdentity:
+    """B12F, D-12: the ``ck`` claim exists only for a trusted, edge-proven client address."""
+
+    @staticmethod
+    def _settings(**overrides: Any) -> Settings:
+        return build_settings(
+            environment="test",
+            log_format="text",
+            dev_auth_secret="a-fixed-secret-for-these-tests-only",
+            **overrides,
+        )
+
+    @pytest.fixture
+    def trusted(self) -> Settings:
+        return self._settings(client_ip_trust=True, client_ip_edge_secret=EDGE_SECRET)
+
+    @staticmethod
+    async def _login(settings: Settings, **headers: str) -> Any:
+        app = create_app(settings)
+        app.state.database = SessionStubDatabase()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as c:
+            return await c.post("/auth/dev/login", json={"username": "viewer"}, headers=headers)
+
+    @staticmethod
+    def _edge(address: str) -> dict[str, str]:
+        return {"X-ADG-Client-IP": address, "X-ADG-Edge-Secret": EDGE_SECRET}
+
+    async def test_ck_is_derived_from_the_trusted_header(self, trusted: Settings) -> None:
+        first = _claims(await self._login(trusted, **self._edge("203.0.113.7")))
+        again = _claims(await self._login(trusted, **self._edge("203.0.113.7")))
+        other = _claims(await self._login(trusted, **self._edge("203.0.113.8")))
+
+        assert len(first["ck"]) == 16
+        assert first["ck"] == again["ck"] != other["ck"]
+
+    async def test_no_ck_when_trust_is_not_configured(self) -> None:
+        claims = _claims(await self._login(self._settings(), **self._edge("203.0.113.7")))
+        assert "ck" not in claims
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"X-ADG-Client-IP": "203.0.113.7"},
+            {"X-ADG-Client-IP": "203.0.113.7", "X-ADG-Edge-Secret": "wrong-" + EDGE_SECRET},
+            {"X-ADG-Client-IP": "203.0.113.7", "X-ADG-Edge-Secret": EDGE_SECRET[:-1]},
+            {"X-ADG-Client-IP": "203.0.113.7", "X-ADG-Edge-Secret": ""},
+            {"X-Forwarded-For": "203.0.113.7", "X-ADG-Edge-Secret": EDGE_SECRET},
+            {"X-ADG-Edge-Secret": EDGE_SECRET},
+            {"X-ADG-Client-IP": "not-an-address", "X-ADG-Edge-Secret": EDGE_SECRET},
+            {"X-ADG-Client-IP": "203.0.113.7, 198.51.100.1", "X-ADG-Edge-Secret": EDGE_SECRET},
+        ],
+        ids=[
+            "no-edge-secret",
+            "wrong-edge-secret",
+            "truncated-edge-secret",
+            "empty-edge-secret",
+            "forwarded-for-only",
+            "no-address",
+            "garbage-address",
+            "address-list",
+        ],
+    )
+    async def test_an_unproven_or_invalid_client_gets_a_token_without_ck(
+        self, trusted: Settings, headers: dict[str, str]
+    ) -> None:
+        claims = _claims(await self._login(trusted, **headers))
+        assert "ck" not in claims
+
+    async def test_the_edge_secret_is_compared_in_constant_time(
+        self, trusted: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import hmac
+
+        calls: list[tuple[bytes, bytes]] = []
+        real = hmac.compare_digest
+
+        def recording(a: bytes, b: bytes) -> bool:
+            if b == EDGE_SECRET.encode():
+                calls.append((a, b))
+            return bool(real(a, b))
+
+        monkeypatch.setattr(hmac, "compare_digest", recording)
+        refused = _claims(
+            await self._login(trusted, **{**self._edge("203.0.113.7"), "X-ADG-Edge-Secret": "x"})
+        )
+        accepted = _claims(await self._login(trusted, **self._edge("203.0.113.7")))
+
+        assert "ck" not in refused and "ck" in accepted
+        assert calls == [(b"x", EDGE_SECRET.encode()), (EDGE_SECRET.encode(), EDGE_SECRET.encode())]
+
+    async def test_ipv6_is_one_identity_per_56(self, trusted: Settings) -> None:
+        async def ck(address: str) -> str:
+            return str(_claims(await self._login(trusted, **self._edge(address)))["ck"])
+
+        assert await ck("2001:db8:aa:bb00::1") == await ck("2001:db8:aa:bbff:ffff::9")
+        assert await ck("2001:db8:aa:bb00::1") != await ck("2001:db8:aa:cc00::1")
+        assert await ck("::ffff:203.0.113.7") == await ck("203.0.113.7")
+
+    async def test_ck_never_contains_the_address(self, trusted: Settings) -> None:
+        address = "203.0.113.7"
+        claims = _claims(await self._login(trusted, **self._edge(address)))
+        assert address not in claims["ck"]
+        assert address.replace(".", "") not in claims["ck"]
+        assert set(claims["ck"]) <= set("0123456789abcdef")
+
+    async def test_nothing_logged_carries_the_secret_or_the_address(
+        self, trusted: Settings
+    ) -> None:
+        import logging
+
+        records: list[logging.LogRecord] = []
+
+        class Capture(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                records.append(record)
+
+        app = create_app(trusted)  # configures logging, so the capture goes on afterwards
+        app.state.database = SessionStubDatabase()
+        capture = Capture(level=logging.DEBUG)
+        root = logging.getLogger()
+        root.addHandler(capture)
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://testserver"
+            ) as c:
+                for headers in (
+                    self._edge("203.0.113.7"),
+                    {**self._edge("198.51.100.9"), "X-ADG-Edge-Secret": "x"},
+                    self._edge("garbage-198.51.100.10"),
+                ):
+                    login = await c.post(
+                        "/auth/dev/login", json={"username": "viewer"}, headers=headers
+                    )
+                    bearer = {"Authorization": f"Bearer {login.json()['access_token']}"}
+                    await c.post("/auth/dev/logout", headers=bearer)
+        finally:
+            root.removeHandler(capture)
+        logged = " ".join(f"{r.getMessage()} {r.__dict__}" for r in records)
+        for secret in (EDGE_SECRET, "203.0.113.7", "198.51.100.9", "198.51.100.10"):
+            assert secret not in logged
+        assert "edge_unproven" in logged and "invalid_address" in logged
+        assert "client_partitioned" in logged
+
+    async def test_unidentified_clients_are_never_pooled(self, trusted: Settings) -> None:
+        """D-12 condition 1: without a proven identity, past the per-identity cap, one more
+        sign-out signs nobody else out (pooled, P sign-outs would sign everyone out)."""
+        import app.auth.tokens as tokens_module
+
+        app = create_app(trusted)
+        app.state.database = SessionStubDatabase()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as c:
+
+            async def sign_in(**headers: str) -> dict[str, str]:
+                login = await c.post(
+                    "/auth/dev/login", json={"username": "viewer"}, headers=headers
+                )
+                return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            bystanders = [await sign_in(), await sign_in(**{"X-ADG-Client-IP": "203.0.113.7"})]
+            for _ in range(tokens_module.REVOCATION_CLIENT_CAP + 2):
+                visitor = await sign_in(**{"X-ADG-Client-IP": "203.0.113.7"})  # unproven
+                assert (await c.post("/auth/dev/logout", headers=visitor)).status_code == 200
+            answers = [(await c.get("/auth/me", headers=b)).status_code for b in bystanders]
+
+        assert answers == [200, 200]
+
+    async def test_one_identity_signing_out_past_its_cap_signs_out_only_itself(
+        self, trusted: Settings
+    ) -> None:
+        import app.auth.tokens as tokens_module
+
+        app = create_app(trusted)
+        app.state.database = SessionStubDatabase()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as c:
+
+            async def sign_in(**headers: str) -> dict[str, str]:
+                login = await c.post(
+                    "/auth/dev/login", json={"username": "viewer"}, headers=headers
+                )
+                return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+            attacker_other = await sign_in(**self._edge("203.0.113.7"))
+            neighbour = await sign_in(**self._edge("198.51.100.1"))
+            unidentified = await sign_in()
+            for _ in range(tokens_module.REVOCATION_CLIENT_CAP + 1):
+                session = await sign_in(**self._edge("203.0.113.7"))
+                assert (await c.post("/auth/dev/logout", headers=session)).status_code == 200
+            answers = [
+                (await c.get("/auth/me", headers=h)).status_code
+                for h in (attacker_other, neighbour, unidentified)
+            ]
+
+        assert answers == [401, 200, 200]
+
+
+class TestTheDevelopmentLogoutRoute:
+    """B12 E24: ``POST /auth/dev/logout`` revokes the presented token on the server."""
+
+    @pytest.fixture
+    async def client(self, auth_settings: Settings) -> AsyncIterator[AsyncClient]:
+        app = create_app(auth_settings)
+        app.state.database = SessionStubDatabase()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as c:
+            yield c
+
+    @staticmethod
+    async def _sign_in(client: AsyncClient, username: str) -> dict[str, str]:
+        login = await client.post("/auth/dev/login", json={"username": username})
+        return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    async def test_the_token_is_refused_everywhere_after_logout(self, client: AsyncClient) -> None:
+        bearer = await self._sign_in(client, "admin")
+
+        logout = await client.post("/auth/dev/logout", headers=bearer)
+
+        assert (logout.status_code, logout.json()) == (200, {"signed_out": True})
+        me = await client.get("/auth/me", headers=bearer)
+        data = await client.get("/api/v1/servers", headers=bearer)
+        ingest = await client.post("/api/v1/scan-runs", headers=bearer, json={})
+        assert (me.status_code, data.status_code, ingest.status_code) == (401, 401, 401)
+        assert "session has ended" in me.json()["detail"]
+
+    async def test_logging_out_twice_is_a_401(self, client: AsyncClient) -> None:
+        bearer = await self._sign_in(client, "viewer")
+        await client.post("/auth/dev/logout", headers=bearer)
+
+        again = await client.post("/auth/dev/logout", headers=bearer)
+
+        assert again.status_code == 401
+
+    async def test_another_session_is_unaffected(self, client: AsyncClient) -> None:
+        mine = await self._sign_in(client, "viewer")
+        theirs = await self._sign_in(client, "viewer")  # the same account, another visitor
+
+        await client.post("/auth/dev/logout", headers=mine)
+
+        assert (await client.get("/auth/me", headers=theirs)).status_code == 200
+
+    async def test_it_needs_a_token(self, client: AsyncClient) -> None:
+        assert (await client.post("/auth/dev/logout")).status_code == 401
+
+    async def test_it_does_not_exist_in_a_tenant_deployment(self) -> None:
+        settings = build_settings(
+            environment="test",
+            log_format="text",
+            auth_mode="oidc",
+            oidc_issuer="https://login.microsoftonline.com/tenant/v2.0",
+            oidc_audience="api://adg",
+            oidc_jwks_url="https://login.microsoftonline.com/tenant/discovery/v2.0/keys",
+        )
+        app = create_app(settings)
+
+        assert "/auth/dev/logout" not in app.openapi()["paths"]
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            response = await client.post("/auth/dev/logout")
+
+        assert response.status_code == 404
+
+    async def test_a_token_without_a_jti_is_refused(
+        self, client: AsyncClient, auth_settings: Settings
+    ) -> None:
+        now = int(time.time())
+        legacy = jwt.encode(
+            {
+                "iss": DEVELOPMENT_ISSUER,
+                "aud": DEVELOPMENT_AUDIENCE,
+                "sub": "dev:admin",
+                "name": "Development Administrator",
+                "roles": ["admin"],
+                "iat": now,
+                "exp": now + 600,
+            },
+            auth_settings.resolved_dev_auth_secret,
+            algorithm="HS256",
+        )
+
+        me = await client.get("/auth/me", headers={"Authorization": f"Bearer {legacy}"})
+
+        assert me.status_code == 401
+
+
 class TestTheAuthConfigEndpoint:
     async def test_it_announces_development_mode_unmistakably(self, anonymous: AsyncClient) -> None:
         body = (await anonymous.get("/auth/config")).json()
@@ -765,6 +1075,32 @@ class TestTheAuthConfigEndpoint:
         body = (await anonymous.get("/auth/config")).text
 
         assert "secret" not in body.casefold()
+
+    async def test_there_is_no_visitor_account_outside_a_release(
+        self, anonymous: AsyncClient
+    ) -> None:
+        assert (await anonymous.get("/auth/config")).json()["visitor_account"] is None
+
+    async def test_a_release_names_its_first_account_as_the_visitor(self, tmp_path: Path) -> None:
+        """B12F T1: "Explore the demo" signs in as the first configured account."""
+        record = tmp_path / "demo-release.json"
+        record.write_text("{}", encoding="utf-8")
+        settings = build_settings(
+            environment="test",
+            log_format="text",
+            runtime_mode="demo",
+            database_url="postgresql+psycopg://adg:pw@localhost:5432/adg_demo",
+            demo_release_record=str(record),
+            dev_auth_users="viewer:viewer,planner:remediation_planner",
+        )
+        app = create_app(settings)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            body = (await client.get("/auth/config")).json()
+
+        assert body["visitor_account"] == "viewer"
+        assert body["development_accounts"] == ["viewer", "planner"]
 
     async def test_a_tenant_deployment_reports_no_development_accounts(self) -> None:
         settings = build_settings(

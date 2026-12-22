@@ -1,0 +1,22 @@
+{
+  "contract": "ebm.runtime-info/1",
+  "application": {
+    "id": "adg",
+    "name": "ADG",
+    "version": "0.1.0",
+    "source_revision": null,
+    "api_versions": [
+      "v1"
+    ],
+    "openapi_version": "0.1.0",
+    "release": null
+  },
+  "deployment": {
+    "mode": "production",
+    "native_mode": "production",
+    "data_classification": "PRODUCTION",
+    "live_integrations": true
+  },
+  "demo": null,
+  "dataset": null
+}

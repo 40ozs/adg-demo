@@ -615,7 +615,9 @@ async def delivery_queue(session: Session, settings: SettingsDep) -> QueueView:
 async def drain_queue(
     session: Session,
     settings: SettingsDep,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    limit: Annotated[
+        int, Query(ge=1, le=200, description="The most deliveries this pass attempts.")
+    ] = 50,
 ) -> DrainResponse:
     """Run one bounded drain by hand.
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 
+from app.api.ebm import EVERY_MODE_PATHS
 from app.contracts.openapi import (
     DEMO_PATH_PREFIX,
     DEMO_SNAPSHOT_PATH,
@@ -67,7 +68,15 @@ def test_the_demo_routes_are_published_only_in_the_demo_snapshot() -> None:
     production = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
     demo = json.loads(DEMO_SNAPSHOT_PATH.read_text(encoding="utf-8"))
 
-    assert not [path for path in production["paths"] if path.startswith(DEMO_PATH_PREFIX)]
-    assert set(demo["paths"]) == {DEMO_PATH_PREFIX, f"{DEMO_PATH_PREFIX}/scans"}
+    # Only the shared-contract documents every mode answers (B01 C1/C2) are in production.
+    production_demo = {path for path in production["paths"] if path.startswith(DEMO_PATH_PREFIX)}
+    assert production_demo == EVERY_MODE_PATHS
+    assert set(demo["paths"]) == {
+        DEMO_PATH_PREFIX,
+        f"{DEMO_PATH_PREFIX}/scans",
+        f"{DEMO_PATH_PREFIX}/personas",
+        f"{DEMO_PATH_PREFIX}/scenarios",
+        f"{DEMO_PATH_PREFIX}/scenarios/{{scenario_id}}",
+    }
     assert "snapshot-generation-only" not in DEMO_SNAPSHOT_PATH.read_text(encoding="utf-8")
     assert "snapshot:snapshot" not in DEMO_SNAPSHOT_PATH.read_text(encoding="utf-8")

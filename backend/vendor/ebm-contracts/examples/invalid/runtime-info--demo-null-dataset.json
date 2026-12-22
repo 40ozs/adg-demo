@@ -1,0 +1,42 @@
+{
+  "contract": "ebm.runtime-info/1",
+  "application": {
+    "id": "adg",
+    "name": "ADG",
+    "version": "0.1.0",
+    "source_revision": "bb370f8e4531a15166006a1f79f9ca2d64e11a3a",
+    "api_versions": [
+      "v1"
+    ],
+    "openapi_version": "0.1.0",
+    "release": {
+      "release_id": "genesee-press-2.1.0-bb370f8e4531",
+      "exporter": "synthetic-enterprise",
+      "exporter_tool_sha256": "ece3823561880ebf92c5cb3de6727c6b8a0c1d69a5167fb304012b0d3ea82001",
+      "canonical_source_revision": "bb370f8e4531a15166006a1f79f9ca2d64e11a3a",
+      "demo_repo_revision": "bec1340ff91fc4d7e5edd7c6fc88fcc5d3db82c8",
+      "release_record_sha256": "9a6b6cd66de527ffe1e6978740be7c84c5858db27ba943fa8d38e91f6936ae13"
+    }
+  },
+  "deployment": {
+    "mode": "demo",
+    "native_mode": "demo",
+    "data_classification": "SYNTHETIC",
+    "live_integrations": false
+  },
+  "demo": {
+    "runtime_type": "NON_CONFORMING",
+    "nonconformance": {
+      "rules_unmet": [
+        "R0",
+        "public-writes-persist"
+      ],
+      "reason": "Live API over one writable PostgreSQL shared by all visitors; public planner writes persist.",
+      "tracking": "OQ-B01-1"
+    },
+    "metadata_source": "live",
+    "notice": "This environment uses deterministic synthetic data for Genesee Press. No production Active Directory or file servers are connected.",
+    "capture": null
+  },
+  "dataset": null
+}

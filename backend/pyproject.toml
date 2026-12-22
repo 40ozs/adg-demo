@@ -27,6 +27,16 @@ dev = [
     "mypy>=1.11",
 ]
 
+[tool.uv]
+# Exact uv for reproducible locking (ADR-EBM-0001: hash-locked uv.lock, installed with --locked).
+required-version = "==0.13.1"
+
+# The program's only approved package source: the local PyPI cache (ci-cache-01 proxpi). uv.lock records it.
+[[tool.uv.index]]
+name = "ebm-cache"
+url = "http://10.187.69.26:5001/index/"
+default = true
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

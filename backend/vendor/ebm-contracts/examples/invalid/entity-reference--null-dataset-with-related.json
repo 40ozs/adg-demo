@@ -1,0 +1,10 @@
+{
+  "resolution": "related",
+  "canonical_id": "acc_FZBYF3YAP6QH",
+  "related_via": {
+    "relationship_id": "rel_002VFSQ6CFQ4",
+    "relationship_kind": "group_membership",
+    "target_canonical_id": "grp_6G9X8BPF4X3S"
+  },
+  "dataset": null
+}

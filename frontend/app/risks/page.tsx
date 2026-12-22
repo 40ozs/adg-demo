@@ -132,13 +132,6 @@ export default async function RisksPage({
         />
       )}
 
-      {summary.ok && summary.data.collection && (
-        <RiskCoverageLine
-          collection={summary.data.collection}
-          exhaustive={isExhaustive(summary.data)}
-        />
-      )}
-
       <Filters
         severity={severity}
         rule={rule}
@@ -183,6 +176,13 @@ export default async function RisksPage({
             the key in the URL may be wrong. The list above is unaffected.
           </p>
         </div>
+      )}
+
+      {summary.ok && summary.data.collection && (
+        <RiskCoverageLine
+          collection={summary.data.collection}
+          exhaustive={isExhaustive(summary.data)}
+        />
       )}
     </>
   );

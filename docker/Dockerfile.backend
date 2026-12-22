@@ -9,12 +9,15 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Dependencies: exactly the runtime set in backend/uv.lock, every file hash-checked, wheels only
+# (no build step to fetch anything unhashed). The file is the lock's runtime export; CI fails if
+# it falls out of step with uv.lock. The application itself is not installed: the API runs
+# from /app/backend (WORKDIR below), so it imports the source tree.
+COPY docker/backend-requirements.lock.txt /app/requirements.lock.txt
+RUN python -m pip install --require-hashes --no-deps --only-binary :all: -r /app/requirements.lock.txt
+
 COPY backend /app/backend
 COPY database /app/database
-
-# Dependencies come from backend/pyproject.toml only, so the image and a developer
-# workstation can never drift apart.
-RUN python -m pip install --upgrade pip && python -m pip install /app/backend
 
 # Run as an unprivileged user: the API is read-only by default and needs no host rights.
 RUN useradd --create-home --uid 10001 adg && chown -R adg:adg /app

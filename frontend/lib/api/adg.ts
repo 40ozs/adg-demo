@@ -12,6 +12,7 @@ import { cache } from "react";
 
 import type { ApiResult, RequestOptions } from "@/lib/api/client";
 import { apiRequest } from "@/lib/api/client";
+import type { EbmRuntimeInfo, EbmScenarioList } from "@/lib/ebm-contracts.generated";
 import type { SimulationRequestBody } from "@/lib/simulation";
 import type {
   AlertDetailResponse,
@@ -32,6 +33,7 @@ import type {
   CollectionStatus,
   DecisionView,
   DemoOverview,
+  DemoPolicyEntry,
   DevelopmentLogin,
   DirectGroupsResponse,
   DirectoryKind,
@@ -78,6 +80,7 @@ import type {
 export const USED_PATHS = [
   "/auth/config",
   "/runtime",
+  "/api/v1/demo/info",
   "/auth/me",
   "/auth/dev/login",
   "/api/v1/collection/status",
@@ -166,24 +169,77 @@ export const fetchRuntime = cache(function fetchRuntime(
 });
 
 /**
+ * Public, every mode: ebm-contracts C1/C3 runtime metadata. Read only for a demo's declared
+ * dataset clock (`lib/reporting-clock.ts`). Cached per request like `fetchRuntime`.
+ */
+export const fetchDemoInfo = cache(function fetchDemoInfo(): Promise<ApiResult<EbmRuntimeInfo>> {
+  return apiRequest<EbmRuntimeInfo>("/api/v1/demo/info");
+});
+
+/**
  * Paths only a demo deployment serves. Asserted against `docs/contracts/v1/openapi.demo.json`
  * rather than the production document, which deliberately does not carry them.
  */
-export const DEMO_USED_PATHS = ["/api/v1/demo"] as const;
+export const DEMO_USED_PATHS = ["/api/v1/demo", "/api/v1/demo/scenarios"] as const;
 
 /** The demo dataset, its scan generations, its scenarios and the mutation policy. */
 export function fetchDemoOverview(token: string): Promise<ApiResult<DemoOverview>> {
   return apiRequest<DemoOverview>("/api/v1/demo", { token });
 }
 
+/**
+ * Every scenario, investigation and comparison the dataset defines, as `ebm.scenario/1`
+ * items (C14/C15) -- each carrying the canonical synthetic-enterprise entity references its
+ * subjects resolve to, when ADG's projection carries one. P15's cross-app resolver reads
+ * `canonical_id` off these; nothing elsewhere in the frontend invents one.
+ */
+export function fetchDemoScenarios(token: string): Promise<ApiResult<EbmScenarioList>> {
+  return apiRequest<EbmScenarioList>("/api/v1/demo/scenarios", { token });
+}
+
+/**
+ * The demo's effective mutation policy (B12F: on a public release every persisting write is
+ * `unavailable`, with the reason). Empty when this deployment is not a demo or cannot say, so a
+ * control is disabled only on the API's word.
+ */
+export async function fetchDemoPolicy(token: string): Promise<DemoPolicyEntry[]> {
+  const runtime = await fetchRuntime();
+  if (!runtime.ok || runtime.data.runtime_mode !== "demo") {
+    return [];
+  }
+  const overview = await fetchDemoOverview(token);
+  return overview.ok ? overview.data.mutation_policy : [];
+}
+
 export function fetchPrincipal(token: string): Promise<ApiResult<Principal>> {
   return apiRequest<Principal>("/auth/me", { token });
 }
 
-export function developmentLogin(username: string): Promise<ApiResult<DevelopmentLogin>> {
+/** `edge` carries the hosting edge's client-identity headers, which partition revocations (B12F). */
+export function developmentLogin(
+  username: string,
+  edge: Record<string, string> = {},
+): Promise<ApiResult<DevelopmentLogin>> {
   return apiRequest<DevelopmentLogin>("/auth/dev/login", {
     method: "POST",
     body: { username },
+    headers: edge,
+  });
+}
+
+/**
+ * End a development token on the API (B12, E24), so a copy of it stops working too. Short
+ * deadline: callers clear the cookie whatever this answers.
+ */
+export function developmentLogout(
+  token: string,
+  headers: Record<string, string> = {},
+): Promise<ApiResult<{ signed_out: boolean }>> {
+  return apiRequest<{ signed_out: boolean }>("/auth/dev/logout", {
+    method: "POST",
+    token,
+    headers,
+    timeoutMs: 3_000,
   });
 }
 
@@ -730,8 +786,9 @@ export function createWatch(
     cooldown_seconds?: number;
     notes?: string | null;
   },
+  headers: Record<string, string> = {},
 ): Promise<ApiResult<WatchView>> {
-  return apiRequest<WatchView>("/api/v1/alerts/watches", { token, method: "POST", body });
+  return apiRequest<WatchView>("/api/v1/alerts/watches", { token, method: "POST", body, headers });
 }
 
 export function updateWatch(
@@ -744,18 +801,25 @@ export function updateWatch(
     enabled?: boolean;
     notes?: string | null;
   },
+  headers: Record<string, string> = {},
 ): Promise<ApiResult<WatchView>> {
   return apiRequest<WatchView>(`/api/v1/alerts/watches/${segment(watchId)}`, {
     token,
     method: "PATCH",
     body,
+    headers,
   });
 }
 
-export function deleteWatch(token: string, watchId: string): Promise<ApiResult<null>> {
+export function deleteWatch(
+  token: string,
+  watchId: string,
+  headers: Record<string, string> = {},
+): Promise<ApiResult<null>> {
   return apiRequest<null>(`/api/v1/alerts/watches/${segment(watchId)}`, {
     token,
     method: "DELETE",
+    headers,
   });
 }
 
@@ -778,11 +842,13 @@ export function fetchAlertQueue(token: string): Promise<ApiResult<AlertQueueResp
 export function previewSimulation(
   token: string,
   body: SimulationRequestBody,
+  headers: Record<string, string> = {},
 ): Promise<ApiResult<SimulationReportView>> {
   return apiRequest<SimulationReportView>("/api/v1/simulations/preview", {
     token,
     method: "POST",
     body,
+    headers,
     // A bounded simulation is still the most expensive request this API serves, and the
     // server's own time budget is ten seconds. A client timeout under it would abandon a
     // request the API was about to answer.
@@ -793,11 +859,13 @@ export function previewSimulation(
 export function storeSimulation(
   token: string,
   body: SimulationRequestBody & { name: string; description?: string | null },
+  headers: Record<string, string> = {},
 ): Promise<ApiResult<StoredSimulationResponse>> {
   return apiRequest<StoredSimulationResponse>("/api/v1/simulations", {
     token,
     method: "POST",
     body,
+    headers,
     timeoutMs: 30_000,
   });
 }
@@ -821,17 +889,23 @@ export function fetchSimulation(
 export function evaluateSimulation(
   token: string,
   simulationId: string,
+  headers: Record<string, string> = {},
 ): Promise<ApiResult<SimulationReportView>> {
   return apiRequest<SimulationReportView>(
     `/api/v1/simulations/${segment(simulationId)}/evaluations`,
-    { token, method: "POST", timeoutMs: 30_000 },
+    { token, method: "POST", timeoutMs: 30_000, headers },
   );
 }
 
-export function deleteSimulation(token: string, simulationId: string): Promise<ApiResult<null>> {
+export function deleteSimulation(
+  token: string,
+  simulationId: string,
+  headers: Record<string, string> = {},
+): Promise<ApiResult<null>> {
   return apiRequest<null>(`/api/v1/simulations/${segment(simulationId)}`, {
     token,
     method: "DELETE",
+    headers,
   });
 }
 

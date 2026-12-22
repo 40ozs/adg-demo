@@ -2,13 +2,19 @@ import type { Metadata } from "next";
 import type { JSX } from "react";
 import Link from "next/link";
 
-import { fetchChangeSummary, fetchChangeTimeline, fetchChanges } from "@/lib/api/adg";
+import {
+  fetchChangeSummary,
+  fetchChangeTimeline,
+  fetchChanges,
+  fetchRuntime,
+} from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import type { ChangeView } from "@/lib/contracts";
 import { documentTitle, sectionTitle } from "@/lib/nav";
 import { cursorFor, decodeTrail, hrefWith, pageNavigation } from "@/lib/paging";
+import { fetchReportingClock, windowEnding } from "@/lib/reporting-clock";
 import { classify } from "@/lib/state";
-import { StateMessage } from "@/components/Banners";
+import { ReferenceNotice, StateMessage } from "@/components/Banners";
 import { ChangeSummaryStrip, ChangeTimeline } from "@/components/Changes";
 import { PagePosition, Pager } from "@/components/Pager";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
@@ -76,9 +82,8 @@ export default async function ChangesPage({
   }
 
   const days = readDays(single(params.days));
-  const now = new Date();
-  const to = now.toISOString();
-  const from = new Date(now.getTime() - days * 86_400_000).toISOString();
+  const clock = await fetchReportingClock(fetchRuntime(), new Date());
+  const { from, to } = windowEnding(clock.now, days);
   const scope = readScope(params);
   const everything = single(params.show) === "all";
 
@@ -124,7 +129,7 @@ export default async function ChangesPage({
         scan that found it.
       </p>
 
-      <Filters days={days} everything={everything} scope={scope} />
+      <Filters days={days} everything={everything} scope={scope} reference={clock.reference} />
 
       {summary.ok && <ChangeSummaryStrip summary={summary.data} />}
 
@@ -266,14 +271,17 @@ function Filters({
   days,
   everything,
   scope,
+  reference,
 }: {
   days: number;
   everything: boolean;
   scope: Scope;
+  reference: string | null;
 }): JSX.Element {
   const base = { ...scope.link };
   return (
     <nav className="filter-strip" aria-label="Filters">
+      {reference !== null && <ReferenceNotice reference={reference} />}
       <p>
         Window:{" "}
         {RANGES.map((range) => (

@@ -16,6 +16,7 @@ from __future__ import annotations
 import hmac
 import os
 import sys
+import uuid
 from collections.abc import Sequence
 
 import uvicorn
@@ -23,6 +24,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.__main__ import LOOP_FACTORY, parse_args
+from app.api.errors import MESSAGES, REQUEST_ID_HEADER
 from app.config import get_settings
 
 KEY_VARIABLE = "ADG_ORIGIN_KEY"
@@ -46,8 +48,20 @@ class OriginGate:
             supplied = dict(scope["headers"]).get(KEY_HEADER, b"")
             if not hmac.compare_digest(supplied, self._key):
                 if scope["type"] == "http":
+                    # Outside the application, so it carries its own request id (C6) and the
+                    # C5 envelope beside the unchanged detail.
+                    request_id = uuid.uuid4().hex
                     refusal = JSONResponse(
-                        {"detail": "This API answers only its staging proxy."}, status_code=403
+                        {
+                            "detail": "This API answers only its staging proxy.",
+                            "error": {
+                                "code": "forbidden",
+                                "message": MESSAGES["forbidden"],
+                                "request_id": request_id,
+                            },
+                        },
+                        status_code=403,
+                        headers={REQUEST_ID_HEADER: request_id},
                     )
                     await refusal(scope, receive, send)
                 else:

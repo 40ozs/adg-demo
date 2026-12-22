@@ -18,35 +18,33 @@
  * copy of it here would be the more lenient copy.
  */
 
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
+
+import { REQUEST_ID_HEADER, refusal, relayData, relayFailure, requestIdFor } from "@/lib/api/relay";
 
 import { previewSimulation } from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
+import { crossSiteRefusal, isSameOrigin } from "@/lib/auth/origin";
 import type { SimulationRequestBody } from "@/lib/simulation";
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  if (!isSameOrigin(request)) {
+    return crossSiteRefusal(requestId);
+  }
   const session = await currentSession();
   if (session === null) {
-    return NextResponse.json(
-      { detail: "Your session has ended. Sign in again to continue." },
-      { status: 401 },
-    );
+    return refusal(401, "unauthenticated", "Your session has ended. Sign in again to continue.", requestId);
   }
 
   const body = (await request.json().catch(() => null)) as SimulationRequestBody | null;
   if (body === null || !Array.isArray(body.changes)) {
-    return NextResponse.json(
-      { detail: "A proposal is a list of changes. Send at least one." },
-      { status: 400 },
-    );
+    return refusal(400, "validation_failed", "A proposal is a list of changes. Send at least one.", requestId);
   }
 
-  const result = await previewSimulation(session.accessToken, body);
+  const result = await previewSimulation(session.accessToken, body, { [REQUEST_ID_HEADER]: requestId });
   if (result.ok) {
-    return NextResponse.json(result.data);
+    return relayData(result.data, requestId, { upstreamId: result.requestId });
   }
-  return NextResponse.json(
-    { detail: result.failure.detail ?? result.failure.message },
-    { status: result.failure.status ?? 502 },
-  );
+  return relayFailure(result.failure, requestId);
 }

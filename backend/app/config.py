@@ -12,13 +12,13 @@ import secrets
 from functools import lru_cache
 from typing import Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
 from app.alerts.configuration import DEFAULT_POLICY, AlertPolicy, load_policy
 from app.auth.dev_users import DEFAULT_DEV_AUTH_USERS, DevelopmentUser, parse_development_users
-from app.auth.roles import Role, parse_roles
+from app.auth.roles import Capability, Role, capabilities_for, parse_roles
 from app.demo_mode.datasets import CANONICAL_DATASET, DATASETS
 from app.history.retention import RetentionPolicy
 from app.risk_engine.configuration import (
@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     # runtime mode is a startup error, never a fall back. See app/runtime_mode.py and
     # docs/architecture/demo-mode.md.
     runtime_mode: RuntimeMode = RuntimeMode.PRODUCTION
+    demo_release_record: str = ""
+    """Path to the exported release's ``demo-release.json`` (synthetic-enterprise exporter).
+    Set by a deployment of an exported demo release; it is what makes ``/api/v1/demo/info``
+    report ``mode: demo`` (ebm.runtime-info/1). Refused in production."""
     demo_dataset: str = ""
     """The synthetic dataset a demo deployment runs on (a key of
     app.demo_mode.datasets.DATASETS). Empty means the canonical dataset. Meaningless, and
@@ -96,8 +100,22 @@ class Settings(BaseSettings):
     log_format: LogFormat = "json"
 
     database_url: str = DEV_DATABASE_URL
+    migration_database_url: str = ""
+    """The owner (migrator) role's URL, used only by Alembic. Empty means migrations use
+    ``database_url``, as they always have; set it once the API runs as the DML-only
+    application role (database/roles/adg-app-role.sql, database-standards §1)."""
     database_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
     database_pool_size: int = Field(default=5, ge=1, le=50)
+    # lt=2: the wait counts against the request's 8 s database budget (app/db.py), under 10 s.
+    database_pool_timeout_seconds: float = Field(default=1.5, gt=0, lt=2)
+    """B19 R3b: how long a request waits for a pooled connection before the declared 503
+    ``query_timeout`` (app/main.py). Below 2 s; since OD-18 G-9 the wait is part of the request's
+    8 s database budget (app/db.py, counted from the request's arrival), so the request answers
+    inside the web tier's 10 s (frontend/lib/api/client.ts) however many statements it runs
+    (its database time; a new connection's connect_timeout and Python work are separate).
+    Engine-wide: the machine paths (collector ingestion, the post-run passes) also give up on a
+    checkout after this long. SQLAlchemy's 30 s default outlived both, and the flood that reached
+    it got the catch-all 500."""
 
     # Comma-separated list of browser origins allowed to call the API.
     cors_allow_origins: str = "http://localhost:3000"
@@ -130,6 +148,16 @@ class Settings(BaseSettings):
     dev_auth_secret: str = ""
     dev_auth_users: str = DEFAULT_DEV_AUTH_USERS
     dev_auth_token_lifetime_minutes: int = Field(default=480, ge=1, le=1440)
+
+    # B12F: partition development-token revocations by client identity. A sign-in is
+    # identified only when both hold: this is on, and the request carries
+    # X-ADG-Edge-Secret equal to client_ip_edge_secret (compared in constant time), which only
+    # the hosting edge that writes X-ADG-Client-IP knows. Otherwise the visitor's own
+    # X-ADG-Client-IP or X-Forwarded-For counts for nothing, and the token carries no partition.
+    client_ip_trust: bool = False
+    client_ip_edge_secret: str = ""
+    """**A secret: configuration, never source control.** No default: startup refuses
+    ADG_CLIENT_IP_TRUST without it. Provisioning one for a deployment is credential work."""
 
     # --- History retention ----------------------------------------------------------
     #
@@ -308,6 +336,19 @@ class Settings(BaseSettings):
         return self.runtime_mode is RuntimeMode.DEMO
 
     @property
+    def is_demo_release(self) -> bool:
+        """Whether this is a deployment of an exported demo release: public and LIVE_READ_ONLY
+        (B12F, OD-8). A demo run from a checkout carries no release record and stays writable."""
+        return self.is_demo and bool(self.demo_release_record.strip())
+
+    @property
+    def visitor_account(self) -> str | None:
+        """The account "Explore the demo" signs a visitor in as (B12F T1): the first
+        development account of a demo release, and None everywhere else."""
+        users = self.development_users if self.is_development_auth else ()
+        return users[0].username if self.is_demo_release and users else None
+
+    @property
     def resolved_demo_dataset(self) -> str:
         """The dataset key a demo deployment runs on: the configured one, or the canonical."""
         return self.demo_dataset.strip() or CANONICAL_DATASET
@@ -364,9 +405,11 @@ class Settings(BaseSettings):
     def _parse_runtime_mode(cls, value: object) -> RuntimeMode:
         return parse_runtime_mode(value)
 
-    @field_validator("database_url")
+    @field_validator("database_url", "migration_database_url")
     @classmethod
-    def _validate_database_url(cls, value: str) -> str:
+    def _validate_database_url(cls, value: str, info: ValidationInfo) -> str:
+        if info.field_name == "migration_database_url" and not value:
+            return value
         if not value.startswith(f"{SUPPORTED_DB_SCHEME}://"):
             raise ValueError(
                 "ADG_DATABASE_URL must use the "
@@ -374,6 +417,18 @@ class Settings(BaseSettings):
                 f"received {value.split('://', 1)[0]!r}."
             )
         return value
+
+    @model_validator(mode="after")
+    def _migration_url_names_the_same_database(self) -> Settings:
+        """The migrator URL is another role on the same database, never another database."""
+        if self.migration_database_url:
+            a, b = make_url(self.database_url), make_url(self.migration_database_url)
+            if (a.host, a.port, a.database) != (b.host, b.port, b.database):
+                raise ValueError(
+                    "ADG_MIGRATION_DATABASE_URL must name the same host, port and database as "
+                    "ADG_DATABASE_URL; only the role (user and password) may differ."
+                )
+        return self
 
     @model_validator(mode="after")
     def _reject_development_defaults_in_production(self) -> Settings:
@@ -399,6 +454,22 @@ class Settings(BaseSettings):
                 "Development authentication issues its own tokens and verifies no "
                 "credential. Set ADG_AUTH_MODE=oidc and configure ADG_OIDC_ISSUER, "
                 "ADG_OIDC_AUDIENCE, and ADG_OIDC_JWKS_URL."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _require_an_edge_secret_for_client_trust(self) -> Settings:
+        """Trusting a client-address header that anybody can send would let a visitor forge
+        another visitor's identity and sign that visitor out (B12F, D-12 condition 2)."""
+        if (
+            self.client_ip_trust
+            and len(self.client_ip_edge_secret.strip()) < MIN_SIGNING_KEY_LENGTH
+        ):
+            raise ValueError(
+                "ADG_CLIENT_IP_TRUST is enabled, so ADG_CLIENT_IP_EDGE_SECRET must be set (at "
+                f"least {MIN_SIGNING_KEY_LENGTH} characters): it is the proof that "
+                "X-ADG-Client-IP was written by the hosting edge and not by the visitor. Set it to "
+                "the value the edge sends as X-ADG-Edge-Secret, or turn ADG_CLIENT_IP_TRUST off."
             )
         return self
 
@@ -514,6 +585,11 @@ class Settings(BaseSettings):
         production deployment is exactly as it was before demo mode existed.
         """
         if not self.is_demo:
+            if self.demo_release_record.strip():
+                raise ValueError(
+                    "ADG_DEMO_RELEASE_RECORD is set but ADG_RUNTIME_MODE is production. Only a "
+                    "deployment of an exported demo release carries a release record."
+                )
             if self.demo_dataset.strip():
                 raise ValueError(
                     f"ADG_DEMO_DATASET={self.demo_dataset!r} is set but ADG_RUNTIME_MODE is "
@@ -528,6 +604,39 @@ class Settings(BaseSettings):
                 f"ADG_DEMO_DATASET={self.demo_dataset!r} is not a registered demo dataset. "
                 f"Registered: {', '.join(sorted(DATASETS))}."
             )
+        if self.demo_release_record.strip() and self.resolved_demo_dataset != CANONICAL_DATASET:
+            raise ValueError(
+                f"ADG_DEMO_RELEASE_RECORD is set but ADG_DEMO_DATASET is "
+                f"{self.resolved_demo_dataset!r}. An exported release is a {CANONICAL_DATASET} "
+                "release; unset ADG_DEMO_DATASET or the release record."
+            )
+        if self.demo_release_record.strip() and self.is_development_auth:
+            # B12 T12: a release deployment is public, so its account list is the visitor
+            # policy. Checkout demos (no release record) keep the default list.
+            privileged = [
+                user.username
+                for user in self.development_users
+                if Role.ADMIN in user.roles
+                or Capability.COLLECTORS_INGEST in capabilities_for(user.roles)
+            ]
+            if privileged:
+                raise ValueError(
+                    "ADG_DEMO_RELEASE_RECORD is set, so this is a public demo release, but "
+                    f"ADG_DEV_AUTH_USERS offers {', '.join(privileged)}, which holds 'admin' or "
+                    "'collectors:ingest'. Any visitor could sign in as it. Set ADG_DEV_AUTH_USERS "
+                    "to the public accounts only, for example 'viewer:viewer,"
+                    "planner:remediation_planner'."
+                )
+            # B12F T1: the first account is the one-click visitor, so it is low-privilege by
+            # startup rule, not by configuration habit.
+            visitor = self.development_users[0]
+            if not capabilities_for(visitor.roles) <= capabilities_for(frozenset({Role.VIEWER})):
+                raise ValueError(
+                    "ADG_DEMO_RELEASE_RECORD is set, so the first ADG_DEV_AUTH_USERS account "
+                    f"({visitor.username}) is the account every visitor enters as, but it can do "
+                    "more than 'viewer'. List a viewer-level account first, for example "
+                    "'viewer:viewer,planner:remediation_planner'."
+                )
         database = (make_url(self.database_url).database or "").casefold()
         if not DEMO_DATABASE_NAME.search(database):
             raise ValueError(

@@ -1,0 +1,20 @@
+{
+  "contract": "ebm.evidence-ref/1",
+  "application": "ao",
+  "kind": "observation",
+  "native_kind": "principal",
+  "id": "obs-0001",
+  "path": "/api/v1/snapshots/7f1c/principals",
+  "sha256": "sha256:9b9201f763554370581c2f4303a454d843833d72bc81ed8f73bbe1d34de317bf",
+  "observed_at": "2026-10-01T12:00:00Z",
+  "knowledge": {
+    "state": "known_absent",
+    "native_state": "OBSERVED_NONE"
+  },
+  "coverage": "complete",
+  "provenance": {
+    "source": "synthetic",
+    "run_id": null,
+    "snapshot_id": "ao-epoch-1"
+  }
+}

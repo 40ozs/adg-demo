@@ -12,14 +12,22 @@
  * `undefined` where an auditor expected a SID.
  */
 
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { DEMO_USED_PATHS, USED_PATHS } from "@/lib/api/adg";
+import {
+  API_ERROR_CODES,
+  WEB_ERROR_CODES,
+  type EbmError,
+  type EbmPaginationMeta,
+} from "@/lib/contracts";
 
 interface Schema {
   type?: string;
+  pattern?: string;
   properties?: Record<string, Schema>;
   required?: string[];
   $ref?: string;
@@ -31,6 +39,7 @@ interface Schema {
 interface OpenApiDocument {
   paths: Record<string, Record<string, unknown>>;
   components: { schemas: Record<string, Schema> };
+  "x-adg-error-codes"?: string[];
 }
 
 const document = JSON.parse(
@@ -78,11 +87,26 @@ const EXPECTED_DEMO: Record<string, string[]> = {
   ScenarioView: ["key", "title", "summary", "resource", "subjects", "related_resources"],
   ScenarioSubjectView: ["kind", "name", "sid"],
   PolicyView: ["method", "path", "operation", "treatment", "reason"],
+  // P15 cross-app link resolver: the canonical entity references each scenario's subjects
+  // resolve to (`fetchDemoScenarios`, `lib/cross-app/resolver.ts`).
+  EbmScenario: [
+    "id",
+    "application",
+    "title",
+    "summary",
+    "kind",
+    "native_kind",
+    "canonical_scenario_id",
+    "entities",
+    "start",
+  ],
+  EbmEntityReference: ["resolution", "dataset", "app_local", "canonical_id", "reason", "candidates"],
 };
 
 /** Field names this application reads, by the API schema they come from. */
 const EXPECTED: Record<string, string[]> = {
   AuthConfigResponse: [
+    "visitor_account",
     "mode",
     "development",
     "environment",
@@ -820,7 +844,7 @@ const EXPECTED: Record<string, string[]> = {
   ItemDetailResponse: ["decisions", "drift", "item"],
   DriftCountsView: ["modified", "removed", "unchanged", "unobserved"],
   DriftItemView: ["drift", "item"],
-  DriftReportResponse: ["campaign_id", "compared_at", "counts", "covered", "drifted", "has_more", "total_items"],
+  DriftReportResponse: ["campaign_id", "compared_at", "counts", "covered", "drifted", "has_more", "page", "total_items"],
   AccessSummaryView: ["at", "available", "certainty", "has_access", "limiting_layer", "rights", "unavailable_reason"],
   GroupRouteView: ["chain", "depth", "inherited", "layer", "principal", "rights"],
   EntryRemovalView: ["ace_key", "alternate_paths", "changes_nothing", "revokes_all_access", "rights_after", "rights_removed"],
@@ -884,7 +908,12 @@ describe("the published demo contract", () => {
   });
 
   it("is absent from the production document", () => {
-    const leaked = Object.keys(document.paths).filter((path) => path.startsWith("/api/v1/demo"));
+    // The shared runtime metadata and capability documents (ebm-contracts C1/C2) answer in
+    // every mode; every other demo route exists only on a demo deployment.
+    const everyMode = new Set(["/api/v1/demo/info", "/api/v1/demo/capabilities"]);
+    const leaked = Object.keys(document.paths).filter(
+      (path) => path.startsWith("/api/v1/demo") && !everyMode.has(path),
+    );
 
     expect(leaked).toEqual([]);
   });
@@ -1018,5 +1047,61 @@ describe("the coverage and comparison vocabulary (ADG-DEMO-03)", () => {
       | undefined;
 
     expect(schema?.enum?.slice().sort()).toEqual(expected);
+  });
+});
+
+/*
+ * B17 (gap-analysis T2): the client's error and page types cannot drift from the shared
+ * components the API embeds, nor its code list from the API's catalogue.
+ */
+describe("the error contract", () => {
+  it("knows exactly the API's error codes, in both documents", () => {
+    for (const published of [document, demoDocument]) {
+      expect([...API_ERROR_CODES]).toEqual(published["x-adg-error-codes"]);
+    }
+  });
+
+  it("adds only codes the API does not use, each a valid code", () => {
+    const error = document.components.schemas.EbmError.properties!.error;
+    const pattern = new RegExp(error.properties!.code.pattern!);
+    for (const code of [...API_ERROR_CODES, ...WEB_ERROR_CODES]) {
+      expect(code).toMatch(pattern);
+    }
+    const api: readonly string[] = API_ERROR_CODES;
+    expect(WEB_ERROR_CODES.filter((code) => api.includes(code))).toEqual([]);
+  });
+
+  it("carries every field EbmError requires", () => {
+    const sample: EbmError = { error: { code: "not_found", message: "m", request_id: "r" } };
+    const error = document.components.schemas.EbmError.properties!.error;
+    expect(document.components.schemas.EbmError.required).toEqual(Object.keys(sample));
+    expect(error.required).toEqual(Object.keys(sample.error));
+  });
+});
+
+describe("the page contract", () => {
+  it("declares every field EbmPaginationMeta carries, and requires none it lacks", () => {
+    const sample: Required<EbmPaginationMeta> = {
+      limit: 1,
+      next_cursor: null,
+      has_more: false,
+      total: null,
+      offset: 0,
+    };
+    const schema = document.components.schemas.EbmPaginationMeta;
+    const declared = Object.keys(schema.properties ?? {});
+    expect(Object.keys(sample).filter((field) => !declared.includes(field))).toEqual([]);
+    expect((schema.required ?? []).filter((field) => !(field in sample))).toEqual([]);
+  });
+});
+
+describe("the generated shared-contract types", () => {
+  // lib/ebm-contracts.generated.ts is generated from the documents above; a stale copy
+  // would type a C1-C19 response the API no longer sends.
+  it("match a fresh generation from the committed contract documents", () => {
+    const script = fileURLToPath(new URL("../scripts/generate-ebm-contracts.mjs", import.meta.url));
+    expect(() =>
+      execFileSync(process.execPath, [script, "--check"], { encoding: "utf-8", stdio: "pipe" }),
+    ).not.toThrow();
   });
 });

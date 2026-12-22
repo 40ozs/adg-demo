@@ -1,0 +1,39 @@
+{
+  "contract": "ebm.demo-capabilities/1",
+  "runtime_type": "LIVE_READ_ONLY",
+  "public_reset_allowed": false,
+  "capabilities": [
+    {
+      "id": "mappings.inspection",
+      "title": "Inspect a mapping",
+      "treatment": "available",
+      "native_class": "LOCAL",
+      "persistence": "none",
+      "reason": "NON_PERSISTING: computed, nothing recorded.",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/api/v1/mappings/{groupId}/inspection"
+        }
+      ]
+    }
+  ],
+  "session": {
+    "create": null,
+    "read": {
+      "method": "GET",
+      "path": "/api/v1/session",
+      "success_status": 200
+    },
+    "terminate": {
+      "method": "POST",
+      "path": "/api/v1/session/logout",
+      "success_status": 200
+    },
+    "reset": null
+  },
+  "health": {
+    "live": "/health/live",
+    "ready": "/health/ready"
+  }
+}

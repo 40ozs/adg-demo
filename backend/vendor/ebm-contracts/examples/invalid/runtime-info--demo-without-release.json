@@ -1,0 +1,52 @@
+{
+  "contract": "ebm.runtime-info/1",
+  "application": {
+    "id": "adg",
+    "name": "ADG",
+    "version": "0.1.0",
+    "source_revision": "bb370f8e4531a15166006a1f79f9ca2d64e11a3a",
+    "api_versions": [
+      "v1"
+    ],
+    "openapi_version": "0.1.0",
+    "release": null
+  },
+  "deployment": {
+    "mode": "demo",
+    "native_mode": "demo",
+    "data_classification": "SYNTHETIC",
+    "live_integrations": false
+  },
+  "demo": {
+    "runtime_type": "NON_CONFORMING",
+    "nonconformance": {
+      "rules_unmet": [
+        "R0",
+        "public-writes-persist"
+      ],
+      "reason": "Live API over one writable PostgreSQL shared by all visitors; public planner writes persist.",
+      "tracking": "OQ-B01-1"
+    },
+    "metadata_source": "live",
+    "notice": "This environment uses deterministic synthetic data for Genesee Press. No production Active Directory or file servers are connected.",
+    "capture": null
+  },
+  "dataset": {
+    "repository": "40ozs/synthetic-enterprise",
+    "commit": "ce7c0c7d9fbc82c67e596dde95cf5e2432acf450",
+    "contract_version": "0.2.0",
+    "dataset": "synthetic-enterprise-world@2.1.0",
+    "projection": "adg@0.3.0",
+    "snapshots": [
+      {
+        "name": "standard-baseline",
+        "manifest_sha256": "689d4e62dc8f592703830783fd3f0e6519f2e531098c5e07d126080ba559273f"
+      }
+    ],
+    "clock": {
+      "anchor": "2026-10-01T00:00:00Z",
+      "as_of": "2026-10-01T12:00:00Z"
+    },
+    "app_dataset_key": "genesee-press-v1"
+  }
+}

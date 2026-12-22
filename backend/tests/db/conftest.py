@@ -1,9 +1,10 @@
 """Fixtures for the tests that need a real PostgreSQL.
 
 These are marked ``smoke`` and skipped unless ``ADG_RUN_SMOKE_TESTS=1``, matching the
-convention the bootstrap phase established. They run against a **separate database**
-(``<dev database>_test``), created and migrated once per session, so a developer's local
-data is never truncated by a test run.
+convention the bootstrap phase established. They run against a **separate database per run**
+(``<dev database>_test_<run id>``, :mod:`tests.support.databases`), created and migrated once
+per session and dropped at its end, so a developer's local data is never truncated by a test
+run and no run inherits another's database (B01 database-standards §9).
 
 The schema is built by running ``alembic upgrade head`` as a subprocess, deliberately: that
 is what an operator runs, so the migration itself is under test rather than a convenient
@@ -16,7 +17,12 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import (
+    AbstractAsyncContextManager,
+    AbstractContextManager,
+    asynccontextmanager,
+    contextmanager,
+)
 from pathlib import Path
 
 import pytest
@@ -30,6 +36,7 @@ from app.db import Database
 from app.main import create_app
 from app.models.schema import metadata
 from tests.support.auth import auth_headers, token_for_roles
+from tests.support.databases import create_database, drop_database, run_database_url
 
 SMOKE_ENABLED = os.getenv("ADG_RUN_SMOKE_TESTS") == "1"
 # Read at import time, and through Settings rather than os.environ alone: the development
@@ -69,34 +76,28 @@ def _render(url: sa.engine.URL) -> str:
     return url.render_as_string(hide_password=False)
 
 
-def _test_database_url() -> str:
-    """The development URL with ``_test`` appended to the database name."""
-    url = sa.engine.make_url(BASE_DATABASE_URL)
-    return _render(url.set(database=f"{url.database}_test"))
-
-
-TEST_DATABASE_URL = _test_database_url()
+#: This run's own test database: ``<dev database>_test_<run id>``.
+TEST_DATABASE_URL = _render(run_database_url(BASE_DATABASE_URL, "test"))
 
 
 @pytest.fixture(scope="session")
-def migrated_database() -> str:
-    """Create the test database and bring it to head. Returns its URL."""
+def migrated_database() -> Iterator[str]:
+    """Create this run's test database, bring it to head, and drop it after the session."""
     url = sa.engine.make_url(TEST_DATABASE_URL)
-    admin = sa.create_engine(
-        _render(url.set(database="postgres", drivername="postgresql+psycopg")),
-        isolation_level="AUTOCOMMIT",
-    )
+    create_database(url)
     try:
-        with admin.connect() as connection:
-            exists = connection.execute(
-                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": url.database}
-            ).scalar_one_or_none()
-            if exists is None:
-                connection.execute(sa.text(f'CREATE DATABASE "{url.database}"'))
+        yield _migrate()
     finally:
-        admin.dispose()
+        drop_database(url)
 
-    environment = {**os.environ, "ADG_DATABASE_URL": TEST_DATABASE_URL}
+
+def _migrate() -> str:
+    # An empty migrator URL overrides any in the environment or .env: migrate this database.
+    environment = {
+        **os.environ,
+        "ADG_DATABASE_URL": TEST_DATABASE_URL,
+        "ADG_MIGRATION_DATABASE_URL": "",
+    }
     completed = subprocess.run(
         # "heads", not "head": while two phases are in flight the revision graph can have
         # more than one branch off the last released revision, and "head" refuses to choose.
@@ -207,3 +208,52 @@ def client_as(
             yield active
 
     return build
+
+
+#: A request deadline short enough that a lock wait reaches it fast. The shipped value (8 s)
+#: is pinned hermetically in tests/contracts/test_ebm_contracts.py::TestRequestDeadline.
+TEST_DEADLINE_MS = 300
+#: The machine ceiling those tests run with: longer than the deadline, and still short (M1).
+TEST_MACHINE_CEILING_MS = 1_000
+
+TableLock = Callable[[str], AbstractContextManager[sa.Connection]]
+
+
+@pytest.fixture
+async def deadline_client(db_settings: Settings) -> AsyncIterator[AsyncClient]:
+    """The application on an engine with a request deadline (C18), as ``create_app``'s
+    lifespan builds it, signed in as an administrator."""
+    database = Database(
+        db_settings,
+        statement_timeout_ms=TEST_DEADLINE_MS,
+        machine_statement_timeout_ms=TEST_MACHINE_CEILING_MS,
+    )
+    app = create_app(db_settings)
+    app.state.database = database
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+            headers=auth_headers(db_settings),
+        ) as active:
+            yield active
+    finally:
+        await database.dispose()
+
+
+@pytest.fixture
+def lock_table(migrated_database: str) -> TableLock:
+    """``with lock_table(name):`` holds the table ACCESS EXCLUSIVE from another session until
+    the block ends: a statement that touches it waits, and only a deadline ends the wait."""
+
+    @contextmanager
+    def hold(table: str) -> Iterator[sa.Connection]:
+        engine = sa.create_engine(migrated_database)
+        try:
+            with engine.connect() as connection, connection.begin():
+                connection.execute(sa.text(f'LOCK TABLE "{table}" IN ACCESS EXCLUSIVE MODE'))
+                yield connection
+        finally:
+            engine.dispose()
+
+    return hold

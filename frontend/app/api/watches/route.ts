@@ -17,10 +17,13 @@
  * because that message names the capability the account is missing.
  */
 
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
+
+import { REQUEST_ID_HEADER, refusal, relayData, relayFailure, requestIdFor } from "@/lib/api/relay";
 
 import { createWatch } from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
+import { crossSiteRefusal, isSameOrigin } from "@/lib/auth/origin";
 
 interface WatchBody {
   kind?: unknown;
@@ -32,17 +35,18 @@ interface WatchBody {
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  if (!isSameOrigin(request)) {
+    return crossSiteRefusal(requestId);
+  }
   const session = await currentSession();
   if (session === null) {
-    return NextResponse.json(
-      { detail: "Your session has ended. Sign in again to continue." },
-      { status: 401 },
-    );
+    return refusal(401, "unauthenticated", "Your session has ended. Sign in again to continue.", requestId);
   }
 
   const body = (await request.json().catch(() => null)) as WatchBody | null;
   if (body === null) {
-    return NextResponse.json({ detail: "Expected a JSON body." }, { status: 400 });
+    return refusal(400, "validation_failed", "Expected a JSON body.", requestId);
   }
 
   // Shape-checked here and validated there. This is not the authorization boundary and it
@@ -56,10 +60,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     !Array.isArray(body.triggers) ||
     !body.triggers.every((item): item is string => typeof item === "string")
   ) {
-    return NextResponse.json(
-      { detail: "A watch needs a kind, a key, a label and at least one trigger." },
-      { status: 400 },
-    );
+    return refusal(400, "validation_failed", "A watch needs a kind, a key, a label and at least one trigger.", requestId);
   }
 
   const result = await createWatch(session.accessToken, {
@@ -71,13 +72,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       ? { cooldown_seconds: body.cooldown_seconds }
       : {}),
     ...(typeof body.notes === "string" ? { notes: body.notes } : {}),
-  });
+  }, { [REQUEST_ID_HEADER]: requestId });
 
   if (result.ok) {
-    return NextResponse.json(result.data, { status: 201 });
+    return relayData(result.data, requestId, { status: 201, upstreamId: result.requestId });
   }
-  return NextResponse.json(
-    { detail: result.failure.detail ?? result.failure.message },
-    { status: result.failure.status ?? 502 },
-  );
+  return relayFailure(result.failure, requestId);
 }

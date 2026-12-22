@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app import __version__
-from app.db import Database
+from app.db import EXPECTED_SCHEMA_REVISION, ConnectivityResult, Database
 
 logger = logging.getLogger("adg.api.health")
 
@@ -56,6 +56,15 @@ async def live() -> LivenessResponse:
 async def ready(request: Request, response: Response) -> ReadinessResponse:
     database: Database = request.app.state.database
     result = await database.check_connectivity()
+    # The schema-revision check (B01 C11) needs the database; when it is unreachable that is
+    # the one failure worth reporting, and probing again would only double the wait.
+    revision = (
+        await database.check_schema_revision(EXPECTED_SCHEMA_REVISION)
+        if result.ok
+        else ConnectivityResult(
+            ok=False, latency_ms=0.0, error="not checked: postgresql unavailable"
+        )
+    )
 
     if not result.ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
@@ -63,10 +72,16 @@ async def ready(request: Request, response: Response) -> ReadinessResponse:
             "health.ready.dependency_unavailable",
             extra={"dependency": "postgresql", "error": result.error},
         )
+    elif not revision.ok:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        logger.warning(
+            "health.ready.schema_revision_mismatch",
+            extra={"dependency": "alembic_head", "error": revision.error},
+        )
 
     mode = request.app.state.settings.runtime_mode
     return ReadinessResponse(
-        status="ready" if result.ok else "not_ready",
+        status="ready" if result.ok and revision.ok else "not_ready",
         version=__version__,
         runtime_mode=mode.value,
         data_source=mode.data_source,
@@ -76,6 +91,12 @@ async def ready(request: Request, response: Response) -> ReadinessResponse:
                 ok=result.ok,
                 latency_ms=result.latency_ms,
                 error=result.error,
-            )
+            ),
+            DependencyStatus(
+                name="alembic_head",
+                ok=revision.ok,
+                latency_ms=revision.latency_ms,
+                error=revision.error,
+            ),
         ],
     )

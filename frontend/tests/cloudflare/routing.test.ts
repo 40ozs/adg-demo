@@ -90,6 +90,59 @@ describe("routeRequest", () => {
     expect(logs.at(-1)).toMatchObject({ event: "adg.staging.origin_unavailable", path: "/demo" });
   });
 
+  describe("the Worker's own refusals (B19: C5 envelope and C6 request id)", () => {
+    const misconfigured = () => originUpstream({});
+    const unreachable = async (): Promise<Response> => {
+      throw new Error("connection refused");
+    };
+    const CASES = [
+      // The catalogue's constant messages, verbatim from lib/api/relay.ts.
+      [503, "service_unavailable", { upstream: misconfigured }, "A dependency this request needs is unavailable."],
+      [502, "upstream_unreachable", { upstream: () => UPSTREAM, fetch: unreachable }, "The ADG API could not be reached."],
+    ] as const;
+
+    async function refused(deps: (typeof CASES)[number][2], headers: Record<string, string> = {}) {
+      const logs: Record<string, unknown>[] = [];
+      const response = await routeRequest(request("/api/v1/demo", { headers }), { ...deps, log: (e) => logs.push(e) });
+      return { response, body: (await response.json()) as Record<string, unknown>, logs };
+    }
+
+    it.each(CASES)("answers %i as the envelope %s, detail kept, the id in header, body and log", async (status, code, deps, message) => {
+      const { response, body, logs } = await refused(deps);
+      const id = response.headers.get("X-Request-ID");
+
+      expect(response.status).toBe(status);
+      expect(id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+      expect(body).toEqual({
+        detail: expect.any(String),
+        error: { code, message, request_id: id },
+      });
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(logs.at(-1)).toMatchObject({ request_id: id });
+    });
+
+    it.each(CASES)("%i forwards a caller's valid X-Request-ID", async (_status, _code, deps) => {
+      const { response, body } = await refused(deps, { "X-Request-ID": "caller-5" });
+
+      expect(response.headers.get("X-Request-ID")).toBe("caller-5");
+      expect((body.error as Record<string, unknown>).request_id).toBe("caller-5");
+    });
+
+    it.each(CASES)("%i mints a new id for an invalid one", async (_status, _code, deps) => {
+      for (const invalid of ["not valid", "x".repeat(65), "a.b", "café"]) {
+        const { response } = await refused(deps, { "X-Request-ID": invalid });
+        expect(response.headers.get("X-Request-ID")).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+        expect(response.headers.get("X-Request-ID")).not.toBe(invalid);
+      }
+    });
+
+    it("mints a different id per request", async () => {
+      const first = (await refused(CASES[1][2])).response.headers.get("X-Request-ID");
+      const second = (await refused(CASES[1][2])).response.headers.get("X-Request-ID");
+      expect(first).not.toBe(second);
+    });
+  });
+
   it("is the StagingConfigurationError that names the 503", () => {
     expect(() => originUpstream({})).toThrow(StagingConfigurationError);
   });
@@ -177,5 +230,41 @@ describe("forwardToOrigin", () => {
     expect(response.status).toBe(503);
     expect(sent).toHaveLength(0);
     expect(JSON.stringify(logs)).not.toContain(UPSTREAM.key);
+  });
+});
+
+describe("the client identity the API partitions revocations by (B12F)", () => {
+  const EDGE = "e".repeat(40);
+  const withEdge: OriginUpstream = { ...UPSTREAM, edgeSecret: EDGE };
+
+  it("sends CF-Connecting-IP as X-ADG-Client-IP, with the edge secret", async () => {
+    const { sent, fetch } = capture();
+    await forwardToOrigin(request("/auth/dev/login", { method: "POST", headers: { "CF-Connecting-IP": "203.0.113.7" } }), withEdge, fetch);
+    expect(sent[0].headers.get("X-ADG-Client-IP")).toBe("203.0.113.7");
+    expect(sent[0].headers.get("X-ADG-Edge-Secret")).toBe(EDGE);
+  });
+
+  it("replaces a visitor-sent X-ADG-Client-IP and X-ADG-Edge-Secret", async () => {
+    const { sent, fetch } = capture();
+    const forged = { "CF-Connecting-IP": "203.0.113.7", "X-ADG-Client-IP": "198.51.100.1", "X-ADG-Edge-Secret": "guess" };
+    await forwardToOrigin(request("/api/auth/dev-login", { method: "POST", headers: forged }), withEdge, fetch);
+    await forwardToOrigin(request("/api/auth/dev-login", { method: "POST", headers: forged }), UPSTREAM, fetch);
+    expect(sent.map((r) => [r.headers.get("X-ADG-Client-IP"), r.headers.get("X-ADG-Edge-Secret")])).toEqual([
+      ["203.0.113.7", EDGE],
+      ["203.0.113.7", null],
+    ]);
+  });
+
+  it("sends no X-ADG-Client-IP without CF-Connecting-IP", async () => {
+    const { sent, fetch } = capture();
+    await forwardToOrigin(request("/auth/dev/login", { method: "POST", headers: { "X-ADG-Client-IP": "198.51.100.1" } }), withEdge, fetch);
+    expect(sent[0].headers.get("X-ADG-Client-IP")).toBeNull();
+  });
+
+  it("takes the edge secret from its own secret, refusing a short one", () => {
+    const base = { ADG_RENDER_ORIGIN: UPSTREAM.origin, ADG_ORIGIN_KEY: UPSTREAM.key };
+    expect(originUpstream({ ...base, ADG_CLIENT_IP_EDGE_SECRET: EDGE }).edgeSecret).toBe(EDGE);
+    expect(originUpstream(base).edgeSecret).toBeUndefined();
+    expect(() => originUpstream({ ...base, ADG_CLIENT_IP_EDGE_SECRET: "short" })).toThrow(/ADG_CLIENT_IP_EDGE_SECRET/);
   });
 });

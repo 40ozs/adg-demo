@@ -1,0 +1,2 @@
+{"attributes":{"tier":"admin"},"canonical_id":"rel_3QQS4HDX0MK5","current":true,"from_canonical_id":"acc_W0BMJ2RAXYAS","relationship_kind":"access_assignment","tags":[],"to_canonical_id":"app_7GQ9216MQ7X2","to_kind":"application","valid_from":"2025-01-06T00:00:00Z","valid_to":null}
+{"attributes":{"owner_role":"accountable_owner"},"canonical_id":"rel_82PHTQ2PNSD6","current":true,"from_canonical_id":"per_5D61066400NP","relationship_kind":"ownership","tags":[],"to_canonical_id":"acc_QKTDGTPJ50NB","to_kind":"account","valid_from":"2024-03-04T00:00:00Z","valid_to":null}

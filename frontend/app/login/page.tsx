@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { fetchAuthConfig } from "@/lib/api/adg";
-import { DevelopmentLoginForm } from "@/app/login/LoginForm";
+import { DevelopmentLoginForm, VisitorEntry } from "@/app/login/LoginForm";
 import { SortableTable } from "@/components/SortableTable";
 import { documentTitle } from "@/lib/nav";
 
@@ -43,6 +43,29 @@ export default async function LoginPage({
             Nobody can sign in until the API answers. This is not a credential problem.
           </p>
         </div>
+      ) : config.data.development && config.data.visitor_account ? (
+        <>
+          <div className="card">
+            <h2>Explore the demo</h2>
+            <p>
+              A read-only tour of a fictional organization. One click signs you in as a visitor;
+              nothing you do here is stored.
+            </p>
+            <VisitorEntry account={config.data.visitor_account} />
+          </div>
+          <div className="card">
+            <h2>Or view as a demo persona</h2>
+            <p className="muted">
+              Personas are presentation only: choosing one grants nothing. Every request is
+              authorized from its own session and roles, and every persona is read-only here.
+            </p>
+            <DevelopmentLoginForm
+              accounts={config.data.development_accounts.filter(
+                (account) => account !== config.data.visitor_account,
+              )}
+            />
+          </div>
+        </>
       ) : config.data.development ? (
         <div className="card">
           <h2>Development authentication</h2>

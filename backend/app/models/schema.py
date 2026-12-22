@@ -144,6 +144,7 @@ __all__ = [
     "alerts",
     "collector_sources",
     "deployment_marker",
+    "development_token_revocations",
     "governance_audit_events",
     "membership_edges",
     "metadata",
@@ -2749,5 +2750,23 @@ deployment_marker = Table(
         "database that is not marked demo -- so synthetic data cannot be written over real "
         "observations by pointing a demo at the wrong connection string. See "
         "docs/architecture/demo-mode.md."
+    ),
+)
+
+
+development_token_revocations = Table(
+    "development_token_revocations",
+    metadata,
+    # The token's own ``jti`` claim (app/auth/tokens.py); never the token itself.
+    Column("jti", String(64), primary_key=True),
+    # The revoked token's ``exp``. After it the token is refused anyway, so the row is deleted.
+    _timestamp("expires_at"),
+    _timestamp("revoked_at"),
+    Index("ix_development_token_revocations_expires_at", "expires_at"),
+    comment=(
+        "Development sign-in tokens ended by POST /auth/dev/logout before they expired. The "
+        "API loads the unexpired rows at startup, so a signed-out token stays refused across "
+        "a restart. Development authentication only; OIDC tokens are never written here. See "
+        "docs/ebm/B12-sessions.md."
     ),
 )

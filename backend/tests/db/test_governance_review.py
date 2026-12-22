@@ -1186,3 +1186,57 @@ class TestTheWorkflowOverHttp:
 
         assert response.status_code == 201, response.text
         assert response.json()["decision"] == "investigate"
+
+
+class TestTheDriftReportPages:
+    """B17: the drift report is offset-paged. ``has_more`` counts from where the page starts,
+    so ``next_cursor`` stops at the last page (the old ``covered < total_items`` said "more"
+    on every page after the first, and a client following it never stopped)."""
+
+    async def test_two_at_a_time_every_item_once_and_then_nothing(
+        self, estate: None, session: AsyncSession
+    ) -> None:
+        campaign_id = await a_running_campaign(session)
+        total = (await service(session).campaign_drift(campaign_id)).total_items
+        assert total > 2
+
+        covered, offset, pages = 0, 0, 0
+        while True:
+            report = await service(session).campaign_drift(campaign_id, limit=2, offset=offset)
+            covered += report.covered
+            pages += 1
+            assert pages <= total, "the walk did not end"
+            if not report.has_more:
+                break
+            offset += 2
+
+        assert covered == total
+        assert report.offset + report.covered == total
+
+        past = await service(session).campaign_drift(campaign_id, limit=2, offset=total + 3)
+        assert (past.covered, past.has_more) == (0, False)
+
+    async def test_the_route_issues_a_cursor_until_the_last_page(
+        self, estate: None, manager: AsyncClient, reviewer: AsyncClient
+    ) -> None:
+        campaign_id = await a_live_campaign(manager, reviewer)
+        seen: list[str] = []
+        cursor: str | None = None
+        for _ in range(50):  # CSW F1: bounded, and a repeated cursor fails
+            params: dict[str, str | int] = {"limit": 2}
+            if cursor is not None:
+                params["cursor"] = cursor
+            response = await manager.get(f"{BASE}/campaigns/{campaign_id}/drift", params=params)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["page"]["has_more"] is body["has_more"]
+            assert body["page"]["total"] == body["total_items"]
+            cursor = body["page"]["next_cursor"]
+            if cursor is None:
+                break
+            assert cursor not in seen
+            seen.append(cursor)
+        else:
+            pytest.fail("the drift report never issued a last page")
+
+        assert len(seen) == -(-body["total_items"] // 2) - 1

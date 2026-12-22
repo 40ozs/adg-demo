@@ -1,0 +1,50 @@
+{
+  "contract": "ebm.runtime-info/1",
+  "application": {
+    "id": "ao",
+    "name": "AO \u2014 Access Observer",
+    "version": "0.1.0",
+    "source_revision": null,
+    "api_versions": [
+      "v1"
+    ],
+    "openapi_version": "1",
+    "release": {
+      "release_id": "genesee-press-2.1.0-bb370f8e4531",
+      "exporter": "synthetic-enterprise",
+      "exporter_tool_sha256": "ece3823561880ebf92c5cb3de6727c6b8a0c1d69a5167fb304012b0d3ea82001",
+      "canonical_source_revision": "bb370f8e4531a15166006a1f79f9ca2d64e11a3a",
+      "demo_repo_revision": "bec1340ff91fc4d7e5edd7c6fc88fcc5d3db82c8",
+      "release_record_sha256": "9a6b6cd66de527ffe1e6978740be7c84c5858db27ba943fa8d38e91f6936ae13"
+    }
+  },
+  "deployment": {
+    "mode": "development",
+    "native_mode": "demo",
+    "data_classification": "SYNTHETIC",
+    "live_integrations": false
+  },
+  "demo": null,
+  "dataset": {
+    "repository": "40ozs/synthetic-enterprise",
+    "commit": "ee77411fb8667e3b2d7ba5ad098f84fa9c35d574",
+    "contract_version": "0.2.0",
+    "dataset": "synthetic-enterprise-world@2.1.0",
+    "projection": "ao@0.3.0",
+    "snapshots": [
+      {
+        "name": "ao-epoch-1",
+        "manifest_sha256": "9b9201f763554370581c2f4303a454d843833d72bc81ed8f73bbe1d34de317bf"
+      },
+      {
+        "name": "ao-epoch-2",
+        "manifest_sha256": "beb02caff8fd9308fadaf653078e8d68c3575a6707604b49986f3eee4e5fa0f4"
+      }
+    ],
+    "clock": {
+      "anchor": "2026-10-01T00:00:00Z",
+      "as_of": "2026-10-01T12:00:00Z"
+    },
+    "app_dataset_key": null
+  }
+}

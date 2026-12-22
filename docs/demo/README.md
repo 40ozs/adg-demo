@@ -89,6 +89,20 @@ Screenshots of every step are in [ADG-DEMO-02-evidence](reports/ADG-DEMO-02-evid
 [ADG-DEMO-03-evidence](reports/ADG-DEMO-03-evidence/), with the browser scripts that produced
 them.
 
+## The same walkthroughs as data (ebm-contracts 1.1.0 guides)
+
+`GET /api/v1/demo/scenarios` also serves five guided walkthroughs as C14 items with a `guide`
+(ids `adg-guide-*`): nested group access, ambiguous identity, incomplete coverage, a
+point-in-time permission comparison of one share, and comparison recovery. Each step is a
+concrete request on this estate; each expected outcome names the test that asserts it. They
+are defined in `backend/app/demo/genesee_press/guides.py` and shaped for the deployment in
+`backend/app/api/ebm.py` (personas from the deployment's own persona list; a demo release,
+which refuses every write, never offers a writing step, and none of these has one).
+`backend/tests/contracts/test_ebm_contracts.py::TestGuides` checks the contract rules and
+`backend/tests/db/test_genesee_press_demo.py::TestTheGuidedWalkthroughs` walks every guide as
+its starting persona and checks that every other listed persona may make each request.
+An OIDC demo serves no guides: without development sign-in accounts there is no persona to list.
+
 ## Limitations to keep in mind
 
 These are accepted limitations of the current demo, not hidden defects:

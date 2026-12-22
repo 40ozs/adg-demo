@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:operation-status:1",
+  "title": "ebm.operation/1 - long-running operation status view",
+  "description": "How an app describes work that outlives one request (or a synchronous bounded computation that can stop early). `state` says whether the work finished; `completeness` says whether its result covers everything asked. A succeeded operation can be incomplete.",
+  "type": "object",
+  "required": ["contract", "operation_id", "kind", "state", "native_state", "completeness", "created_at", "finished_at", "failure_code", "result"],
+  "properties": {
+    "contract": { "const": "ebm.operation/1" },
+    "operation_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+      "description": "App-scoped, e.g. csw.evidence_export, adg.change_comparison, ao.ingestion_run."
+    },
+    "state": { "enum": ["queued", "running", "succeeded", "failed", "cancelled", "timed_out"] },
+    "native_state": { "type": "string", "minLength": 1, "description": "The app's own value, verbatim (CSW ready, ADG incomplete, ...)." },
+    "completeness": { "enum": ["complete", "incomplete", "unknown", "not_applicable"] },
+    "created_at": { "type": ["string", "null"], "format": "date-time" },
+    "updated_at": { "type": ["string", "null"], "format": "date-time" },
+    "finished_at": { "type": ["string", "null"], "format": "date-time" },
+    "failure_code": { "type": ["string", "null"], "description": "The app's stable failure code, verbatim (SHOULD be a code, not free text)." },
+    "failure_class": {
+      "enum": ["refused", "unavailable", "error"],
+      "description": "ebm-contracts 1.1.0, optional. Why a failed or unknown operation produced no complete result. refused: the app declined (policy, limit, concurrency). unavailable: a source, capability or dataset the work needs was not available; nothing is wrong with the request. error: an internal failure. Absent while queued or running and on success."
+    },
+    "result": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["path"],
+          "properties": { "path": { "type": "string", "pattern": "^/" }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "state": { "enum": ["queued", "running"] } } },
+      "then": { "properties": { "finished_at": { "type": "null" }, "completeness": { "enum": ["unknown", "not_applicable"] } } }
+    },
+    {
+      "if": { "properties": { "state": { "enum": ["failed", "cancelled", "timed_out"] } } },
+      "then": { "properties": { "completeness": { "enum": ["incomplete", "unknown", "not_applicable"] } } }
+    },
+    {
+      "if": { "properties": { "state": { "enum": ["succeeded", "failed", "cancelled", "timed_out"] } } },
+      "then": { "properties": { "finished_at": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "state": { "enum": ["queued", "running", "succeeded"] } } },
+      "then": { "not": { "required": ["failure_class"] } }
+    },
+    {
+      "description": "Unavailable = no result: failed, completeness unknown or not_applicable, result null; never rendered as an empty success.",
+      "if": { "properties": { "failure_class": { "const": "unavailable" } }, "required": ["failure_class"] },
+      "then": { "properties": { "state": { "const": "failed" }, "completeness": { "enum": ["unknown", "not_applicable"] }, "result": { "type": "null" } } }
+    }
+  ]
+}

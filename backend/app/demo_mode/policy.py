@@ -26,29 +26,40 @@ collector -- or anybody holding a token -- posting to a demo is refused with a
 
 The guard is a backend dependency on every API route, not a hidden button. A request that
 reaches a refused route in demo mode is refused whatever the frontend shows.
+
+**LIVE_READ_ONLY (B12F, OD-8).** A deployment of an exported release (``ADG_DEMO_RELEASE_RECORD``)
+is public, so it stores nothing a visitor does: every entry outside :data:`NON_PERSISTING`
+becomes treatment C (:func:`effective_policy`). A demo run from a checkout keeps the table as it
+is. The guard, ``GET /api/v1/demo`` and the C2 document all read the effective policy, so they
+cannot disagree.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from fastapi import Request
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from app.demo_mode.datasets import DemoDatasetMetadata
 
 __all__ = [
     "DEMO_ONLY_STATUS",
+    "LIVE_READ_ONLY_REASON",
     "MUTATION_POLICY",
+    "NON_PERSISTING",
     "SIMULATION_NOTICE",
     "DemoOnlyRefusal",
     "PolicyEntry",
     "Treatment",
     "defang_runbook",
     "demo_policy_guard",
-    "policy_for",
+    "demo_refusal",
+    "effective_policy",
 ]
 
 SIMULATION_NOTICE: Final = "Simulation only — no directory or filesystem change was performed."
@@ -75,6 +86,7 @@ _ADG_RECORD = "Writes ADG's own records, which in a demo deployment live in the 
 
 _SUPPORTED_OPERATIONS: Final[dict[tuple[str, str], str]] = {
     ("POST", "/auth/dev/login"): "development sign-in",
+    ("POST", "/auth/dev/logout"): "development sign-out",
     ("POST", "/api/v1/alerts/watches"): "create a watch",
     ("PATCH", "/api/v1/alerts/watches/{watch_id}"): "edit a watch",
     ("DELETE", "/api/v1/alerts/watches/{watch_id}"): "remove a watch",
@@ -104,6 +116,7 @@ _SUPPORTED_OPERATIONS: Final[dict[tuple[str, str], str]] = {
 
 _SUPPORTED_REASONS: Final[dict[str, str]] = {
     "development sign-in": "Issues a session token. Touches no estate.",
+    "development sign-out": "Revokes the presented session token. Touches no estate.",
     "drain alert deliveries": (
         "Delivers to log sinks only: a demo deployment refuses any other sink kind at startup "
         "and on every policy read."
@@ -141,8 +154,32 @@ MUTATION_POLICY: Final[dict[tuple[str, str], PolicyEntry]] = {
 }
 
 
-def policy_for(method: str, path_template: str) -> PolicyEntry | None:
-    return MUTATION_POLICY.get((method.upper(), path_template))
+#: The unsafe routes that store nothing, so a LIVE_READ_ONLY deployment keeps them. Sign-out
+#: records the revoked token id, which is session-security state, not demo data (D-10).
+NON_PERSISTING: Final = frozenset(
+    {
+        ("POST", "/auth/dev/login"),
+        ("POST", "/auth/dev/logout"),
+        ("POST", "/api/v1/simulations/preview"),
+    }
+)
+LIVE_READ_ONLY_REASON: Final = (
+    "This public demo is read-only (LIVE_READ_ONLY): nothing a visitor does is stored. Run ADG "
+    "from a checkout to try this."
+)
+#: Ingestion keeps its own reason: it is refused on every demo, not only on a release.
+_LIVE_READ_ONLY_POLICY: Final[dict[tuple[str, str], PolicyEntry]] = {
+    key: entry
+    if key in NON_PERSISTING or entry.treatment is Treatment.UNAVAILABLE
+    else PolicyEntry(entry.operation, Treatment.UNAVAILABLE, LIVE_READ_ONLY_REASON)
+    for key, entry in MUTATION_POLICY.items()
+}
+
+
+def effective_policy(settings: Any) -> Mapping[tuple[str, str], PolicyEntry]:
+    """The policy this deployment applies: :data:`MUTATION_POLICY`, or on a demo release
+    (LIVE_READ_ONLY) every persisting route refused. Read from configuration only."""
+    return _LIVE_READ_ONLY_POLICY if settings.is_demo_release else MUTATION_POLICY
 
 
 class DemoOnlyRefusal(Exception):
@@ -156,22 +193,33 @@ class DemoOnlyRefusal(Exception):
 
 
 async def demo_policy_guard(request: Request) -> None:
-    """Refuse treatment-C routes in demo mode. A no-op in production.
+    """Refuse treatment-C routes of the effective policy in demo mode. A no-op in production.
 
     Installed on every API route by :func:`app.api.build_api_router`. Read from
     ``app.state.settings`` -- the deployment's configuration -- and from nothing a request
     carries, so no header, cookie or parameter can change what it decides.
     """
     settings = request.app.state.settings
-    if not settings.is_demo:
-        return
     route = request.scope.get("route")
     template = getattr(route, "path", None)
     if template is None:
         return
-    entry = policy_for(request.method, template)
-    if entry is not None and entry.treatment is Treatment.UNAVAILABLE:
+    entry = demo_refusal(settings, request.method.upper(), template)
+    if entry is not None:
         raise DemoOnlyRefusal(entry)
+
+
+def demo_refusal(settings: Any, method: str, template: str) -> PolicyEntry | None:
+    """The entry the guard refuses ``method template`` with on this deployment, or None.
+
+    The guard's whole decision, without a request: an explanation's permitted-action hint
+    (B16) calls this same function, so the hint cannot say a write is offered where the
+    guard refuses it.
+    """
+    if not settings.is_demo:
+        return None
+    entry = effective_policy(settings).get((method, template))
+    return entry if entry is not None and entry.treatment is Treatment.UNAVAILABLE else None
 
 
 def defang_runbook(runbook: str, dataset: DemoDatasetMetadata | None) -> str:

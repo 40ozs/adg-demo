@@ -47,6 +47,8 @@ export interface AuthConfig {
   token_endpoint: string | null;
   scopes: string[];
   development_accounts: string[];
+  /** B12F: the account "Explore the demo" signs in as, on a public demo release only. Absent from older servers. */
+  visitor_account?: string | null;
   roles: RoleDescription[];
 }
 
@@ -361,6 +363,46 @@ export interface PageInfo {
   has_more: boolean;
   next_cursor: string | null;
   total: number | null;
+}
+
+/**
+ * The shared page shape (C7, `EbmPaginationMeta`). `next_cursor` is null only on the last
+ * page; the remediation lists also report where their page started (`offset`).
+ */
+export interface EbmPaginationMeta {
+  limit: number;
+  next_cursor: string | null;
+  has_more?: boolean;
+  total?: number | null;
+  offset?: number;
+}
+
+/**
+ * Every error code a response can carry: the API's catalogue (published in the OpenAPI
+ * document as `x-adg-error-codes`) and the two this web tier adds for an API that did not
+ * answer. Checked against the document in `tests/contracts.test.ts`.
+ */
+export const API_ERROR_CODES = [
+  "conflict",
+  "demo_only",
+  "forbidden",
+  "internal_error",
+  "invalid_cursor",
+  "method_not_allowed",
+  "not_found",
+  "not_implemented",
+  "query_timeout",
+  "service_unavailable",
+  "unauthenticated",
+  "validation_failed",
+] as const;
+export const WEB_ERROR_CODES = ["upstream_timeout", "upstream_unreachable"] as const;
+export type ErrorCode = (typeof API_ERROR_CODES)[number] | (typeof WEB_ERROR_CODES)[number];
+
+/** The error envelope (C5, `EbmError`), with ADG's `detail` beside it (E10). */
+export interface EbmError {
+  detail?: unknown;
+  error: { code: ErrorCode; message: string; request_id: string };
 }
 
 export interface ScanRunSummary {
@@ -1306,6 +1348,8 @@ export interface DriftReportResponse {
   /** Items actually compared. Shown beside the total, always. */
   covered: number;
   has_more: boolean;
+  /** `next_cursor` continues with the campaign's next items (B17). */
+  page: PageInfo;
   counts: DriftCountsView;
   drifted: DriftItemView[];
 }

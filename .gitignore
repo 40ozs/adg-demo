@@ -33,3 +33,6 @@ next-env.d.ts
 Thumbs.db
 ehthumbs.db
 Desktop.ini
+
+# Build-time facts written by `python -m app.build_info` (never committed)
+backend/app/_build_info.py

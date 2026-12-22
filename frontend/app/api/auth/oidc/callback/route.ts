@@ -16,6 +16,7 @@
 import { NextResponse } from "next/server";
 
 import { fetchAuthConfig } from "@/lib/api/adg";
+import { REQUEST_ID_HEADER, requestIdFor } from "@/lib/api/relay";
 import {
   OIDC_STATE_COOKIE,
   OIDC_VERIFIER_COOKIE,
@@ -33,6 +34,23 @@ import {
 import { resolveAppUrl, resolveClientSecret, resolveRedirectUri, secureCookiesEnabled } from "@/lib/config";
 
 export async function GET(request: Request): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  let response: NextResponse;
+  try {
+    response = await complete(request);
+  } catch (error) {
+    // B19-R F1: a throw (a malformed cookie, a non-JSON token answer) is a failure redirect,
+    // not a bare 500. Only its class is logged: its message may quote the code or a cookie.
+    const errorClass = error instanceof Error ? error.constructor.name : typeof error;
+    console.error(JSON.stringify({ event: "adg.oidc.callback_failed", error_class: errorClass, request_id: requestId }));
+    response = failed("internal_error", "The sign-in could not be completed. Start again.");
+  }
+  // B19 (D-29): every redirect, success or failure, carries this request's id (C6).
+  response.headers.set(REQUEST_ID_HEADER, requestId);
+  return response;
+}
+
+async function complete(request: Request): Promise<NextResponse> {
   const url = new URL(request.url);
   const providerError = url.searchParams.get("error");
   if (providerError) {

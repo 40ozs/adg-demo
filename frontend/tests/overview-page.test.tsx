@@ -38,6 +38,7 @@ vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
 vi.mock("@/lib/api/adg", () => ({
   fetchCollectionStatus: vi.fn(),
   fetchRuntime: vi.fn(),
+  fetchDemoInfo: vi.fn(),
   fetchRiskSummary: vi.fn(),
   fetchRiskRules: vi.fn(),
   fetchChangeSummary: vi.fn(),

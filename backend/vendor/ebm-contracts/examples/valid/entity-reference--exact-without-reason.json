@@ -1,0 +1,10 @@
+{
+  "resolution": "exact",
+  "canonical_id": "per_8M4K2Q7ZB1XD",
+  "kind": "person",
+  "dataset": {
+    "dataset": "synthetic-enterprise-world@2.1.0",
+    "contract_version": "0.2.0",
+    "projection": "adg@0.3.0"
+  }
+}

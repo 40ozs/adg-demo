@@ -72,10 +72,31 @@ describe("the primary navigation", () => {
     const user = userEvent.setup();
 
     // The group names are text, not stops: Tab goes link to link, across group boundaries.
+    await user.tab(); // the Menu button (hidden by CSS at >=1024px) leads the nav
     for (const name of ["Overview", "Findings", "Access", "Changes", "Identities", "Resources", "Collectors"]) {
       await user.tab();
       expect(screen.getByRole("link", { name })).toHaveFocus();
     }
+  });
+
+  it("collapses behind a Menu button: closed by default, aria-controls the list, closes on navigation", async () => {
+    pathname = "/";
+    const { rerender } = render(<PrimaryNav capabilities={VIEWER} />);
+    const user = userEvent.setup();
+    const button = screen.getByRole("button", { name: /^Menu/ });
+    const nav = screen.getByRole("navigation", { name: "Primary" });
+
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(nav).toHaveAttribute("data-open", "false");
+    expect(document.getElementById(button.getAttribute("aria-controls") ?? "")).not.toBeNull();
+
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(nav).toHaveAttribute("data-open", "true");
+
+    pathname = "/risks";
+    rerender(<PrimaryNav capabilities={VIEWER} />);
+    expect(screen.getByRole("button", { name: /^Menu/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("names each group for assistive technology, as a list of its links", () => {

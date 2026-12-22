@@ -56,6 +56,7 @@ from app.demo_mode.reference import ReferenceEstateDataset
 from app.main import create_app
 from app.models.schema import metadata
 from tests.support.auth import auth_headers, token_for_roles
+from tests.support.databases import create_database, drop_database, run_database_url
 
 SMOKE_ENABLED = os.getenv("ADG_RUN_SMOKE_TESTS") == "1"
 pytestmark = [
@@ -74,27 +75,20 @@ def _render(url: sa.engine.URL) -> str:
     return url.render_as_string(hide_password=False)
 
 
-def _demo_test_url() -> str:
-    url = sa.engine.make_url(BASE_DATABASE_URL)
-    return _render(url.set(database=f"{url.database}_demo_test"))
-
-
-DEMO_TEST_URL = _demo_test_url()
+#: This run's own demo test database: ``<dev database>_demo_test_<run id>``.
+DEMO_TEST_URL = _render(run_database_url(BASE_DATABASE_URL, "demo_test"))
 
 
 @pytest.fixture(scope="session")
-def demo_database() -> str:
-    """A fresh, migrated, empty and *unmarked* database named for the demo."""
+def demo_database() -> Iterator[str]:
+    """A fresh, migrated, empty and *unmarked* database named for the demo, dropped after."""
     url = sa.engine.make_url(DEMO_TEST_URL)
-    admin = sa.create_engine(_render(url.set(database="postgres")), isolation_level="AUTOCOMMIT")
+    create_database(url)
     try:
-        with admin.connect() as connection:
-            connection.execute(sa.text(f'DROP DATABASE IF EXISTS "{url.database}" WITH (FORCE)'))
-            connection.execute(sa.text(f'CREATE DATABASE "{url.database}"'))
+        _migrate(_settings(DEMO_TEST_URL))
+        yield DEMO_TEST_URL
     finally:
-        admin.dispose()
-    _migrate(_settings(DEMO_TEST_URL))
-    return DEMO_TEST_URL
+        drop_database(url)
 
 
 def _settings(url: str, dataset: str = "adg-reference-estate", **extra: Any) -> Settings:

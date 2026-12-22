@@ -1,0 +1,1384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:explanation:1",
+  "title": "ebm.explanation/1 - evidence-first explanation of one determination",
+  "description": "A read-only projection of one determination an app already computes, with the evidence, rules, paths, coverage, gaps, history and server-computed next actions behind it. Closed shapes: no field can carry a score. Every classified value keeps the app's native value beside the cross-app one.",
+  "type": "object",
+  "required": [
+    "contract",
+    "application",
+    "determination_kind",
+    "native_path",
+    "subject",
+    "subject_resolution",
+    "basis",
+    "determination",
+    "coverage",
+    "observations",
+    "rule_evaluations",
+    "paths",
+    "evidence_gaps",
+    "history",
+    "permitted_actions"
+  ],
+  "properties": {
+    "contract": {
+      "const": "ebm.explanation/1"
+    },
+    "application": {
+      "enum": [
+        "adg",
+        "ogwa",
+        "csw",
+        "ao"
+      ]
+    },
+    "determination_kind": {
+      "type": "string",
+      "pattern": "^(adg|ogwa|csw|ao)\\.[a-z][a-z0-9_]{0,63}(?![\\s\\S])"
+    },
+    "native_path": {
+      "type": "string",
+      "pattern": "^/",
+      "description": "The existing route whose answer this projects (same query)."
+    },
+    "subject": {
+      "$ref": "urn:ebm:contracts:entity-reference:1"
+    },
+    "subject_resolution": {
+      "$ref": "#/$defs/resolution",
+      "description": "Whether the subject named in the request resolved to one object. An ambiguous subject yields determination status undetermined, never an error-free guess."
+    },
+    "related": {
+      "type": "array",
+      "items": {
+        "$ref": "urn:ebm:contracts:entity-reference:1"
+      }
+    },
+    "basis": {
+      "$ref": "#/$defs/basis"
+    },
+    "determination": {
+      "$ref": "#/$defs/determination"
+    },
+    "coverage": {
+      "$ref": "#/$defs/coverage"
+    },
+    "observations": {
+      "$ref": "#/$defs/section_observations"
+    },
+    "rule_evaluations": {
+      "$ref": "#/$defs/section_rules"
+    },
+    "paths": {
+      "$ref": "#/$defs/section_paths"
+    },
+    "evidence_gaps": {
+      "$ref": "#/$defs/section_gaps",
+      "description": "What could not be confirmed. list_state complete: every gap the app knows of is listed, so an empty list means none; any other state proves nothing about absence."
+    },
+    "history": {
+      "$ref": "#/$defs/section_history"
+    },
+    "permitted_actions": {
+      "$ref": "#/$defs/permitted_actions"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "description": "N1: a negative determination is settled only on complete coverage, with a complete gap list holding no gap that could change it.",
+      "if": {
+        "properties": {
+          "determination": {
+            "properties": {
+              "status": {
+                "const": "determined"
+              },
+              "polarity": {
+                "const": "negative"
+              }
+            },
+            "required": [
+              "status",
+              "polarity"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "coverage": {
+            "properties": {
+              "state": {
+                "const": "complete"
+              }
+            }
+          },
+          "evidence_gaps": {
+            "properties": {
+              "list_state": {
+                "const": "complete"
+              },
+              "items": {
+                "not": {
+                  "contains": {
+                    "properties": {
+                      "affects": {
+                        "enum": [
+                          "conclusion",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "affects"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "classified": {
+      "type": "object",
+      "required": [
+        "native_value",
+        "native_vocabulary"
+      ],
+      "properties": {
+        "native_value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "native_vocabulary": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The app's enum or field name the value comes from, e.g. AccessOutcome, FactState."
+        }
+      }
+    },
+    "safe_text": {
+      "type": "string",
+      "maxLength": 2000,
+      "description": "Server-rendered safe text from fields this caller may read (architecture.md section 5)."
+    },
+    "withheld": {
+      "type": "object",
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "const": "withheld"
+        }
+      },
+      "additionalProperties": false
+    },
+    "list_state": {
+      "enum": [
+        "complete",
+        "partial",
+        "not_supported",
+        "withheld"
+      ],
+      "description": "complete: every item is listed, so an empty list means none exist. partial: not every item is listed (a bound stopped the listing, or the app lists only a subset, e.g. firing rules); absence of an item proves nothing. not_supported: this app or determination kind does not provide the section. withheld: the caller may not see it."
+    },
+    "basis": {
+      "type": "object",
+      "required": [
+        "snapshot_id",
+        "native_kind",
+        "as_of",
+        "newer_basis",
+        "collection_runs"
+      ],
+      "properties": {
+        "snapshot_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256,
+          "description": "The app's identifier of the collected state the determination read, verbatim. Null = the app did not record it; never 'current'."
+        },
+        "native_kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "e.g. adg.collection_basis, ao.access_snapshot, csw.inventory_snapshot, ogwa.evidence_fingerprint"
+        },
+        "as_of": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "newer_basis": {
+          "enum": [
+            "none",
+            "exists",
+            "unknown"
+          ]
+        },
+        "collection_runs": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:ebm:contracts:evidence-ref:1"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "determination": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/classified"
+        }
+      ],
+      "type": "object",
+      "required": [
+        "status",
+        "polarity",
+        "direction",
+        "native_direction",
+        "label",
+        "reasons",
+        "confers_approval",
+        "computed_at"
+      ],
+      "properties": {
+        "native_value": true,
+        "native_vocabulary": true,
+        "status": {
+          "enum": [
+            "determined",
+            "undetermined",
+            "not_evaluable",
+            "not_applicable"
+          ]
+        },
+        "polarity": {
+          "enum": [
+            "positive",
+            "negative",
+            null
+          ],
+          "description": "positive: the determination rests on something observed (a grant, a firing rule, a blocker, a known value). negative: it rests on the absence of something across a search space (no grant found, no rule fired, nothing blocks); only negative determinations require complete coverage (N1). null when not determined, or for a human decision outcome."
+        },
+        "direction": {
+          "enum": [
+            "exact",
+            "at_least",
+            "at_most",
+            "uncertain",
+            "not_applicable"
+          ],
+          "description": "How the reported extent may differ from the truth. A direction, not a confidence."
+        },
+        "native_direction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "$ref": "#/$defs/safe_text"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "native_code",
+              "text"
+            ],
+            "properties": {
+              "native_code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "$ref": "#/$defs/safe_text"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "confers_approval": {
+          "const": false,
+          "description": "A determination is evidence for a person, never an approval or a grant."
+        },
+        "computed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "status": {
+            "not": {
+              "const": "determined"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "polarity": {
+            "const": null
+          }
+        }
+      }
+    },
+    "coverage": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/classified"
+        }
+      ],
+      "type": "object",
+      "required": [
+        "state",
+        "truncated",
+        "truncation_native",
+        "scopes"
+      ],
+      "properties": {
+        "native_value": true,
+        "native_vocabulary": true,
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "unknown",
+            "not_applicable"
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "truncation_native": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/classified"
+              }
+            ],
+            "type": "object",
+            "required": [
+              "scope",
+              "state",
+              "could_change_answer"
+            ],
+            "properties": {
+              "native_value": true,
+              "native_vocabulary": true,
+              "scope": {
+                "type": "string",
+                "minLength": 1
+              },
+              "state": {
+                "enum": [
+                  "complete",
+                  "incomplete",
+                  "unknown",
+                  "not_applicable"
+                ]
+              },
+              "could_change_answer": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "state": {
+            "const": "complete"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "truncated": {
+            "const": false
+          },
+          "scopes": {
+            "items": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "complete",
+                    "not_applicable"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "freshness": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/classified"
+        }
+      ],
+      "type": "object",
+      "required": [
+        "state",
+        "basis"
+      ],
+      "properties": {
+        "native_value": true,
+        "native_vocabulary": true,
+        "state": {
+          "enum": [
+            "current",
+            "stale",
+            "future_dated",
+            "not_assessed"
+          ],
+          "description": "not_assessed is the only value for an app that does not judge staleness; it is never read as current."
+        },
+        "basis": {
+          "enum": [
+            "run_relative",
+            "age_window",
+            "newer_snapshot",
+            null
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "resolution": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/classified"
+        }
+      ],
+      "type": "object",
+      "required": [
+        "state",
+        "candidate_count",
+        "candidates"
+      ],
+      "properties": {
+        "native_value": true,
+        "native_vocabulary": true,
+        "state": {
+          "enum": [
+            "resolved",
+            "ambiguous",
+            "conflicting",
+            "unresolved",
+            "not_applicable"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "urn:ebm:contracts:entity-reference:1"
+          },
+          "description": "Candidates the caller may see, as C15 refs (app-local candidates use unavailable_projection). Empty when the app does not list them.",
+          "anyOf": [
+            {
+              "maxItems": 0
+            },
+            {
+              "minItems": 2
+            }
+          ]
+        },
+        "candidate_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many candidates the app found; null when it does not count them."
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "state": {
+            "const": "ambiguous"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "candidate_count": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "minimum": 2
+              }
+            ]
+          }
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": [
+        "observation_id",
+        "visibility",
+        "ref",
+        "role",
+        "stance",
+        "freshness",
+        "resolution",
+        "first_observed_at",
+        "last_observed_at"
+      ],
+      "properties": {
+        "observation_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:-]{1,128}(?![\\s\\S])",
+          "description": "Unique within this document; other sections point at it."
+        },
+        "visibility": {
+          "enum": [
+            "visible",
+            "withheld"
+          ]
+        },
+        "ref": {
+          "oneOf": [
+            {
+              "$ref": "urn:ebm:contracts:evidence-ref:1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Native role of the record in this explanation, e.g. ADG HopEvidence record, OGWA assessment item key."
+        },
+        "stance": {
+          "enum": [
+            "supports",
+            "contradicts",
+            "neutral",
+            "cannot_tell",
+            null
+          ]
+        },
+        "freshness": {
+          "$ref": "#/$defs/freshness"
+        },
+        "resolution": {
+          "$ref": "#/$defs/resolution"
+        },
+        "first_observed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "last_observed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "visibility": {
+            "const": "withheld"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "ref": {
+            "const": null
+          },
+          "stance": {
+            "const": null
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "ref": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "rule_evaluation": {
+      "type": "object",
+      "required": [
+        "rule_id",
+        "rule_version",
+        "policy",
+        "outcome",
+        "native_outcome",
+        "native_severity",
+        "conditions",
+        "explanation",
+        "evaluated_at",
+        "run_id"
+      ],
+      "properties": {
+        "rule_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policy": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "policy_id",
+            "version",
+            "sha256"
+          ],
+          "properties": {
+            "policy_id": {
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sha256": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "outcome": {
+          "enum": [
+            "fires",
+            "does_not_fire",
+            "unknown",
+            "not_evaluable",
+            "not_applicable"
+          ],
+          "description": "unknown and not_evaluable are never a pass."
+        },
+        "native_outcome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "native_severity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The app's ordinal severity, verbatim. Ranked within the app only; never summed or converted to a number."
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "status",
+              "native_status",
+              "observation_ids"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "enum": [
+                  "met",
+                  "not_met",
+                  "unknown",
+                  "not_applicable"
+                ]
+              },
+              "native_status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "observation_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "explanation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/safe_text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evaluated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "hop": {
+      "type": "object",
+      "required": [
+        "position",
+        "relation",
+        "from",
+        "to",
+        "basis",
+        "native_basis",
+        "observation_ids"
+      ],
+      "properties": {
+        "position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "relation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Native relation, verbatim (MEMBER_OF, ntfs_ace, issued_by ...)."
+        },
+        "from": {
+          "$ref": "urn:ebm:contracts:entity-reference:1"
+        },
+        "to": {
+          "$ref": "urn:ebm:contracts:entity-reference:1"
+        },
+        "basis": {
+          "enum": [
+            "observed",
+            "derived",
+            "asserted",
+            "assumed",
+            "unrecorded"
+          ]
+        },
+        "native_basis": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "const": "observed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "observation_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "basis": {
+                "const": "unrecorded"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "observation_ids": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "path": {
+      "type": "object",
+      "required": [
+        "path_id",
+        "native_kind",
+        "native_role",
+        "contributes",
+        "hops"
+      ],
+      "properties": {
+        "path_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "native_kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "native_role": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "e.g. ADG PathEffect, AO AccessPathKind."
+        },
+        "contributes": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Does this path carry the determination? null when the app does not say."
+        },
+        "hops": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/hop"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "evidence_gap": {
+      "type": "object",
+      "required": [
+        "gap_kind",
+        "native_code",
+        "affects",
+        "observation_ids",
+        "path_ids",
+        "explanation"
+      ],
+      "properties": {
+        "gap_kind": {
+          "enum": [
+            "missing",
+            "not_reported",
+            "unsupported",
+            "stale",
+            "ambiguous",
+            "conflicting",
+            "incomplete_collection",
+            "truncated",
+            "withheld"
+          ]
+        },
+        "native_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "affects": {
+          "enum": [
+            "none",
+            "extent",
+            "conclusion",
+            "unknown"
+          ],
+          "description": "Could resolving this gap change only the extent, or the conclusion itself? unknown when the app does not say; never defaulted to none."
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "explanation": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/safe_text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "historical_decision": {
+      "type": "object",
+      "required": [
+        "decision_id",
+        "native_kind",
+        "native_outcome",
+        "decided_at",
+        "actor",
+        "standing",
+        "basis_currency",
+        "native_validity",
+        "superseded_by",
+        "evidence_basis",
+        "audit"
+      ],
+      "properties": {
+        "decision_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "native_kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "e.g. adg.review_decision, ao.review_decision, ogwa.approval, ogwa.lifecycle_decision, csw.acknowledgement."
+        },
+        "native_outcome": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decided_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "actor": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/withheld"
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "id"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "roles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "standing": {
+          "enum": [
+            "in_force",
+            "superseded",
+            "expired",
+            "withdrawn",
+            "historical_only",
+            "not_applicable",
+            "unknown"
+          ],
+          "description": "The decision record's own standing, regardless of evidence."
+        },
+        "basis_currency": {
+          "enum": [
+            "unchanged",
+            "evidence_changed",
+            "policy_changed",
+            "unknown",
+            "not_tracked"
+          ],
+          "description": "Has the evidence or policy the decision was made on changed since? unknown: compared but cannot tell (e.g. the target is now unobserved). not_tracked: the app does not compare. Never defaulted to unchanged."
+        },
+        "native_validity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "superseded_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence_basis": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "native_kind",
+            "value"
+          ],
+          "properties": {
+            "native_kind": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "audit": {
+          "oneOf": [
+            {
+              "$ref": "urn:ebm:contracts:evidence-ref:1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "action",
+        "method",
+        "path",
+        "permitted",
+        "refusal"
+      ],
+      "properties": {
+        "action": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}(?![\\s\\S])",
+          "description": "The app's own command name, verbatim (lower-cased for OGWA)."
+        },
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "permitted": {
+          "type": "boolean"
+        },
+        "refusal": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "code",
+                "native_code"
+              ],
+              "properties": {
+                "code": {
+                  "enum": [
+                    "missing_permission",
+                    "state_not_eligible",
+                    "separation_of_duties",
+                    "evidence_not_current",
+                    "demo_read_only",
+                    "static_replay",
+                    "other"
+                  ]
+                },
+                "native_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "permitted": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "refusal": {
+            "const": null
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "refusal": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "next_step": {
+      "type": "object",
+      "required": [
+        "native_code",
+        "kind",
+        "path",
+        "observation_ids"
+      ],
+      "properties": {
+        "native_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "collect",
+            "resolve",
+            "review",
+            "inspect",
+            "retry",
+            "narrow"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/"
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "permitted_actions": {
+      "type": "object",
+      "required": [
+        "computed_by",
+        "presentation_only",
+        "evaluated_at",
+        "list_state",
+        "actions",
+        "next_steps"
+      ],
+      "properties": {
+        "computed_by": {
+          "const": "server_policy"
+        },
+        "presentation_only": {
+          "const": true,
+          "description": "The server re-checks every command; this list grants nothing."
+        },
+        "evaluated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "list_state": {
+          "$ref": "#/$defs/list_state"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/action"
+          }
+        },
+        "next_steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/next_step"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "list_state": {
+            "enum": [
+              "not_supported",
+              "withheld"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "actions": {
+            "maxItems": 0
+          },
+          "next_steps": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    "section_observations": {
+      "$ref": "#/$defs/section",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/observation"
+          }
+        }
+      }
+    },
+    "section_rules": {
+      "$ref": "#/$defs/section",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/rule_evaluation"
+          }
+        }
+      }
+    },
+    "section_paths": {
+      "$ref": "#/$defs/section",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/path"
+          }
+        }
+      }
+    },
+    "section_history": {
+      "$ref": "#/$defs/section",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/historical_decision"
+          }
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "list_state",
+        "items"
+      ],
+      "properties": {
+        "list_state": {
+          "$ref": "#/$defs/list_state"
+        },
+        "items": {
+          "type": "array"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "list_state": {
+            "enum": [
+              "not_supported",
+              "withheld"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "items": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    "section_gaps": {
+      "$ref": "#/$defs/section",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/evidence_gap"
+          }
+        }
+      }
+    }
+  }
+}

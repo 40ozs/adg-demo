@@ -1,0 +1,41 @@
+{
+  "comment": [
+    "Advisories the local dependency gate checks a package-lock.json against. EBM runs no external npm audit:",
+    "`npm audit` POSTs the dependency graph to the registry's audit endpoint, which is not authorized, so this file",
+    "is the local substitute. It is deliberately a RECORD, not a feed - each entry says where it came from and",
+    "whether EBM verified it.",
+    "",
+    "`source: supplied` means the owner supplied the advisory reference and EBM has NOT read the advisory itself (no",
+    "online GitHub). `registry_verified` records what WAS checked here, against genuine registry.npmjs.org metadata:",
+    "that the patched versions exist, when they were published, and their tarball digests.",
+    "",
+    "Adding an entry is an evidence act: give its id, the exact ranges, where the claim comes from, and what was",
+    "verified locally. Never widen a range to make a gate pass."
+  ],
+  "advisories": [
+    {
+      "id": "GHSA-rfgr-cjwv-66j6",
+      "aliases": ["CVE-2026-137201"],
+      "package": "semver",
+      "severity": "moderate",
+      "summary": "ReDoS in range parsing",
+      "vulnerable": [[">=6.0.0", "<6.3.2"], [">=7.0.0", "<7.8.6"]],
+      "patched": ["6.3.2", "7.8.6"],
+      "source": "supplied by the owner 2026-12-18 (EBM-PHASE1B-RECONCILE-AND-VERIFY-02 section 3); the advisory page itself was not read - no online GitHub",
+      "registry_verified": "2026-12-18 from registry.npmjs.org: 6.3.2 and 7.8.6 both exist and were published 2026-11-02 (17:05Z and 19:47Z), dist-tags latest=7.8.6 and latest-6=6.3.2. The coordinated same-day release across both maintained branches corroborates the owner's statement that both are the patched lines. 6.3.1 (2023-07-10) and 7.8.5 (2026-06-19) predate them.",
+      "alias_note": "CVE-2026-137201 appears in no local evidence. It is treated as the CVE alias of this advisory because the owner names it alongside 'semver 7.8.6 is the patched 7.x release' and this advisory's 7.x range ends at 7.8.5. NOT independently verified: if it is a separate third finding, this entry does not cover it."
+    },
+    {
+      "id": "GHSA-p4f5-76q4-ffq7",
+      "aliases": [],
+      "package": "vite",
+      "severity": "critical",
+      "summary": "network-exposed development server permits remote code execution",
+      "vulnerable": [[">=8.3.0", "<8.3.7"]],
+      "patched": ["8.3.7"],
+      "source": "supplied by the owner 2026-12-18, and printed by CSW's own release gate on 2026-12-17; the advisory page itself was not read - no online GitHub",
+      "registry_verified": "2026-12-18 from registry.npmjs.org: 8.3.7 exists, published 2026-11-09, one day before the advisory's stated publication date - consistent with a coordinated disclosure. 8.3.8 followed on 2026-11-11. The 8.3 line therefore has an IN-RANGE patch; no move to 8.4.x is needed.",
+      "alias_note": "The supplied reference also cites 'the Rolldown fix in 1.2.17'. No EBM application depends on `rolldown-vite`, and `rolldown` has NO version 1.2.17 on the registry (1.2.16 is followed by 1.2.18), so that half of the reference could not be checked as stated. vite 8.3.7 resolves `rolldown` 1.2.19, past either reading."
+    }
+  ]
+}

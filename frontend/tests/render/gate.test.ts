@@ -82,6 +82,16 @@ interface Answer {
   body: string;
 }
 
+/** The C5 envelope beside the unchanged detail, with the C6 request id of the response. */
+function expectEnvelope(answer: Answer, detail: string, code: string): void {
+  const requestId = answer.headers["x-request-id"];
+  expect(requestId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+  expect(JSON.parse(answer.body)).toEqual({
+    detail,
+    error: { code, message: expect.any(String), request_id: requestId },
+  });
+}
+
 /** A raw HTTP request, so hop-by-hop headers are sent exactly as given. */
 function send(
   path: string,
@@ -112,7 +122,7 @@ describe("the origin key", () => {
     for (const path of ["/", "/demo", "/runtime", "/api/v1/demo", "/auth/config", "/health/ready", "/api/adg/api/v1/demo", "/_next/static/a.js"]) {
       const answer = await send(path, { headers });
       expect(answer.status, path).toBe(403);
-      expect(JSON.parse(answer.body)).toEqual({ detail: REFUSAL });
+      expectEnvelope(answer, REFUSAL, "forbidden");
     }
     const signIn = await send("/auth/dev/login", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: '{"username":"admin"}' });
     expect(signIn.status).toBe(403);
@@ -135,7 +145,9 @@ describe("the origin key", () => {
   });
 
   it("refuses a request target that is not a path", async () => {
-    expect((await send("http://evil.example/runtime", { headers: keyed() })).status).toBe(400);
+    const answer = await send("http://evil.example/runtime", { headers: keyed() });
+    expect(answer.status).toBe(400);
+    expectEnvelope(answer, "Bad request target.", "http_400");
     expect(seen).toEqual([]);
   });
 
@@ -224,7 +236,19 @@ describe("relaying", () => {
   it("answers 502 when a process does not answer", async () => {
     const answer = await send("/demo", { port: deadGatePort, headers: keyed() });
     expect(answer.status).toBe(502);
-    expect(JSON.parse(answer.body).detail).toMatch(/did not answer/);
+    expectEnvelope(answer, "The demo service did not answer.", "http_502");
+  });
+});
+
+describe("the client identity headers (B12F)", () => {
+  it("reach FastAPI and Next.js on a keyed request", async () => {
+    const identity = { "X-ADG-Client-IP": "203.0.113.7", "X-ADG-Edge-Secret": "e".repeat(40) };
+    await send("/auth/dev/login", { method: "POST", headers: keyed(identity) });
+    await send("/api/auth/dev-login", { method: "POST", headers: keyed(identity) });
+    expect(seen.map((s) => [s.upstream, s.headers["x-adg-client-ip"], s.headers["x-adg-edge-secret"]])).toEqual([
+      ["api", "203.0.113.7", "e".repeat(40)],
+      ["web", "203.0.113.7", "e".repeat(40)],
+    ]);
   });
 });
 
@@ -285,5 +309,24 @@ describe("startup", () => {
       expect(result.stderr).toContain("ADG_ORIGIN_KEY is not set");
       expect(result.stdout).not.toContain("adg.gate.starting");
     }
+  });
+});
+
+describe("the gate's refusals and the API's error catalogue", () => {
+  it("use the API's message for the codes they share", async () => {
+    const { readFileSync } = await import("node:fs");
+    const errors = readFileSync(fileURLToPath(new URL("../../../backend/app/api/errors.py", import.meta.url)), "utf8");
+    const { REFUSAL_CODES } = await import("../../render/gate");
+    for (const { code, message } of Object.values(REFUSAL_CODES)) {
+      expect(errors).toContain(`"${code}": "${message}"`);
+    }
+  });
+
+  it("never reuse a request id", async () => {
+    const ids = new Set<unknown>();
+    for (let i = 0; i < 5; i += 1) {
+      ids.add((await send("/")).headers["x-request-id"]);
+    }
+    expect(ids.size).toBe(5);
   });
 });

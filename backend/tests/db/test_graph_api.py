@@ -561,6 +561,10 @@ class TestPrincipalDirectory:
         [
             ("users", "alice", [ALICE]),
             ("users", "GPCORP\\Alice", [ALICE]),
+            # B19: a bare domain has no name part; it must not match every principal.
+            ("users", "GPCORP\\", []),
+            ("groups", "GPCORP\\", []),
+            ("users", "\\", []),
             ("groups", "finance-t", [FINANCE_TEAM]),
             ("groups", "fin", [FINANCE_TEAM, FINANCE_RW]),
             ("users", ALICE, [ALICE]),
@@ -601,6 +605,23 @@ class TestPrincipalDirectory:
                 break
 
         assert seen == [f"{DOMAIN_SID}-{rid}" for rid in range(2000, 2007)]
+
+    @pytest.mark.parametrize("q", ["", "   "])
+    async def test_a_present_blank_term_is_refused_and_an_absent_one_lists_all(
+        self, client: AsyncClient, q: str
+    ) -> None:
+        """B17 probe c9.search_declared: the declared minimum is 1, so a blank q is a 422 in
+        the C5 envelope, not the unfiltered list. Leaving q out still lists everything."""
+        await ingest_scenario(client, "03-nested-group-grant")
+
+        refused = await client.get("/api/v1/principals", params={"kind": "users", "q": q})
+        listed = await client.get("/api/v1/principals", params={"kind": "users"})
+
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["error"]["code"] == "validation_failed"
+        assert listed.status_code == 200, listed.text
+        assert [item["key"] for item in listed.json()["items"]] == [ALICE]
+        assert listed.json()["query"] is None
 
     async def test_an_unknown_kind_is_rejected(self, client: AsyncClient) -> None:
         response = await client.get("/api/v1/principals", params={"kind": "computers"})

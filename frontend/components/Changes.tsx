@@ -93,9 +93,12 @@ export function ChangeSummaryStrip({
           <p>{truncated}</p>
         </div>
       )}
-      <CountTable heading="By severity" counts={summary.by_severity} />
-      <CountTable heading="By what happened" counts={summary.by_action} labels={actionLabel} />
-      <CountTable heading="By kind" counts={summary.by_kind} labels={kindWording} />
+      <details className="count-breakdown">
+        <summary>Counts by severity, what happened and kind</summary>
+        <CountTable heading="By severity" counts={summary.by_severity} />
+        <CountTable heading="By what happened" counts={summary.by_action} labels={actionLabel} />
+        <CountTable heading="By kind" counts={summary.by_kind} labels={kindWording} />
+      </details>
     </section>
   );
 }
@@ -151,6 +154,9 @@ export function ChangeTimeline({
   timelineHref: (change: ChangeView) => string;
 }): JSX.Element {
   const groups = groupChanges(changes, edits);
+  // Progressive disclosure: every change keeps its headline, window and links; the tables and
+  // collector notes open for the first few and fold for the rest.
+  let seen = 0;
   return (
     <ol className="acl-group" aria-label="Changes">
       {groups.map((group, index) => (
@@ -170,6 +176,7 @@ export function ChangeTimeline({
               impactHref={impactHref}
               timelineHref={timelineHref}
               inEdit={group.edit !== null}
+              detailsOpen={seen++ < OPEN_FIRST}
             />
           ))}
         </li>
@@ -178,62 +185,45 @@ export function ChangeTimeline({
   );
 }
 
+const OPEN_FIRST = 3;
+
 export function ChangeCard({
   change,
   edits,
   impactHref,
   timelineHref,
   inEdit = false,
+  detailsOpen = true,
 }: {
   change: ChangeView;
   edits: readonly AceEditView[];
   impactHref: ((change: ChangeView) => string) | null;
   timelineHref: (change: ChangeView) => string;
   inEdit?: boolean;
+  /** Whether the tables and collector notes start expanded. */
+  detailsOpen?: boolean;
 }): JSX.Element {
   const action = actionWording(change.action);
   const reconstruction = reconstructionCaveat(change);
   return (
-    <article className="card">
+    <article className="card change-card">
       <h3>
-        {action.label} — {kindWording(change.kind)} <SeverityBadge severity={change.severity} />
-      </h3>
-      <p className="muted">
-        <code>{change.key}</code>
-      </p>
-      {!inEdit && <p>{headline(change, edits)}</p>}
-      <p className="verdict-note">
+        {action.label} — {kindWording(change.kind)} <SeverityBadge severity={change.severity} />{" "}
         <span className="badge">{significanceWording(change.significance)}</span>{" "}
         <span className="badge">{directionWording(change.direction)}</span>{" "}
         <span className="badge" title="How wide the uncertainty about when is">
           ±{windowSpan(change.window)}
         </span>
-      </p>
-      <p>{windowWording(change.window)}</p>
+      </h3>
+      {!inEdit && <p>{headline(change, edits)}</p>}
       <p className="muted">
-        Recorded at {change.at}, which is when a collector looked rather than when the
-        change happened.
+        {windowWording(change.window)} <code>{change.key}</code>
       </p>
-      {change.action === "first_observed" && <p className="muted">{action.explanation}</p>}
-      {change.action === "removed" && <p className="muted">{action.explanation}</p>}
       {reconstruction !== null && (
         <div className="banner banner-info" role="status">
           <p>{reconstruction}</p>
         </div>
       )}
-      {change.subject.container_key !== null && (
-        <p className="muted">
-          On <code>{change.subject.container_key}</code>
-          {change.subject.related_key !== null && (
-            <>
-              {" "}
-              for <code>{change.subject.related_key}</code>
-            </>
-          )}
-        </p>
-      )}
-      <DeltaTable deltas={change.deltas} />
-      <BeforeAfter change={change} />
       <p>
         <Link href={timelineHref(change)}>Full history of this object</Link>
         {impactHref !== null && (
@@ -242,10 +232,34 @@ export function ChangeCard({
             <Link href={impactHref(change)}>Why access changed</Link>
           </>
         )}
+        {change.rule_ids.length > 0 && (
+          <span className="muted"> · Rule: {change.rule_ids.join(", ")}</span>
+        )}
       </p>
-      {change.rule_ids.length > 0 && (
-        <p className="muted">Rule: {change.rule_ids.join(", ")}</p>
-      )}
+      <details className="change-details" open={detailsOpen}>
+        <summary>
+          Details <span className="muted">— collector time, what moved, before and after</span>
+        </summary>
+        <p className="muted">
+          Recorded at {change.at}, which is when a collector looked rather than when the
+          change happened.
+        </p>
+        {change.action === "first_observed" && <p className="muted">{action.explanation}</p>}
+        {change.action === "removed" && <p className="muted">{action.explanation}</p>}
+        {change.subject.container_key !== null && (
+          <p className="muted">
+            On <code>{change.subject.container_key}</code>
+            {change.subject.related_key !== null && (
+              <>
+                {" "}
+                for <code>{change.subject.related_key}</code>
+              </>
+            )}
+          </p>
+        )}
+        <DeltaTable deltas={change.deltas} />
+        <BeforeAfter change={change} />
+      </details>
     </article>
   );
 }

@@ -10,7 +10,10 @@ Standard library only. Fails (exit 1) when:
   checkout: the committed files at HEAD, and no tracked file may be modified; otherwise every
   file outside ``.git``);
 * a prohibited file type is present (environment files with values, keys, local databases,
-  caches, dependency directories).
+  caches, dependency directories);
+* (PARITY-REMEDIATION-01 PR-06, when ``demo-release.json`` carries ``parity``) a declared required file
+  is missing, or a deployment file in ``parity.closure`` (a Compose file or Dockerfile) needs a file
+  that is not in this tree: the release must start from this tree alone.
 
 The release is a one-way mirror: the fix for a failure is a new export upstream, never an edit
 here.
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -78,6 +82,83 @@ def files_of(root: Path) -> dict[str, bytes]:
     }
 
 
+COMPOSE = re.compile(r"(^|/)(docker-)?compose[^/]*\.ya?ml$")
+# Compose keys naming host files that closure() does not read: met in a closure file, they fail closed.
+UNREAD = re.compile(r"\s*(?:-\s+)?(env_file|source|file|include):")
+
+
+def closure(tree: dict[str, bytes], entries: list[str]) -> list[str]:
+    """What the Compose files and Dockerfiles in ``entries`` need from the tree and the tree lacks.
+
+    Compose: each block-form ``build:`` mapping (its ``context:``, default the Compose file's directory, and its
+    ``dockerfile:``, default ``Dockerfile``) and each ``./`` or ``../`` short-form bind source. Dockerfile: each
+    ``COPY``/``ADD`` source (shell or JSON exec form), relative to its build context (the repository root unless Compose names another).
+    Forms it does not read fail closed: a scalar or flow ``build:``, ``env_file:``, a long-form ``source:``,
+    ``file:`` (configs, secrets, extends), ``include:``, and ``context:``/``dockerfile:`` outside a ``build:`` mapping.
+    shortcut: wildcard, URL and ``$ARG`` sources are not resolved (Docker itself fails on a missing literal source).
+    """
+    missing: list[str] = []
+
+    def present(path: str) -> bool:
+        path = posixpath.normpath(path)
+        return path == "." or path in tree or any(p.startswith(path + "/") for p in tree)
+
+    def dockerfile(path: str, context: str) -> None:
+        if path not in tree:
+            missing.append(f"{path} (Dockerfile)")
+            return
+        for line in tree[path].decode("utf-8", "replace").replace("\\\n", " ").splitlines():
+            words = line.split()
+            if not words or words[0].upper() not in ("COPY", "ADD") or any(w.startswith("--from") for w in words):
+                continue
+            args = [w for w in words[1:] if not w.startswith("--")]
+            sources = args[:-1]
+            if args and args[0].startswith("["):  # exec form: COPY ["src", "dst"]
+                try:
+                    items = json.loads(re.sub(r"^\s*\S+\s+(--\S+\s+)*", "", line))
+                except ValueError:
+                    items = None
+                if not (isinstance(items, list) and len(items) >= 2 and all(isinstance(i, str) for i in items)):
+                    missing.append(f"{path}: {line.strip()} (an exec form this check does not read)")
+                    continue
+                sources = items[:-1]
+            for src in sources:
+                if not any(c in src for c in "*?[$") and "://" not in src and not present(posixpath.join(context, src)):
+                    missing.append(f"{path}: {src}")
+
+    for entry in entries:
+        if entry not in tree:
+            missing.append(entry)
+        elif not COMPOSE.search(entry):
+            dockerfile(entry, ".")
+        else:
+            base = posixpath.dirname(entry)
+            build: list | None = None  # [indent, context, dockerfile] of the open `build:` mapping
+            for line in [*tree[entry].decode("utf-8", "replace").splitlines(), "~"]:  # "~" closes the last mapping
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                indent = len(line) - len(line.lstrip())
+                if build and indent <= build[0]:
+                    context = posixpath.normpath(posixpath.join(base, build[1]))
+                    dockerfile(posixpath.normpath(posixpath.join(context, build[2])), context)
+                    build = None
+                if m := re.match(r"(\s*)build:\s*([^\s#]?)", line):
+                    if m.group(2):
+                        missing.append(f"{entry}: {line.strip()} (a build form this check does not read)")
+                    else:
+                        build = [len(m.group(1)), ".", "Dockerfile"]
+                elif m := re.match(r"\s*(context|dockerfile):\s*['\"]?([^'\"\s#]+)", line):
+                    if build is None:
+                        missing.append(f"{entry}: {m.group(1)}: outside a build mapping (not read by this check)")
+                    else:
+                        build[1 if m.group(1) == "context" else 2] = m.group(2)
+                elif m := UNREAD.match(line):
+                    missing.append(f"{entry}: {m.group(1)}: (a reference form this check does not read)")
+                elif (m := re.match(r"\s*-\s*['\"]?(\.\.?/[^:'\"\s]+):", line)) and not present(posixpath.join(base, m.group(1))):
+                    missing.append(f"{entry}: {m.group(1)}")
+    return missing
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1] if len(argv) > 1 else Path(__file__).resolve().parents[1])
     errors: list[str] = []
@@ -128,6 +209,10 @@ def main(argv: list[str]) -> int:
     for path in actual:
         if PROHIBITED.search(path):
             errors.append(f"prohibited file: {path}")
+    parity = provenance.get("parity") or {}
+    for category, paths in sorted(parity.get("required", {}).items()):
+        errors += [f"required {category} file missing: {p}" for p in paths if p not in tree]
+    errors += [f"not startable from this tree alone: {m}" for m in closure(tree, parity.get("closure", []))]
 
     if errors:
         for e in errors[:200]:

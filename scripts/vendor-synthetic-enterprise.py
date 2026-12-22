@@ -30,7 +30,7 @@ LOCK_NAME = "SYNTHETIC_ENTERPRISE.lock"
 PROJECTION = "adg"
 #: Must equal ``app.demo.genesee_press.vendor.PROJECTION_VERSION``; a new version is a code
 #: change there first.
-PROJECTION_VERSION = "0.3.0"
+PROJECTION_VERSION = "0.4.0"
 
 
 def _git(source: pathlib.Path, *args: str) -> str:
@@ -73,14 +73,17 @@ def vendor(source: pathlib.Path, snapshot: str) -> dict[str, str]:
         "manifest_sha256": _sha256(target / "manifest.json"),
         "manifest_source_commit": manifest["source"]["commit"],
     }
-    (VENDOR_DIR / LOCK_NAME).write_text(json.dumps(document, indent=1) + "\n", encoding="utf-8")
+    # LF on every platform: the lock is committed as git stores it.
+    (VENDOR_DIR / LOCK_NAME).write_text(
+        json.dumps(document, indent=1) + "\n", encoding="utf-8", newline="\n"
+    )
     return document
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--source", type=pathlib.Path, required=True)
-    parser.add_argument("--snapshot", default="standard-baseline")
+    parser.add_argument("--snapshot", default="standard-baseline-2.2.0")
     args = parser.parse_args(argv)
     print(json.dumps(vendor(args.source.resolve(), args.snapshot), indent=1))
     return 0

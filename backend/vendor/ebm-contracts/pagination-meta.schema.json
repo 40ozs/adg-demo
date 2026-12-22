@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:pagination-meta:1",
+  "title": "ebm.page/1 - pagination meta object",
+  "description": "Validates the `page` object of a list response. The list response itself is {\"items\": [...], \"page\": <this>} plus any app-specific keys. OGWA is validated after camelCase->snake_case mapping.",
+  "type": "object",
+  "required": ["limit", "next_cursor"],
+  "properties": {
+    "contract": { "const": "ebm.page/1", "description": "Optional; no app sends it today." },
+    "limit": { "type": "integer", "minimum": 1, "description": "Maximum items this page could contain." },
+    "next_cursor": {
+      "type": ["string", "null"],
+      "maxLength": 2048,
+      "description": "Opaque. Null only on the last page. A malformed cursor is refused with the C5 envelope; whether a cursor is bound to its query is declared per app (contracts.md C7, exception E9)."
+    },
+    "has_more": { "type": "boolean" },
+    "total": { "type": ["integer", "null"], "minimum": 0, "description": "Exact count over what the caller may see. Null means NOT COUNTED, never zero." },
+    "previous_cursor": { "type": ["string", "null"], "maxLength": 2048 },
+    "offset": { "type": "integer", "minimum": 0 }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,70 @@
+{
+  "contract": "ebm.runtime-info/1",
+  "application": {
+    "id": "csw",
+    "name": "CSW",
+    "version": "0.1.0",
+    "source_revision": "313461727b2a6a32b92e1319eb175c5878cec320",
+    "api_versions": [
+      "v1"
+    ],
+    "openapi_version": "0.1.0",
+    "release": {
+      "release_id": "genesee-press-2.1.0-313461727b2a",
+      "exporter": "synthetic-enterprise",
+      "exporter_tool_sha256": "e4142d38b68d4d3b67dd71612fb9a1e3733907e9508c1e3a0e58931302576d94",
+      "canonical_source_revision": "313461727b2a6a32b92e1319eb175c5878cec320",
+      "demo_repo_revision": "4e00839b72bcc3ee8700fa657213de0dbff8d4ee",
+      "release_record_sha256": "7c08e7b869ea371693f2ff0339a1b24a018a8bab107e34e75b3e59617ac080b6"
+    }
+  },
+  "deployment": {
+    "mode": "demo",
+    "native_mode": "demo",
+    "data_classification": "SYNTHETIC",
+    "live_integrations": false
+  },
+  "demo": {
+    "runtime_type": "STATIC_REPLAY",
+    "metadata_source": "captured_manifest",
+    "notice": "Captured answers from the real CSW application over synthetic data.",
+    "capture": {
+      "manifest_schema": "csw-hosted-demo/1",
+      "generator": {
+        "id_seed": "csw-hosted-demo/1",
+        "tool": "backend/tests/support/hosted_demo.py",
+        "version": "1.0.0"
+      },
+      "generated_at": "2026-10-31T02:58:25+00:00",
+      "source_revision": "b4a5061d72986c7d881c8afe3eb60b49590c1b44",
+      "artifact_digest": "6f626e05674b9f4b421815dd46e11a54d8681653029cf7ca402dbb5566d0a4e3",
+      "freshness": "content_equivalence_tested"
+    },
+    "nonconformance": {
+      "rules_unmet": [
+        "R0",
+        "public-writes-persist"
+      ],
+      "reason": "Live API over one writable PostgreSQL shared by all visitors; public planner writes persist.",
+      "tracking": "OQ-B01-1"
+    }
+  },
+  "dataset": {
+    "repository": "40ozs/synthetic-enterprise",
+    "commit": "ce7c0c7d9fbc82c67e596dde95cf5e2432acf450",
+    "contract_version": "0.2.0",
+    "dataset": "synthetic-enterprise-world@2.1.0",
+    "projection": "csw@0.3.0",
+    "snapshots": [
+      {
+        "name": "standard-baseline",
+        "manifest_sha256": "689d4e62dc8f592703830783fd3f0e6519f2e531098c5e07d126080ba559273f"
+      }
+    ],
+    "clock": {
+      "anchor": "2026-10-01T00:00:00+00:00",
+      "as_of": "2026-10-01T12:00:00+00:00"
+    },
+    "app_dataset_key": null
+  }
+}

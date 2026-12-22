@@ -54,6 +54,7 @@ vi.mock("@/lib/api/adg", () => ({
   fetchSimulation: vi.fn(),
   fetchSimulationExport: vi.fn(),
   fetchSimulationVocabulary: vi.fn(),
+  fetchDemoPolicy: vi.fn(async () => []),
 }));
 
 import * as adg from "@/lib/api/adg";

@@ -359,7 +359,11 @@ async def reset_demo(
         _migrate(settings)
 
     owned = database is None
-    db = database or Database(settings)
+    # The wipe truncates tables, which the app role may not do (database/roles/adg-app-role.sql),
+    # so under the role split the whole reset runs as the migrator; config requires both URLs
+    # to name the same database, and the demo-target checks below run on this connection.
+    owner_url = settings.migration_database_url or settings.database_url
+    db = database or Database(settings.model_copy(update={"database_url": owner_url}))
     try:
         async with db.engine.connect() as connection:
             inspection = await inspect_target(connection)
@@ -462,8 +466,10 @@ async def run_synthetic_scan(
     seed = await apply_generation(settings, database, generation)
     _require_recorded_as_claimed(seed)
     risk = await _evaluate(settings, database, generation)
-    async with database.engine.connect() as connection:
-        fingerprint = await canonical_fingerprint(connection)
+    # The operation's own closing read: the machine ceiling, as its ingestion and risk pass had,
+    # not what the request budget has left after them (OD-18 G-9 review finding 4).
+    async with database.machine_session() as session:
+        fingerprint = await canonical_fingerprint(await session.connection())
     applied = GenerationState(target.index, target.name, target.description, True, target.run_ids)
     return ScanReport(generation=applied, seed=seed, risk=risk, fingerprint=fingerprint)
 
@@ -779,7 +785,13 @@ def _load(settings: Settings) -> SyntheticDataset:
 
 def _migrate(settings: Settings) -> None:
     """``alembic upgrade heads`` against the demo database, as an operator would run it."""
-    environment = {**os.environ, "ADG_DATABASE_URL": settings.database_url}
+    # Both URLs from these settings, so neither the environment nor a .env file can point the
+    # migration at another database (an empty migration URL means "use the database URL").
+    environment = {
+        **os.environ,
+        "ADG_DATABASE_URL": settings.database_url,
+        "ADG_MIGRATION_DATABASE_URL": settings.migration_database_url,
+    }
     completed = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "heads"],
         cwd=_alembic_root(),
@@ -797,8 +809,9 @@ def _migrate(settings: Settings) -> None:
 def _alembic_root() -> Path:
     """The directory holding ``alembic.ini``: the source tree, or the working directory.
 
-    The container image installs the package *and* keeps the source at /app/backend, which
-    is its working directory; an installed copy alone has no ``alembic.ini`` beside it.
+    The container images do not install the package: they run the source tree at
+    /app/backend, their working directory, so ``BACKEND_ROOT`` holds ``alembic.ini``. The
+    working directory is the fallback for an installed copy, which has none beside it.
     """
     for candidate in (BACKEND_ROOT, Path.cwd()):
         if (candidate / "alembic.ini").is_file():

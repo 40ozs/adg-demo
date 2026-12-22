@@ -8,7 +8,9 @@ require PostgreSQL is marked ``smoke`` and is opt-in.
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -26,15 +28,59 @@ install_selector_event_loop_policy()
 class StubDatabase:
     """Minimal stand-in for :class:`app.db.Database` used by API tests."""
 
-    def __init__(self, result: ConnectivityResult) -> None:
+    def __init__(
+        self, result: ConnectivityResult, revision: ConnectivityResult | None = None
+    ) -> None:
         self.result = result
+        self.revision = revision or ConnectivityResult(ok=True, latency_ms=0.5)
         self.disposed = False
 
     async def check_connectivity(self) -> ConnectivityResult:
         return self.result
 
+    async def check_schema_revision(self, expected: str) -> ConnectivityResult:
+        return self.revision
+
     async def dispose(self) -> None:
         self.disposed = True
+
+
+class RecordingSession:
+    """Records the statements executed on it; every query answers ``rows``."""
+
+    def __init__(self, rows: Sequence[Any]) -> None:
+        self.rows = list(rows)
+        self.statements: list[Any] = []
+        self.committed = False
+
+    async def execute(self, statement: Any) -> Any:
+        self.statements.append(statement)
+        rows = self.rows
+
+        class Result:
+            def all(self) -> list[Any]:
+                return rows
+
+        return Result()
+
+    async def commit(self) -> None:
+        self.committed = True
+
+
+class SessionStubDatabase(StubDatabase):
+    """A stub whose sessions record what they execute: enough for the development sign-out
+    (B12), which writes one revocation row, without a PostgreSQL."""
+
+    def __init__(self, rows: Sequence[Any] = ()) -> None:
+        super().__init__(ConnectivityResult(ok=True, latency_ms=1.0))
+        self.rows = rows
+        self.sessions: list[RecordingSession] = []
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[RecordingSession]:
+        active = RecordingSession(self.rows)
+        self.sessions.append(active)
+        yield active
 
 
 @pytest.fixture(autouse=True)

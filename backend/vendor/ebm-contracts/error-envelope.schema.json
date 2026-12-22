@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:error-envelope:1",
+  "title": "ebm.error/1 - error envelope",
+  "description": "Validates the body of every 4xx/5xx response EXCEPT (a) the C11 health/readiness endpoints, whose 503 body is the C11 readiness body, and (b) STATIC_REPLAY client-side refusals, which no server emits (contracts.md C5). OGWA bodies are validated after the camelCase->snake_case key mapping in contract-test-spec.md section 3. Extra keys are allowed so that existing app fields (ADG detail/status/operation, AO evidence_event_id, OGWA problems/auditEventId) stay on the wire unchanged.",
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "contract": { "const": "ebm.error/1", "description": "Optional; no app sends it today." },
+    "error": {
+      "type": "object",
+      "required": ["code", "message", "request_id"],
+      "properties": {
+        "code": {
+          "description": "Stable, app-scoped machine code. Casing is the app's own (AO/OGWA UPPER_SNAKE, CSW lower_snake). Never renamed.",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        },
+        "message": {
+          "description": "Safe operator text. Never exception text, SQL, stack traces, credentials or echoed input.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "request_id": { "description": "MUST equal the X-Request-ID response header of the same response.", "$ref": "#/$defs/request_id" },
+        "details": {
+          "description": "App-specific, value-free detail objects (AO {field, issue}; CSW {field_path, error_type}).",
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "object" }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "$defs": { "request_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" } }
+}

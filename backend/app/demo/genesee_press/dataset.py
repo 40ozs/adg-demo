@@ -16,6 +16,8 @@ Contract member            Source
 ``investigations()``       :func:`.scenarios.investigations` (the Apollo access question)
 ``comparisons()``          the first scan against the latest, as a recovery drill
                            (ADG-DEMO-03); instants are the generations' own risk-pass times
+``guides()``               :func:`.guides.build_guides` -- the five guided walkthroughs
+                           (ebm-contracts 1.1.0 C14 ``guide``, B14) over the objects above
 ``probes()``               the objects scenarios A-H and the scan history are about, named
                            by canon identifiers and checked in current state on every reset
 =========================  ============================================================
@@ -33,6 +35,7 @@ from typing import Any, Final
 from app.demo.genesee_press import canon as gp
 from app.demo.genesee_press.canon import Canon, build_canon
 from app.demo.genesee_press.generations import GENERATIONS, build_generations
+from app.demo.genesee_press.guides import build_guides
 from app.demo.genesee_press.risk import DEMO_RISK_CONFIGURATION
 from app.demo.genesee_press.scenarios import golden_scenarios, investigations
 from app.demo_mode.datasets import (
@@ -40,6 +43,7 @@ from app.demo_mode.datasets import (
     CanonicalProbe,
     DemoComparison,
     DemoDatasetMetadata,
+    DemoGuide,
     DemoInvestigation,
     DemoScenario,
     ScanGeneration,
@@ -128,7 +132,7 @@ class GeneseePressDataset:
 
     @cached_property
     def _investigations(self) -> tuple[DemoInvestigation, ...]:
-        return tuple(_investigation(item) for item in investigations(self._canon))
+        return tuple(_investigation(item, self._canon) for item in investigations(self._canon))
 
     def comparisons(self) -> Sequence[DemoComparison]:
         """The recovery drill: the whole estate, first scan against latest (ADG-DEMO-03).
@@ -162,6 +166,14 @@ class GeneseePressDataset:
                 ),
             ),
         )
+
+    def guides(self) -> Sequence[DemoGuide]:
+        """The guided walkthroughs over these scenarios (B14, :mod:`.guides`)."""
+        return self._guides
+
+    @cached_property
+    def _guides(self) -> tuple[DemoGuide, ...]:
+        return build_guides(self._canon, self._scenarios, self._investigations, self.comparisons())
 
     def probes(self) -> Sequence[CanonicalProbe]:
         return self._probes
@@ -299,15 +311,20 @@ def _facts() -> dict[str, str]:
     }
 
 
+def _account_id(canon: Canon, person: dict[str, Any]) -> str:
+    """The projection's account id for a scenario person, by the dataset's own employee id."""
+    return canon.employees_by_id[person["employee_id"]].account_canonical_id
+
+
 def _scenario(item: dict[str, Any], canon: Canon) -> DemoScenario:
     subjects: list[ScenarioSubject] = [
-        ScenarioSubject("person", person["name"], person["sid"])
+        ScenarioSubject("person", person["name"], person["sid"], _account_id(canon, person))
         for person in item.get("people", [])
     ]
     for name in (*item.get("groups", ()), *item.get("chain", ())):
-        sid = canon.group(name).sid
-        if all(subject.sid != sid for subject in subjects):
-            subjects.append(ScenarioSubject("group", name, sid))
+        group = canon.group(name)
+        if all(subject.sid != group.sid for subject in subjects):
+            subjects.append(ScenarioSubject("group", name, group.sid, group.canonical_id))
     return DemoScenario(
         key=item["id"],
         title=item["title"],
@@ -318,13 +335,15 @@ def _scenario(item: dict[str, Any], canon: Canon) -> DemoScenario:
     )
 
 
-def _investigation(item: dict[str, Any]) -> DemoInvestigation:
+def _investigation(item: dict[str, Any], canon: Canon) -> DemoInvestigation:
     person = item["person"]
     return DemoInvestigation(
         key=item["id"],
         title=item["title"],
         question=item["question"],
-        principal=ScenarioSubject("person", person["name"], person["sid"]),
+        principal=ScenarioSubject(
+            "person", person["name"], person["sid"], _account_id(canon, person)
+        ),
         resource=item["resource"],
         access_path=item["access_path"],
         summary=item["demonstrates"],

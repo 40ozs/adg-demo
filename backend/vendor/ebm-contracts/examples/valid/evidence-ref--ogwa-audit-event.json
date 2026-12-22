@@ -1,0 +1,10 @@
+{
+  "application": "ogwa",
+  "kind": "audit_event",
+  "native_kind": "audit_event",
+  "id": "aud_0123456789abcdef0123456789abcdef",
+  "knowledge": {
+    "state": "not_applicable",
+    "native_state": null
+  }
+}

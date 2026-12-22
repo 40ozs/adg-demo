@@ -1,0 +1,43 @@
+{
+  "contract": "ebm.demo-capabilities/1",
+  "runtime_type": "NON_CONFORMING",
+  "public_reset_allowed": false,
+  "capabilities": [
+    {
+      "id": "remediation.plans",
+      "title": "Write a change plan",
+      "treatment": "available",
+      "native_class": "supported",
+      "persistence": "shared_demo_store",
+      "reason": "Planner writes persist in the shared demo database.",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/api/v1/remediation"
+        }
+      ]
+    },
+    {
+      "id": "demo.scans",
+      "title": "Run a synthetic scan",
+      "treatment": "simulated",
+      "native_class": "simulated",
+      "persistence": "none",
+      "reason": "Admin only; simulated."
+    }
+  ],
+  "session": {
+    "create": null,
+    "read": {
+      "method": "GET",
+      "path": "/auth/me",
+      "success_status": 200
+    },
+    "terminate": null,
+    "reset": null
+  },
+  "health": {
+    "live": "/health/live",
+    "ready": "/health/ready"
+  }
+}

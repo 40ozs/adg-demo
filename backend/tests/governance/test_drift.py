@@ -14,6 +14,9 @@ banner that cries wolf is a drift banner nobody reads.
 from __future__ import annotations
 
 import datetime as dt
+import uuid
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -25,6 +28,9 @@ from app.governance.drift import (
     content_digest,
 )
 from app.governance.model import GrantEvidence, evidence_digest
+from app.governance.repository import ItemPage
+from app.governance.review import ReviewContextService
+from app.governance.service import GovernanceService
 from app.history.model import Certainty
 
 FROM = dt.datetime(2026, 3, 2, 9, 0, tzinfo=dt.UTC)
@@ -393,3 +399,42 @@ class TestWhatTheComparisonCarriesForward:
         drift = compare_grants((ntfs(),), (), target_present=True)
 
         assert drift.current_certainty is None
+
+
+class TestTheReportIsAPage:
+    """B17: ``has_more`` means items follow this page, so the route's ``next_cursor`` (issued
+    exactly when it is true) ends. The PostgreSQL walk is
+    ``tests/db/test_governance_review.py::TestTheDriftReportPages``."""
+
+    @pytest.mark.parametrize(
+        ("offset", "covered", "has_more"),
+        [(0, 2, True), (2, 2, True), (4, 1, False), (5, 0, False), (8, 0, False)],
+        ids=["first", "middle", "last", "at-the-end", "past-the-end"],
+    )
+    async def test_has_more_counts_from_where_the_page_starts(
+        self, monkeypatch: pytest.MonkeyPatch, offset: int, covered: int, has_more: bool
+    ) -> None:
+        items = tuple(SimpleNamespace(item_id=uuid.uuid4()) for _ in range(covered))
+        unchanged = SimpleNamespace(verdict=DriftVerdict.UNCHANGED, has_drifted=False)
+        asked: list[int] = []
+
+        class Repository:
+            async def get_campaign(self, campaign_id: Any) -> object:
+                return object()
+
+            async def items_for_drift(self, campaign_id: Any, *, limit: int, offset: int) -> Any:
+                asked.append(offset)
+                return ItemPage(items=items, has_more=False, total=5)  # type: ignore[arg-type]
+
+        async def drift_for(self: Any, page: Any, *, at: Any = None) -> dict[Any, Any]:
+            return {item.item_id: unchanged for item in page}
+
+        monkeypatch.setattr(ReviewContextService, "drift_for", drift_for)
+        service = GovernanceService(None)  # type: ignore[arg-type]
+        service._repository = Repository()  # type: ignore[assignment]
+
+        report = await service.campaign_drift(uuid.uuid4(), limit=2, offset=offset)
+
+        assert asked == [offset]
+        assert (report.offset, report.covered, report.total_items) == (offset, covered, 5)
+        assert report.has_more is has_more

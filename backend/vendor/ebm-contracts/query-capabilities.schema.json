@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:query-capabilities:1",
+  "title": "ebm.query/1 - query capability declaration (OpenAPI operation extension x-ebm-query)",
+  "description": "ebm-contracts 1.1.0 (C17). Declares one collection or search operation's native paging, unknown-name policy, filters, sort and search behaviour, and where its answer states incompleteness. Carried as the value of the OpenAPI operation extension x-ebm-query; never in a response body. It declares; it never renames or converges the wire.",
+  "type": "object",
+  "required": ["contract", "paging", "unknown_names", "filters", "sort", "search", "incomplete_signals"],
+  "additionalProperties": false,
+  "if": { "properties": { "sort": { "type": "null" } }, "required": ["sort"] },
+  "then": { "required": ["default_order"], "properties": { "default_order": { "type": "string", "minLength": 1 } } },
+  "properties": {
+    "contract": { "const": "ebm.query/1" },
+    "paging": {
+      "type": "object", "additionalProperties": false,
+      "required": ["style", "limit_default", "limit_max", "cursor_binding", "total"],
+      "properties": {
+        "style": { "enum": ["keyset", "offset", "bounded", "none"] },
+        "limit_default": { "type": ["integer", "null"], "minimum": 1 },
+        "limit_max": { "type": ["integer", "null"], "minimum": 1 },
+        "cursor_binding": {
+          "type": "array", "uniqueItems": true,
+          "items": { "enum": ["list", "query", "caller", "session", "role_set", "sort", "snapshot", "process"] },
+          "description": "What an issued cursor is bound to (C7). Empty = unbound (exception E9)."
+        },
+        "total": { "enum": ["exact_visible", "lower_bound", "absent"], "description": "exact_visible: counts what the caller may see after filters (C7). absent: not sent." }
+      }
+    },
+    "unknown_names": { "enum": ["refused", "ignored"], "description": "What the operation does with an unknown query parameter name (C8)." },
+    "filters": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "values", "repeatable", "restricted"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "values": { "enum": ["closed", "open", "pattern", "boolean", "range"] },
+          "repeatable": { "type": "boolean" },
+          "restricted": { "type": "boolean", "description": "Refused (no oracle) for callers who may not see the field." },
+          "no_match": { "const": "empty", "description": "Open-world values: an empty list means no match, not 'unsupported'." }
+        },
+        "if": { "properties": { "values": { "const": "open" } }, "required": ["values"] },
+        "then": { "required": ["no_match"] }
+      }
+    },
+    "sort": {
+      "oneOf": [
+        { "type": "null", "description": "Fixed order; see default_order." },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["param", "direction", "keys", "default", "tiebreak", "nulls"],
+          "properties": {
+            "param": { "type": "string", "minLength": 1 },
+            "direction": {
+              "oneOf": [
+                { "const": "minus_prefix" },
+                { "type": "object", "required": ["param"], "properties": { "param": { "type": "string", "minLength": 1 } }, "additionalProperties": false }
+              ]
+            },
+            "keys": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+            "default": { "type": "string" },
+            "tiebreak": { "type": "string" },
+            "nulls": { "enum": ["last", "first", "not_nullable"] }
+          }
+        }
+      ]
+    },
+    "default_order": { "type": ["string", "null"], "description": "The fixed order, in words. Required (non-empty) when sort is null." },
+    "search": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["param", "fields", "match", "normalization", "min_length", "max_length", "visible_fields_only", "cap"],
+          "properties": {
+            "param": { "const": "q" },
+            "fields": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+            "match": { "enum": ["prefix", "substring", "exact"] },
+            "normalization": { "type": "string", "minLength": 1 },
+            "min_length": { "type": "integer", "minimum": 1 },
+            "max_length": { "type": "integer", "minimum": 1 },
+            "visible_fields_only": { "type": "boolean" },
+            "screening": { "type": ["string", "null"] },
+            "cap": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object", "required": ["per", "limit", "signal"],
+                  "properties": { "per": { "type": "string", "minLength": 1 }, "limit": { "type": "integer", "minimum": 1 }, "signal": { "type": "string", "minLength": 1 } },
+                  "additionalProperties": false
+                }
+              ],
+              "description": "Required non-null where C9 says a capped search reports truncation."
+            }
+          }
+        }
+      ]
+    },
+    "incomplete_signals": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object", "required": ["pointer"], "additionalProperties": false,
+            "properties": { "pointer": { "type": "string", "pattern": "^(?:/(?:[^/~\\u0000-\\u001f]|~[01])*)+(?![\\s\\S])", "description": "RFC 6901 pointer into this operation's response body. A reference token that is exactly * stands for every item of an array (e.g. /items/*/not_after/state)." } }
+          },
+          {
+            "type": "object", "required": ["route"], "additionalProperties": false,
+            "properties": { "route": { "type": "string", "pattern": "^(?:/(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-F]{2})+)+(?![\\s\\S])", "description": "A concrete GET route of the same app whose answer states the incompleteness (e.g. /api/v1/collection/status)." } }
+          }
+        ]
+      },
+      "description": "Where the answer states that it is partial or that its data is unavailable: a pointer into the response, or a separate route. An empty array claims the answer is always complete."
+    }
+  }
+}

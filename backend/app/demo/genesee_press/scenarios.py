@@ -12,9 +12,24 @@ from typing import Any, Final
 from app.demo.genesee_press.canon import Canon, Employee, build_canon
 from app.demo.genesee_press.estate import AceIntent, catalog
 
-__all__ = ["APOLLO", "SCENARIO_IDS", "golden_scenarios", "investigations"]
+__all__ = ["APOLLO", "SCENARIO_IDS", "SE_SCENARIO_KEYS", "golden_scenarios", "investigations"]
 
 SCENARIO_IDS: Final = ("A", "B", "C", "D", "E", "F", "G", "H")
+
+#: The synthetic-enterprise scenario each golden scenario and the Apollo investigation is
+#: recorded as (C14 1.2.0, CD-B15-8). The served ``canonical_scenario_id`` is read from the
+#: vendored manifest's ``scenario_refs[key].id``, never typed here.
+SE_SCENARIO_KEYS: Final[dict[str, str]] = {
+    "A": "gp-golden-a",
+    "B": "gp-golden-b",
+    "C": "gp-golden-c",
+    "D": "gp-golden-d",
+    "E": "gp-golden-e",
+    "F": "gp-golden-f",
+    "G": "gp-golden-g",
+    "H": "gp-golden-h",
+    "apollo": "gp-access-investigation-apollo",
+}
 
 FINANCE = r"\\GP-FIN-FS01\Finance"
 

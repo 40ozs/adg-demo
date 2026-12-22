@@ -1,0 +1,195 @@
+{
+  "contract": "ebm.explanation/1",
+  "application": "adg",
+  "determination_kind": "adg.access_explanation",
+  "native_path": "/api/v1/access/explain",
+  "subject": {
+    "resolution": "unavailable_projection",
+    "dataset": {
+      "dataset": "synthetic-enterprise-world@2.1.0",
+      "contract_version": "0.2.0",
+      "projection": "adg@0.3.0"
+    },
+    "reason": "app-owned",
+    "app_local": {
+      "application": "adg",
+      "type": "principal",
+      "id": "S-1-5-21-1"
+    }
+  },
+  "subject_resolution": {
+    "state": "resolved",
+    "candidate_count": null,
+    "candidates": [],
+    "native_value": null,
+    "native_vocabulary": null
+  },
+  "basis": {
+    "snapshot_id": "0f3a",
+    "native_kind": "adg.collection_basis",
+    "as_of": null,
+    "newer_basis": "unknown",
+    "collection_runs": []
+  },
+  "determination": {
+    "native_value": "granted",
+    "native_vocabulary": "AccessOutcome",
+    "status": "determined",
+    "polarity": "positive",
+    "direction": "at_least",
+    "native_direction": "at_least",
+    "label": "Access is granted.",
+    "reasons": [],
+    "confers_approval": false,
+    "computed_at": null
+  },
+  "coverage": {
+    "native_value": "partial",
+    "native_vocabulary": "VerdictLiteral",
+    "state": "incomplete",
+    "truncated": false,
+    "truncation_native": null,
+    "scopes": [
+      {
+        "scope": "host:fs01",
+        "state": "incomplete",
+        "could_change_answer": true,
+        "native_value": "partial",
+        "native_vocabulary": "ScopeStateLiteral"
+      }
+    ]
+  },
+  "observations": {
+    "list_state": "complete",
+    "items": [
+      {
+        "observation_id": "o1",
+        "visibility": "visible",
+        "ref": {
+          "application": "adg",
+          "kind": "observation",
+          "native_kind": "membership_edge",
+          "id": "e1",
+          "path": null,
+          "sha256": null,
+          "observed_at": "2026-09-01T06:00:00Z",
+          "knowledge": {
+            "state": "known",
+            "native_state": null
+          },
+          "coverage": "complete",
+          "provenance": {
+            "source": "s1",
+            "run_id": "r1",
+            "snapshot_id": null
+          }
+        },
+        "role": "membership_edge",
+        "stance": "supports",
+        "freshness": {
+          "state": "current",
+          "basis": "run_relative",
+          "native_value": "current",
+          "native_vocabulary": "EvidenceAge"
+        },
+        "resolution": {
+          "state": "resolved",
+          "candidate_count": null,
+          "candidates": [],
+          "native_value": null,
+          "native_vocabulary": null
+        },
+        "first_observed_at": "2026-09-01T06:00:00Z",
+        "last_observed_at": null
+      }
+    ]
+  },
+  "rule_evaluations": {
+    "list_state": "not_supported",
+    "items": []
+  },
+  "paths": {
+    "list_state": "complete",
+    "items": [
+      {
+        "path_id": "p1",
+        "native_kind": "causal_path",
+        "native_role": "contributes",
+        "contributes": true,
+        "hops": [
+          {
+            "position": 0,
+            "relation": "membership_edge",
+            "from": {
+              "resolution": "unavailable_projection",
+              "dataset": {
+                "dataset": "synthetic-enterprise-world@2.1.0",
+                "contract_version": "0.2.0",
+                "projection": "adg@0.3.0"
+              },
+              "reason": "app-owned",
+              "app_local": {
+                "application": "adg",
+                "type": "principal",
+                "id": "a"
+              }
+            },
+            "to": {
+              "resolution": "unavailable_projection",
+              "dataset": {
+                "dataset": "synthetic-enterprise-world@2.1.0",
+                "contract_version": "0.2.0",
+                "projection": "adg@0.3.0"
+              },
+              "reason": "app-owned",
+              "app_local": {
+                "application": "adg",
+                "type": "group",
+                "id": "b"
+              }
+            },
+            "basis": "unrecorded",
+            "native_basis": "observed",
+            "observation_ids": [
+              "o1"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "evidence_gaps": {
+    "list_state": "complete",
+    "items": [
+      {
+        "gap_kind": "incomplete_collection",
+        "native_code": "trustee_membership_unobserved",
+        "affects": "extent",
+        "observation_ids": [],
+        "path_ids": [
+          "p1"
+        ],
+        "explanation": null
+      }
+    ]
+  },
+  "history": {
+    "list_state": "not_supported",
+    "items": []
+  },
+  "permitted_actions": {
+    "computed_by": "server_policy",
+    "presentation_only": true,
+    "evaluated_at": "2026-12-03T10:00:00Z",
+    "list_state": "complete",
+    "actions": [],
+    "next_steps": [
+      {
+        "native_code": "collect_group_membership",
+        "kind": "collect",
+        "path": null,
+        "observation_ids": []
+      }
+    ]
+  }
+}

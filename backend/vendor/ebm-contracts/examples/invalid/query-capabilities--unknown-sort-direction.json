@@ -1,0 +1,65 @@
+{
+  "contract": "ebm.query/1",
+  "paging": {
+    "style": "keyset",
+    "limit_default": 50,
+    "limit_max": 200,
+    "cursor_binding": [
+      "list",
+      "caller",
+      "query",
+      "process"
+    ],
+    "total": "exact_visible"
+  },
+  "unknown_names": "refused",
+  "filters": [
+    {
+      "name": "chain_status",
+      "values": "closed",
+      "repeatable": false,
+      "restricted": false
+    },
+    {
+      "name": "owner_id",
+      "values": "open",
+      "repeatable": false,
+      "restricted": false,
+      "no_match": "empty"
+    }
+  ],
+  "sort": {
+    "param": "sort",
+    "direction": "asc_desc",
+    "keys": [
+      "display_name",
+      "not_after",
+      "first_seen_at",
+      "last_seen_at"
+    ],
+    "default": "display_name",
+    "tiebreak": "certificate_asset_id",
+    "nulls": "last"
+  },
+  "search": {
+    "param": "q",
+    "fields": [
+      "display_name"
+    ],
+    "match": "substring",
+    "normalization": "ILIKE",
+    "min_length": 1,
+    "max_length": 200,
+    "visible_fields_only": true,
+    "screening": "secret-like input refused",
+    "cap": null
+  },
+  "incomplete_signals": [
+    {
+      "pointer": "/items/*/not_after/state"
+    },
+    {
+      "pointer": "/items/*/owner/state"
+    }
+  ]
+}

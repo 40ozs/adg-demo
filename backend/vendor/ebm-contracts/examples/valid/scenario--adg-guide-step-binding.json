@@ -1,0 +1,156 @@
+{
+  "contract": "ebm.scenario/1",
+  "id": "adg-guide-comparison-recovery",
+  "application": "adg",
+  "title": "Comparison failure and recovery",
+  "summary": "Who reaches the payroll folder through nested groups.",
+  "kind": "investigation",
+  "native_kind": "guide",
+  "canonical_scenario_id": null,
+  "entities": [
+    {
+      "resolution": "exact",
+      "canonical_id": "org_80AJVSFG78Z0",
+      "kind": "organization",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "adg@0.3.0"
+      }
+    },
+    {
+      "resolution": "unavailable_projection",
+      "reason": "ADG folders are app-owned",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "adg@0.3.0"
+      },
+      "app_local": {
+        "application": "adg",
+        "type": "folder",
+        "id": "\\\\GP-FS-01\\Finance\\Payroll"
+      }
+    }
+  ],
+  "start": [
+    {
+      "rel": "compare",
+      "method": "GET",
+      "path": "/api/v1/changes/compare"
+    }
+  ],
+  "guide": {
+    "objective": "Explain how a user reaches the payroll folder through a six-group nested chain.",
+    "personas": [
+      "viewer",
+      "auditor",
+      "reviewer",
+      "governance",
+      "planner",
+      "approver"
+    ],
+    "estimated_minutes": 6,
+    "starting_context": {
+      "persona": "viewer",
+      "snapshot": null,
+      "ui_path": "/access/explain",
+      "preconditions": [
+        "Signed in as a demo persona."
+      ]
+    },
+    "investigation_steps": [
+      {
+        "n": 1,
+        "title": "A comparison that cannot finish",
+        "instruction": "Look at a comparison that cannot finish.",
+        "persona": null,
+        "ui_path": null,
+        "mutates": false,
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/changes/compare",
+          "query": {
+            "from": "2026-08-01T00:00:00Z",
+            "to": "2026-09-01T00:00:00Z",
+            "time_budget_ms": "50"
+          }
+        },
+        "outcomes": [
+          "timed-out"
+        ],
+        "evidence": []
+      },
+      {
+        "n": 2,
+        "title": "The recovered comparison",
+        "instruction": "Look at the recovered comparison.",
+        "persona": null,
+        "ui_path": null,
+        "mutates": false,
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/changes/compare",
+          "query": {
+            "from": "2026-08-25T00:00:00Z",
+            "to": "2026-09-01T00:00:00Z",
+            "retry_of": {
+              "from_step": 1,
+              "pointer": "/comparison_id"
+            }
+          }
+        },
+        "outcomes": [
+          "recovered"
+        ],
+        "evidence": []
+      }
+    ],
+    "expected_outcomes": [
+      {
+        "id": "timed-out",
+        "statement": "The comparison times out, lists no partial changes and offers a recovery.",
+        "asserted_by": [
+          "backend/tests/db/test_genesee_press_demo.py::TestTheCoverageAndRecoveryDemo::test_the_comparison_drill_times_out_then_recovers_to_complete"
+        ]
+      },
+      {
+        "id": "recovered",
+        "statement": "The retried comparison over the standard window is complete and marked recovered.",
+        "asserted_by": [
+          "backend/tests/db/test_genesee_press_demo.py::TestTheCoverageAndRecoveryDemo::test_the_comparison_drill_times_out_then_recovers_to_complete",
+          "frontend/tests/compare-page.test.tsx::ComparePage::offers_the_recovery"
+        ]
+      }
+    ],
+    "required_capabilities": [
+      {
+        "method": "GET",
+        "path": "/api/v1/changes/compare",
+        "c2_capability": null
+      }
+    ],
+    "evidence_links": [],
+    "limitations": [
+      {
+        "code": "estate_wide_window",
+        "text": "An estate-wide comparison cannot finish in one request."
+      }
+    ],
+    "dataset_requirements": {
+      "dataset": "synthetic-enterprise-world@2.1.0",
+      "contract_version": "0.2.0",
+      "projection": "adg@0.3.0",
+      "snapshots": [
+        "standard-baseline"
+      ],
+      "se_scenario_keys": [
+        "gp-adg-scan-history"
+      ]
+    },
+    "presentation": {
+      "source": "live",
+      "capture_source_revision": null
+    }
+  }
+}

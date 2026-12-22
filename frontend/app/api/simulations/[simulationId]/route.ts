@@ -12,28 +12,29 @@
 
 import { NextResponse } from "next/server";
 
+import { REQUEST_ID_HEADER, refusal, relayFailure, requestIdFor } from "@/lib/api/relay";
+
 import { deleteSimulation } from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
+import { crossSiteRefusal, isSameOrigin } from "@/lib/auth/origin";
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ simulationId: string }> },
 ): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  if (!isSameOrigin(request)) {
+    return crossSiteRefusal(requestId);
+  }
   const session = await currentSession();
   if (session === null) {
-    return NextResponse.json(
-      { detail: "Your session has ended. Sign in again to continue." },
-      { status: 401 },
-    );
+    return refusal(401, "unauthenticated", "Your session has ended. Sign in again to continue.", requestId);
   }
   const { simulationId } = await context.params;
-  const result = await deleteSimulation(session.accessToken, simulationId);
+  const result = await deleteSimulation(session.accessToken, simulationId, { [REQUEST_ID_HEADER]: requestId });
 
   if (result.ok) {
-    return new NextResponse(null, { status: 204 });
+    return new NextResponse(null, { status: 204, headers: { [REQUEST_ID_HEADER]: requestId } });
   }
-  return NextResponse.json(
-    { detail: result.failure.detail ?? result.failure.message },
-    { status: result.failure.status ?? 502 },
-  );
+  return relayFailure(result.failure, requestId);
 }

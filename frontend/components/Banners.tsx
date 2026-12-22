@@ -99,6 +99,19 @@ export function DemoEnvironmentIndicator({
   );
 }
 
+/**
+ * A demo's default window ends at its dataset's declared clock, not today (EBM PR-02). Said
+ * wherever such a window is counted, so "the last 7 days" is never read as this week.
+ */
+export function ReferenceNotice({ reference }: { reference: string }): JSX.Element {
+  return (
+    <p className="muted">
+      Demo data: windows end at the synthetic dataset&rsquo;s reference time, {reference}, not
+      today.
+    </p>
+  );
+}
+
 /** Shown above data that is present but cannot be read as complete. */
 export function CoverageCaveat({ caveat }: { caveat: Caveat | null }): JSX.Element | null {
   if (caveat === null) {

@@ -19,6 +19,7 @@ window by a clock the test moves, cancellation by a caller that says it has gone
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 from collections.abc import Callable
@@ -39,6 +40,7 @@ from app.changes import (
 )
 from app.contracts.v1.common import ObservationKind
 from app.domain import SharePermission
+from tests.db.conftest import TableLock
 from tests.support import history as h
 from tests.support.ingest import replay
 
@@ -388,3 +390,57 @@ class TestTheApi:
             "/api/v1/changes/compare", params=compare_params(retry_of="not-an-id")
         )
         assert response.status_code == 422
+
+
+class TestTheRequestDeadline:
+    """C18 (B17): the request deadline (``statement_timeout``) can cancel the comparison's
+    reads, which used to run unbounded. That is the comparison running out of time in READ:
+    200 ``timed_out`` with its recovery offer, never a 503 and never an empty success."""
+
+    async def test_a_read_the_deadline_cancels_is_timed_out_with_a_recovery_offer(
+        self,
+        deadline_client: AsyncClient,
+        lock_table: TableLock,
+        shares_added_early_in_key_order: None,
+    ) -> None:
+        with lock_table("object_versions"):
+            response = await asyncio.wait_for(
+                deadline_client.get("/api/v1/changes/compare", params=compare_params()), 10
+            )
+        body = response.json()
+
+        assert response.status_code == 200
+        assert body["outcome"] == "timed_out"
+        assert body["stopped_in"] == "read"
+        assert body["complete"] is False
+        assert body["changes"] == []
+        # The offer follows _recovery's rules, and here they offer nothing: the window was
+        # already the standard one (a retry would be the same request), and the lock that
+        # stopped the read stops the narrower-scope counts too, so no kind is measured as
+        # fitting. Offering either anyway would send the caller round in a circle.
+        assert body["recovery"] == []
+        assert body["operation"]["state"] == "timed_out"
+        assert body["operation"]["operation_id"] == body["comparison_id"]
+
+    async def test_a_shortened_window_is_offered_back_at_the_standard_one(
+        self,
+        deadline_client: AsyncClient,
+        lock_table: TableLock,
+        shares_added_early_in_key_order: None,
+    ) -> None:
+        """The same cancelled read, asked with a shortened window: the offer still works."""
+        with lock_table("object_versions"):
+            response = await asyncio.wait_for(
+                deadline_client.get(
+                    "/api/v1/changes/compare", params=compare_params(time_budget_ms="1000")
+                ),
+                10,
+            )
+        body = response.json()
+
+        assert response.status_code == 200
+        assert (body["outcome"], body["stopped_in"]) == ("timed_out", "read")
+        assert [item["action"] for item in body["recovery"]] == ["retry_standard_window"]
+        retry = body["recovery"][0]["parameters"]
+        assert retry["time_budget_ms"] == str(comparison_module.COMPARISON_WINDOW_MS)
+        assert retry["retry_of"] == body["comparison_id"]

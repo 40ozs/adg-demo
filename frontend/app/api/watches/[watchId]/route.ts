@@ -12,8 +12,11 @@
 
 import { NextResponse } from "next/server";
 
+import { REQUEST_ID_HEADER, refusal, relayData, relayFailure, requestIdFor } from "@/lib/api/relay";
+
 import { deleteWatch, updateWatch } from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
+import { crossSiteRefusal, isSameOrigin } from "@/lib/auth/origin";
 
 interface UpdateBody {
   label?: unknown;
@@ -27,14 +30,18 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ watchId: string }> },
 ): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  if (!isSameOrigin(request)) {
+    return crossSiteRefusal(requestId);
+  }
   const session = await currentSession();
   if (session === null) {
-    return unauthenticated();
+    return unauthenticated(requestId);
   }
   const { watchId } = await context.params;
   const body = (await request.json().catch(() => null)) as UpdateBody | null;
   if (body === null) {
-    return NextResponse.json({ detail: "Expected a JSON body." }, { status: 400 });
+    return refusal(400, "validation_failed", "Expected a JSON body.", requestId);
   }
 
   const result = await updateWatch(session.accessToken, watchId, {
@@ -48,38 +55,35 @@ export async function PATCH(
       : {}),
     ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
     ...(typeof body.notes === "string" ? { notes: body.notes } : {}),
-  });
+  }, { [REQUEST_ID_HEADER]: requestId });
 
   if (result.ok) {
-    return NextResponse.json(result.data);
+    return relayData(result.data, requestId, { upstreamId: result.requestId });
   }
-  return forwarded(result.failure.detail ?? result.failure.message, result.failure.status);
+  return relayFailure(result.failure, requestId);
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ watchId: string }> },
 ): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
+  if (!isSameOrigin(request)) {
+    return crossSiteRefusal(requestId);
+  }
   const session = await currentSession();
   if (session === null) {
-    return unauthenticated();
+    return unauthenticated(requestId);
   }
   const { watchId } = await context.params;
-  const result = await deleteWatch(session.accessToken, watchId);
+  const result = await deleteWatch(session.accessToken, watchId, { [REQUEST_ID_HEADER]: requestId });
 
   if (result.ok) {
-    return new NextResponse(null, { status: 204 });
+    return new NextResponse(null, { status: 204, headers: { [REQUEST_ID_HEADER]: requestId } });
   }
-  return forwarded(result.failure.detail ?? result.failure.message, result.failure.status);
+  return relayFailure(result.failure, requestId);
 }
 
-function unauthenticated(): NextResponse {
-  return NextResponse.json(
-    { detail: "Your session has ended. Sign in again to continue." },
-    { status: 401 },
-  );
-}
-
-function forwarded(detail: string, status: number | null | undefined): NextResponse {
-  return NextResponse.json({ detail }, { status: status ?? 502 });
+function unauthenticated(requestId: string): NextResponse {
+  return refusal(401, "unauthenticated", "Your session has ended. Sign in again to continue.", requestId);
 }

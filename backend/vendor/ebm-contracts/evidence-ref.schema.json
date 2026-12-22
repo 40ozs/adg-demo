@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:evidence-ref:1",
+  "title": "ebm.evidence-ref/1 - evidence reference",
+  "description": "A pointer to one evidence record an app already holds, with what is known about it. A view shape: no wire change is required in B01 (contracts.md C12). Digests are copied from the app's stored value, never recomputed for display.",
+  "type": "object",
+  "required": ["application", "kind", "native_kind", "id", "knowledge"],
+  "properties": {
+    "contract": { "const": "ebm.evidence-ref/1", "description": "Optional on this embedded shape." },
+    "application": { "enum": ["adg", "ogwa", "csw", "ao"] },
+    "kind": {
+      "enum": ["observation", "collection_run", "audit_event", "export"],
+      "description": "observation: a collected fact with its provenance (ADG row provenance, OGWA Evidence record, AO ProvenanceDto, CSW current observation); collection_run: the run that produced observations (ADG scan run, OGWA collector run, AO ingestion run, CSW run); audit_event: a hash-chained audit/evidence event (ADG governance_audit_events, OGWA audit_events, AO evidence_event); export: an immutable export artefact (CSW evidence export)."
+    },
+    "native_kind": { "type": "string", "minLength": 1, "description": "The app's own kind, verbatim (e.g. OGWA EvidenceKind ASSIGNMENT, AO source_object_type)." },
+    "id": { "type": "string", "minLength": 1, "maxLength": 256, "description": "The app's id of the record, verbatim." },
+    "path": { "type": ["string", "null"], "pattern": "^/", "description": "Existing API path where the record can be read, if any." },
+    "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "Stored digest as 64 lowercase hex. OGWA's sha256:<hex> loses only its prefix in the view. Null when no digest is exposed: the app stores none for this record, or withholds it from this caller (e.g. CSW export content_sha256, csw:backend/src/csw/api/export_schemas.py:304)." },
+    "observed_at": { "type": ["string", "null"], "format": "date-time" },
+    "knowledge": {
+      "type": "object",
+      "required": ["state", "native_state"],
+      "properties": {
+        "state": { "enum": ["known", "known_absent", "not_reported", "unknown", "unsupported", "not_applicable"] },
+        "native_state": { "type": ["string", "null"], "description": "The app's value, verbatim; null when the app has no knowledge state for this kind." }
+      },
+      "additionalProperties": false
+    },
+    "coverage": { "enum": ["complete", "incomplete", "unknown", null] },
+    "provenance": {
+      "type": ["object", "null"],
+      "required": ["source", "run_id", "snapshot_id"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1, "description": "Provider or source id, verbatim (AO provider_id, OGWA EvidenceSource, ADG source_key)." },
+        "run_id": { "type": ["string", "null"] },
+        "snapshot_id": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

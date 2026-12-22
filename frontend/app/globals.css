@@ -10,22 +10,40 @@
  * - State colors are never the only signal. Every status carries a word as well as a hue.
  */
 
+/*
+ * ADG's own token names, kept so none of the 47 components change -- each now resolves to
+ * the enterprise-ui design-system token with the matching meaning (see
+ * node_modules/enterprise-ui/dist/styles.css for the --eui-* values this inherits, and
+ * P17-IMPLEMENTATION.md for the full mapping table and anything that didn't have a clean
+ * match). enterprise-ui's ThemeProvider switches these by setting
+ * [data-eui-theme="light"|"dark"] on <html>; the default below (no attribute yet) matches
+ * ADG's original fixed-dark look until the pre-hydration no-flash script runs.
+ */
 :root {
-  --background: #0f1115;
-  --surface: #171a21;
-  --surface-raised: #1d212a;
-  --border: #262b36;
-  --border-strong: #3a4150;
-  --text: #e6e9ef;
-  --muted: #9aa3b2;
-  --accent: #6ea8ff;
-  --ok: #3fb950;
-  --warn: #d29922;
-  --bad: #f85149;
-  --warn-surface: #2a2113;
-  --bad-surface: #2b1517;
-  --info-surface: #13202e;
-  --focus: #ffd166;
+  --background: var(--eui-color-canvas);
+  --surface: var(--eui-color-surface);
+  --surface-raised: var(--eui-color-surface-raised);
+  --border: var(--eui-color-border);
+  --border-strong: var(--eui-color-control-border);
+  --text: var(--eui-color-text);
+  --muted: var(--eui-color-text-muted);
+  --accent: var(--eui-color-primary);
+  --ok: var(--eui-color-success);
+  --warn: var(--eui-color-warning);
+  --bad: var(--eui-color-danger);
+  --warn-surface: var(--eui-color-warning-bg);
+  --bad-surface: var(--eui-color-danger-bg);
+  --info-surface: var(--eui-color-info-bg);
+  --focus: var(--eui-color-focus);
+  --mono: var(--eui-font-family-mono);
+  color-scheme: dark;
+}
+
+[data-eui-theme="light"] {
+  color-scheme: light;
+}
+
+[data-eui-theme="dark"] {
   color-scheme: dark;
 }
 
@@ -33,18 +51,41 @@
   box-sizing: border-box;
 }
 
-html,
-body {
+html {
   max-width: 100%;
   overflow-x: hidden;
+}
+
+/* `clip`, not `hidden`: hidden makes body a scroll container and silently breaks sticky. */
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0 0 0.25rem;
+}
+
+h2 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 body {
   margin: 0;
   background: var(--background);
   color: var(--text);
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-  line-height: 1.55;
+  font-family: var(--eui-font-family, Arial, "Segoe UI", system-ui, -apple-system, sans-serif);
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 
 a {
@@ -64,22 +105,6 @@ a:hover {
   border-radius: 3px;
 }
 
-/* Visible only once focused: the first stop for a keyboard user on every page. */
-.skip-link {
-  position: absolute;
-  left: -9999px;
-  top: 0;
-  z-index: 100;
-  background: var(--surface-raised);
-  border: 1px solid var(--border-strong);
-  padding: 0.6rem 1rem;
-}
-
-.skip-link:focus {
-  left: 0.5rem;
-  top: 0.5rem;
-}
-
 .shell {
   display: flex;
   flex-direction: column;
@@ -89,11 +114,12 @@ a:hover {
 .shell-header {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: 0.5rem 1rem;
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--border);
-  padding: 0.75rem 1.25rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 1rem;
 }
 
 .brand {
@@ -101,10 +127,13 @@ a:hover {
   letter-spacing: 0.08em;
   text-decoration: none;
   color: var(--text);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.6rem;
 }
 
 .brand small {
-  display: block;
+  display: none;
   font-weight: 400;
   letter-spacing: 0;
   color: var(--muted);
@@ -128,6 +157,13 @@ a:hover {
   padding: 1rem 0.75rem;
   position: sticky;
   top: 0;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+
+/* The Menu button only exists below 64rem; see the media query at the end of the shell rules. */
+.nav-toggle {
+  display: none;
 }
 
 .shell-nav ul {
@@ -145,18 +181,18 @@ a:hover {
 
 .nav-group-label {
   display: block;
-  padding: 0 0.7rem 0.2rem;
-  font-size: 0.75rem;
+  padding: 0 0.75rem 0.2rem;
+  font-size: 0.6875rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
 }
 
 .shell-nav a {
   display: block;
-  padding: 0.45rem 0.7rem;
-  border-radius: 6px;
+  padding: 0.375rem 0.75rem;
+  border-radius: var(--eui-radius-small, 4px);
   text-decoration: none;
   color: var(--text);
   border-left: 3px solid transparent;
@@ -167,7 +203,7 @@ a:hover {
 }
 
 .shell-nav a[aria-current="page"] {
-  background: var(--surface-raised);
+  background: var(--eui-color-selected, var(--surface-raised));
   border-left-color: var(--accent);
   font-weight: 600;
 }
@@ -177,30 +213,48 @@ a:hover {
   font-size: 0.7rem;
   color: var(--muted);
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--eui-radius-small, 4px);
   padding: 0 0.4rem;
 }
 
 .shell-main {
-  padding: 1.5rem 1.25rem 3rem;
-  max-width: 64rem;
+  padding: 1.5rem 2rem 3rem;
+  max-width: 90rem;
   width: 100%;
   min-width: 0;
+}
+
+/*
+ * D-10: a signed-out page (sign-in, an "API unavailable" state) has no nav column and no
+ * reason to claim the same 64rem measure as a data-heavy authenticated page -- at that width
+ * its banners and short cards stretch edge to edge, with the unused space landing unevenly
+ * to one side instead of framing the content. Contained and centred to a readable measure;
+ * a table inside still scrolls in its own .table-scroll container rather than widening this.
+ */
+.shell-body-plain .shell-main {
+  max-width: 42rem;
+  margin: 0 auto;
 }
 
 .shell-footer {
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 0.85rem;
-  padding: 1rem 1.25rem;
+  font-size: 0.75rem;
+  padding: 0.75rem 1.5rem;
   margin-top: auto;
 }
 
 .search-form {
   display: flex;
   gap: 0.4rem;
-  flex: 1 1 18rem;
-  max-width: 28rem;
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
+
+.walkthrough-controls {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 .filter-toggle {
@@ -247,9 +301,13 @@ button[disabled] {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1rem 1.25rem;
-  margin-bottom: 1rem;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.card > :first-child {
+  margin-top: 0;
 }
 
 .muted {
@@ -312,14 +370,21 @@ button[disabled] {
   border-left-width: 0;
   border-bottom: 2px solid var(--warn);
   text-align: center;
-  padding: 0.5rem 1rem;
-  font-size: 0.9rem;
+  padding: 0.25rem 1rem;
+  font-size: 0.8125rem;
 }
 
 .table-scroll {
-  overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
+}
+
+/* Below 64rem the table scrolls in its own container; at 64rem and up it must not, or
+   sticky headers silently fail (DESIGN-SPEC "Data presentation"). */
+@media (max-width: 63.99rem) {
+  .table-scroll {
+    overflow-x: auto;
+  }
 }
 
 table {
@@ -338,9 +403,12 @@ caption {
 th,
 td {
   text-align: left;
-  padding: 0.5rem 0.8rem;
+  /* Vertical padding sized so the row clears the design system's compact 40px minimum
+     (TYPOGRAPHY.md table row: 13/20) with this cell's own border-bottom. */
+  padding: 0.375rem 0.625rem;
   border-bottom: 1px solid var(--border);
-  font-size: 0.92rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
   vertical-align: top;
 }
 
@@ -350,16 +418,40 @@ th {
   white-space: nowrap;
 }
 
+thead th {
+  font-size: 0.75rem;
+  background: var(--surface);
+}
+
+tbody tr:hover > * {
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+@media (min-width: 64rem) {
+  thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+}
+
 tbody tr:last-child td {
   border-bottom: none;
 }
 
+/*
+ * D-13: `break-all` breaks an identifier at any character boundary, including partway
+ * through a short word like "development" when the line has little room left. `break-word`
+ * only splits a token once it cannot fit a line by itself, so short words wrap whole and
+ * only a token that is genuinely wider than its container (a long digest) breaks at all.
+ */
 code {
   background: var(--surface-raised);
   border-radius: 4px;
   padding: 0.05rem 0.3rem;
   font-size: 0.88em;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 dl.facts {
@@ -387,6 +479,22 @@ dl.facts dd {
   flex-wrap: wrap;
 }
 
+/* Theme toggle (light/dark/system), from enterprise-ui's ThemeProvider -- styled to match the
+   surrounding button/pill chrome rather than the browser's default select. */
+.theme-toggle select {
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 0.4rem 0.6rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.theme-toggle select:hover {
+  border-color: var(--accent);
+}
+
 /*
  * The demo indicator. A labelled pill, not a banner: persistent and unmissable without
  * covering the application it is describing. The word "Demo environment" carries the
@@ -406,7 +514,7 @@ dl.facts dd {
   border: 1px solid var(--accent);
   border-radius: 999px;
   background: var(--info-surface);
-  padding: 0.15rem 0.7rem;
+  padding: 0.1rem 0.7rem;
   list-style: none;
 }
 
@@ -474,7 +582,7 @@ dl.facts dd {
   display: inline-block;
   min-width: 1.6rem;
   border: 1px solid var(--accent);
-  border-radius: 999px;
+  border-radius: var(--eui-radius-small, 4px);
   color: var(--accent);
   text-align: center;
   font-size: 0.85rem;
@@ -498,7 +606,7 @@ dl.facts dd {
 
 .role-pill {
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--eui-radius-small, 4px);
   padding: 0 0.5rem;
   font-size: 0.78rem;
 }
@@ -515,39 +623,80 @@ dl.facts dd {
   border: 0;
 }
 
-@media (max-width: 60rem) {
+@media (max-width: 63.99rem) {
+  .shell-header {
+    padding: 0.5rem 0.75rem;
+    gap: 0.4rem 0.75rem;
+  }
+
+  .shell-main {
+    padding: 1rem;
+  }
+
   .shell-body {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Search: one compact row under brand + account. */
+  .search-form {
+    order: 5;
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .search-form input[type="search"],
+  .search-form button,
+  .account button,
+  .account .button,
+  .theme-toggle select {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+
+  /* The summary's aria-label still names the synthetic dataset; the development-authentication warning is never hidden. */
+  .demo-indicator-detail {
+    display: none;
+  }
+
+  /* Who is signed in stays available to assistive technology; the sighted header condenses. */
+  .account-name,
+  .account-role {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
   .shell-nav {
     position: static;
+    max-height: none;
     border-right: none;
     border-bottom: 1px solid var(--border);
+    padding: 0.4rem 0.75rem;
   }
 
-  /* Each group becomes one wrapping row, its name first: still grouped, never scrolled. */
-  .shell-nav .nav-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.15rem 0.5rem;
+  .nav-toggle {
+    display: inline-block;
   }
 
-  .shell-nav .nav-group + .nav-group {
-    margin-top: 0.35rem;
+  .shell-nav[data-open="false"] > ul {
+    display: none;
   }
 
-  .nav-group-label {
-    flex: 0 0 6.5rem;
-    padding: 0;
+  .shell-nav[data-open="true"] > ul {
+    margin-top: 0.5rem;
   }
+}
 
-  .shell-nav .nav-group ul {
-    flex: 1 1 0;
-    min-width: 0;
-    flex-direction: row;
-    flex-wrap: wrap;
+/* Tagline only where the header has room for it beside the demo indicator and search. */
+@media (min-width: 93.75rem) {
+  .brand small {
+    display: inline;
   }
 }
 
@@ -575,7 +724,7 @@ dl.facts dd {
   font-weight: 400;
   color: var(--muted);
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--eui-radius-small, 4px);
   padding: 0 0.55rem;
   vertical-align: middle;
 }
@@ -649,8 +798,8 @@ tr:focus-within .identifier {
 .badge {
   display: inline-block;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 0 0.4rem;
+  border-radius: var(--eui-radius-small, 4px);
+  padding: 0.125rem 0.375rem;
   font-size: 0.75rem;
   text-transform: lowercase;
   white-space: nowrap;
@@ -724,7 +873,7 @@ tr:focus-within .identifier {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--eui-radius-small, 4px);
   padding: 0.05rem 0.6rem;
 }
 
@@ -852,9 +1001,12 @@ ul.filter-strip {
 }
 
 .filter-strip a {
-  border-radius: 999px;
+  border-radius: var(--eui-radius-small, 4px);
   border-color: var(--border);
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
+  padding: 0.05rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  margin-right: 0.1rem;
 }
 
 .filter-strip a[aria-current] {
@@ -931,4 +1083,111 @@ th[aria-sort] .sort-button {
 
 th[aria-sort] .sort-indicator {
   opacity: 1;
+}
+
+/* ------------------------------------------------ compact notices and summaries */
+
+.banner-compact {
+  padding: 0.35rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.banner-compact summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.banner-compact summary h2 {
+  display: inline;
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+.banner-compact > p,
+.banner-compact > ul {
+  margin: 0.4rem 0;
+}
+
+.summary-strip {
+  margin-bottom: 0.5rem;
+}
+
+.summary-strip ul.filter-strip {
+  margin: 0 0 0.25rem;
+}
+
+.summary-strip details,
+.summary-strip p {
+  margin: 0.25rem 0;
+}
+
+.filter-strip p {
+  margin: 0.15rem 0;
+}
+
+.change-details > summary,
+.count-breakdown > summary {
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+
+.card .change-details p,
+.card h3 {
+  margin: 0.25rem 0;
+}
+
+.change-card {
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.change-card p {
+  margin: 0.2rem 0;
+}
+
+.change-card h3 {
+  margin: 0 0 0.2rem;
+}
+
+.change-card .badge {
+  font-weight: 400;
+}
+
+/*
+ * >= 64rem the table has no scroller (sticky headers need that), so it must fit its column:
+ * cells wrap, and a long id breaks only when its column is already as narrow as it will go.
+ */
+@media (min-width: 64rem) {
+  table {
+    min-width: 0;
+  }
+
+  th,
+  .sort-button {
+    white-space: normal;
+    text-align: left;
+  }
+
+  td,
+  td code,
+  th code,
+  .nowrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .identifier {
+    max-width: 9rem;
+  }
+}
+
+@media (min-width: 80rem) {
+  .identifier {
+    max-width: 14rem;
+  }
+}
+
+/* "for <principal>" under a resource: short enough that the label and the id share one line. */
+.for-principal .identifier {
+  max-width: 9rem;
 }

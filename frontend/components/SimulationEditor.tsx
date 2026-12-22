@@ -43,9 +43,12 @@ import styles from "@/components/simulation.module.css";
 export function SimulationEditor({
   seed,
   vocabulary,
+  storeRefused = null,
 }: {
   seed: SimulationSeed | null;
   vocabulary: SimulationVocabularyResponse | null;
+  /** The demo policy's reason storing is refused (a public release), or null. */
+  storeRefused?: string | null;
 }): JSX.Element {
   const router = useRouter();
   const [text, setText] = useState(() => initialText(seed));
@@ -236,11 +239,12 @@ export function SimulationEditor({
             <button
               type="button"
               className="button"
-              disabled={busy || name.trim() === ""}
+              disabled={busy || name.trim() === "" || storeRefused !== null}
               onClick={() => void save()}
             >
               Save this proposal
             </button>
+            {storeRefused !== null && <span className="muted">{storeRefused}</span>}
           </div>
         </div>
       )}

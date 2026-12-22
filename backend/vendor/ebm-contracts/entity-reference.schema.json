@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ebm:contracts:entity-reference:1",
+  "title": "ebm.entity-ref/1 - canonical synthetic entity reference",
+  "description": "A reference from one app's object to a synthetic-enterprise canonical entity, with an explicit resolution status. Exactly one of five statuses; a relationship is never inferred from names, emails, SIDs or display strings.",
+  "type": "object",
+  "required": ["resolution", "dataset"],
+  "properties": {
+    "contract": { "const": "ebm.entity-ref/1", "description": "Optional on this embedded shape; when present it names the contract major." },
+    "resolution": { "enum": ["exact", "related", "unavailable_projection", "incompatible_dataset", "ambiguous"] },
+    "canonical_id": { "$ref": "#/$defs/canonical_id" },
+    "kind": {
+      "enum": [
+        "organization",
+        "org_unit",
+        "person",
+        "identity_system",
+        "account",
+        "group",
+        "application",
+        "environment",
+        "host",
+        "relationship",
+        "event",
+        "scenario"
+      ]
+    },
+    "app_local": {
+      "type": "object",
+      "description": "The app's own identifier of its object (SID, Okta-shaped id, SYN- id, UUID), verbatim.",
+      "required": ["application", "type", "id"],
+      "properties": { "application": { "enum": ["adg", "ogwa", "csw", "ao"] }, "type": { "type": "string" }, "id": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "dataset": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["dataset", "contract_version", "projection"],
+          "properties": {
+            "dataset": { "type": "string", "pattern": "^[a-z0-9-]+@[0-9]+\\.[0-9]+\\.[0-9]+$" },
+            "contract_version": { "type": "string" },
+            "projection": { "type": "string", "pattern": "^(adg|ogwa|csw|ao)@[0-9]+\\.[0-9]+\\.[0-9]+$" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null",
+          "description": "1.2.0 (CD-B15-9): the producing deployment serves no synthetic dataset (its C3 dataset is null). Allowed only with resolution unavailable_projection."
+        }
+      ]
+    },
+    "related_via": {
+      "type": "object",
+      "required": ["relationship_id", "relationship_kind", "target_canonical_id"],
+      "properties": {
+        "relationship_id": { "type": "string", "pattern": "^rel_[0-9A-HJKMNP-TV-Z]{12}$" },
+        "relationship_kind": { "type": "string" },
+        "target_canonical_id": { "$ref": "#/$defs/canonical_id" }
+      },
+      "additionalProperties": false
+    },
+    "consumer_dataset": { "type": "string", "pattern": "^[a-z0-9-]+@[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "candidates": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/canonical_id" }, "uniqueItems": true },
+    "reason": { "type": "string", "minLength": 1, "description": "Required for unavailable_projection; optional otherwise." }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "resolution": { "const": "exact" } } },
+      "then": { "required": ["canonical_id", "kind"], "not": { "anyOf": [{ "required": ["candidates"] }, { "required": ["related_via"] }] } }
+    },
+    {
+      "if": { "properties": { "resolution": { "const": "related" } } },
+      "then": { "required": ["canonical_id", "related_via"], "not": { "required": ["candidates"] } }
+    },
+    {
+      "if": { "properties": { "resolution": { "const": "unavailable_projection" } } },
+      "then": {
+        "required": ["reason", "app_local"],
+        "not": { "anyOf": [{ "required": ["candidates"] }, { "required": ["related_via"] }, { "required": ["canonical_id"] }] }
+      }
+    },
+    {
+      "if": { "properties": { "resolution": { "const": "incompatible_dataset" } } },
+      "then": { "required": ["consumer_dataset"], "not": { "anyOf": [{ "required": ["candidates"] }, { "required": ["related_via"] }] } }
+    },
+    {
+      "if": { "properties": { "resolution": { "const": "ambiguous" } } },
+      "then": { "required": ["candidates"], "not": { "anyOf": [{ "required": ["canonical_id"] }, { "required": ["related_via"] }] } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "organization" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^org_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "org_unit" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^ou_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "person" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^per_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "identity_system" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^sys_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "account" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^acc_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "group" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^grp_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "application" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^app_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "environment" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^env_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "host" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^hst_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "relationship" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^rel_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "event" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^evt_" } } }
+    },
+    {
+      "if": { "required": ["kind", "canonical_id"], "properties": { "kind": { "const": "scenario" } } },
+      "then": { "properties": { "canonical_id": { "pattern": "^scn_" } } }
+    },
+    {
+      "if": { "required": ["dataset"], "properties": { "dataset": { "type": "null" } } },
+      "then": { "properties": { "resolution": { "const": "unavailable_projection" } } }
+    }
+  ],
+  "$defs": { "canonical_id": { "type": "string", "pattern": "^(org|ou|per|sys|acc|grp|app|env|hst|rel|evt|scn)_[0-9A-HJKMNP-TV-Z]{12}$" } }
+}

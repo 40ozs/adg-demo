@@ -88,7 +88,7 @@ import functools
 import importlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from app.demo.transcripts import DemoTranscript
@@ -102,6 +102,7 @@ __all__ = [
     "DatasetUnavailable",
     "DemoComparison",
     "DemoDatasetMetadata",
+    "DemoGuide",
     "DemoInvestigation",
     "DemoScenario",
     "ProbeKind",
@@ -112,6 +113,7 @@ __all__ = [
     "cached_dataset",
     "dataset_comparisons",
     "dataset_expected_collectors",
+    "dataset_guides",
     "dataset_investigations",
     "dataset_scenarios",
     "load_dataset",
@@ -171,6 +173,10 @@ class ScenarioSubject:
     kind: Literal["person", "group"]
     name: str
     sid: str
+    canonical_id: str = ""
+    """The synthetic-enterprise id the dataset's projection record carries for this object
+    (``acc_...`` for a person's account, ``grp_...`` for a group), or empty where the dataset
+    has none. Carried from the record, never looked up by name or SID (B01 C15)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,6 +223,40 @@ class DemoComparison:
     two instants takes longer than this on any host, so the comparison stops at its first
     checkpoint every time. ``None`` launches inside the standard window."""
     summary: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DemoGuide:
+    """One guided walkthrough the dataset offers (ebm-contracts 1.1.0 C14 ``guide``, B14).
+
+    Authored over the dataset's own objects: concrete step requests, the outcomes a test
+    asserts on this dataset (D-B14-1), and nothing computed at request time. What depends on
+    the deployment -- which personas it lists, the C2 capability ids, the dataset provenance
+    -- is filled in by the C14 adapter (:mod:`app.api.ebm`).
+    """
+
+    key: str
+    title: str
+    summary: str
+    objective: str
+    estimated_minutes: int
+    ui_path: str | None
+    preconditions: tuple[str, ...]
+    steps: tuple[Mapping[str, Any], ...]
+    """``guide_step`` objects, ``persona`` null (the starting persona)."""
+    outcomes: tuple[Mapping[str, Any], ...]
+    evidence_links: tuple[Mapping[str, Any], ...]
+    limitations: tuple[Mapping[str, str], ...]
+    routes: tuple[tuple[str, str], ...]
+    """(method, OpenAPI route template) of every step and evidence link, in first-use order."""
+    capabilities: frozenset[str]
+    """The ADG capabilities a persona needs to call every route (``app.auth.roles``)."""
+    se_scenario_keys: tuple[str, ...]
+    subjects: tuple[ScenarioSubject, ...] = ()
+    resources: tuple[str, ...] = ()
+    """UNC paths of the file-estate objects (shares, folders) it is about."""
+    hosts: tuple[tuple[str, str], ...] = ()
+    """(server name, canonical ``hst_`` id) from the vendored projection."""
 
 
 ProbeKind = Literal["principal", "membership", "share", "share_ace", "ntfs_resource", "ntfs_ace"]
@@ -284,6 +324,12 @@ def dataset_investigations(dataset: SyntheticDataset) -> tuple[DemoInvestigation
 def dataset_comparisons(dataset: SyntheticDataset) -> tuple[DemoComparison, ...]:
     """The dataset's optional :class:`DemoComparison` drills, or none."""
     supplier = getattr(dataset, "comparisons", None)
+    return tuple(supplier()) if callable(supplier) else ()
+
+
+def dataset_guides(dataset: SyntheticDataset) -> tuple[DemoGuide, ...]:
+    """The dataset's optional :class:`DemoGuide` walkthroughs, or none."""
+    supplier = getattr(dataset, "guides", None)
     return tuple(supplier()) if callable(supplier) else ()
 
 

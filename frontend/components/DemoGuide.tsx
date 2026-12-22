@@ -1,4 +1,4 @@
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 import Link from "next/link";
 
 import type {
@@ -9,11 +9,26 @@ import type {
   DemoPolicyEntry,
   DemoScenario,
 } from "@/lib/contracts";
+import { DataTable } from "enterprise-ui";
+
+import { CrossAppLink } from "@/components/CrossAppLink";
+import { resolveCrossAppLink } from "@/lib/cross-app/resolver";
+import type { EbmEntityReference } from "@/lib/ebm-contracts.generated";
 import { explainHref } from "@/lib/explanation";
 import { principalHrefForKey } from "@/lib/identity";
 import { investigateHref, SECTION } from "@/lib/investigation";
 import { hrefWith } from "@/lib/paging";
 import { directoryHref } from "@/lib/resources";
+
+/**
+ * P15: never a real cross-app navigation while ADG and OGWA pin different Synthetic
+ * Enterprise projections -- `resolveCrossAppLink` refuses before this is ever called. Kept
+ * separate and documented rather than a live OGWA route because wiring an actual cross-app
+ * destination is OGWA's own frontend's concern, not this disposition's.
+ */
+function illustrativeOgwaHref(canonicalId: string): string {
+  return `/cross-app/ogwa/${encodeURIComponent(canonicalId)}`;
+}
 
 /**
  * The demo guide's parts. Every link points into the real application — the directory page,
@@ -22,11 +37,39 @@ import { directoryHref } from "@/lib/resources";
  * scenarios, generations and policy all come from `GET /api/v1/demo`.
  */
 
-export function DemoScenarioList({ scenarios }: { scenarios: DemoScenario[] }): JSX.Element {
+export function DemoScenarioList({
+  scenarios,
+  crossAppRefs,
+}: {
+  scenarios: DemoScenario[];
+  /** P15: `GET /api/v1/demo/scenarios`' entity references, indexed by sid. Omitted entirely
+   * by a caller that has not fetched them (or whose server does not offer that route) -- the
+   * scenario list renders exactly as before, with no cross-app link at all. */
+  crossAppRefs?: ReadonlyMap<string, EbmEntityReference>;
+}): JSX.Element {
   if (scenarios.length === 0) {
     return <p className="muted">This dataset defines no guided scenarios.</p>;
   }
+  // The refusals here are all the same deployment-wide projection fact, so state it once above the
+  // list rather than under all ~40 subjects. Computed from the real decisions, never assumed: if
+  // the refusals ever disagree, no reason is shared and each one is spelled out in full again.
+  const tally = new Map<string, number>();
+  for (const reference of crossAppRefs?.values() ?? []) {
+    const decision = resolveCrossAppLink(reference, "ogwa", illustrativeOgwaHref);
+    if (!decision.enabled) tally.set(decision.reason, (tally.get(decision.reason) ?? 0) + 1);
+  }
+  // Lift only the reason that actually repeats. Any other refusal is still spelled out in full
+  // beside its own row, so a minority reason can never be absorbed into the lifted one.
+  const [commonest] = [...tally.entries()].sort((a, b) => b[1] - a[1]);
+  const sharedReason = commonest && commonest[1] > 1 ? commonest[0] : undefined;
+  const sharedReasonId = "demo-cross-app-reason";
   return (
+    <>
+      {sharedReason !== undefined && (
+        <p className="muted" id={sharedReasonId}>
+          Cross-application links to OGWA are not available: {sharedReason}
+        </p>
+      )}
     <ol className="demo-scenarios">
       {scenarios.map((scenario) => (
         <li key={scenario.key} className="card demo-scenario" aria-label={`Scenario ${scenario.key}`}>
@@ -61,6 +104,18 @@ export function DemoScenarioList({ scenarios }: { scenarios: DemoScenario[] }): 
                       </Link>
                     </>
                   )}
+                  {crossAppRefs?.get(subject.sid) && (
+                    <>
+                      {" · "}
+                      <CrossAppLink
+                        reference={crossAppRefs.get(subject.sid)!}
+                        destination="ogwa"
+                        buildHref={illustrativeOgwaHref}
+                        sharedReason={sharedReason}
+                        sharedReasonId={sharedReasonId}
+                      />
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -68,6 +123,7 @@ export function DemoScenarioList({ scenarios }: { scenarios: DemoScenario[] }): 
         </li>
       ))}
     </ol>
+    </>
   );
 }
 
@@ -258,33 +314,38 @@ export function DemoGenerationList({
   baseline: number;
 }): JSX.Element {
   return (
-    <table>
-      <thead>
-        <tr>
-          <th>Scan generation</th>
-          <th>Observed</th>
-          <th>State</th>
-        </tr>
-      </thead>
-      <tbody>
-        {generations.map((generation) => (
-          <tr key={generation.name}>
-            <td>
+    <DataTable
+      columns={[
+        {
+          key: "generation",
+          header: "Scan generation",
+          render: (generation: DemoGeneration) => (
+            <>
               <code>{generation.name}</code>
               {generation.in_baseline ? "" : " (beyond the baseline)"}
-            </td>
-            <td>{generation.description}</td>
-            <td className={generation.applied ? "status-ok" : "muted"}>
+            </>
+          ),
+        },
+        { key: "observed", header: "Observed", render: (generation: DemoGeneration) => generation.description },
+        {
+          key: "state",
+          header: "State",
+          render: (generation: DemoGeneration) => (
+            <span className={generation.applied ? "status-ok" : "muted"}>
               {generation.applied ? "applied" : "not yet applied"}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-      <caption className="muted">
-        A reset installs the first {baseline} of {generations.length}. Each generation is a set
-        of collector-protocol runs posted through ADG&rsquo;s own ingestion routes.
-      </caption>
-    </table>
+            </span>
+          ),
+        },
+      ]}
+      rows={generations}
+      rowKey={(generation) => generation.name}
+      caption={
+        <span className="muted">
+          A reset installs the first {baseline} of {generations.length}. Each generation is a
+          set of collector-protocol runs posted through ADG&rsquo;s own ingestion routes.
+        </span>
+      }
+    />
   );
 }
 
@@ -310,6 +371,8 @@ export function DemoPolicySummary({ policy }: { policy: DemoPolicyEntry[] }): JS
                 {entries.map((entry) => (
                   <li key={`${entry.method} ${entry.path}`}>
                     {entry.operation} <code>{`${entry.method} ${entry.path}`}</code>
+                    {/* OD-8: say why, in the API's own words, as text a screen reader reads. */}
+                    {entry.treatment === "unavailable" ? ` — ${entry.reason}` : null}
                   </li>
                 ))}
               </ul>
@@ -322,7 +385,16 @@ export function DemoPolicySummary({ policy }: { policy: DemoPolicyEntry[] }): JS
 }
 
 /** The whole guide, for one overview. */
-export function DemoGuide({ overview }: { overview: DemoOverview }): JSX.Element {
+export function DemoGuide({
+  overview,
+  crossAppRefs,
+  walkthrough,
+}: {
+  overview: DemoOverview;
+  crossAppRefs?: ReadonlyMap<string, EbmEntityReference>;
+  /** Rendered right after the page's title and dataset description (the title comes first). */
+  walkthrough?: ReactNode;
+}): JSX.Element {
   const dataset = overview.dataset;
   return (
     <>
@@ -334,6 +406,7 @@ export function DemoGuide({ overview }: { overview: DemoOverview }): JSX.Element
         seed <code>{dataset.seed}</code>). No Active Directory, file server or collector is
         connected, and nothing here can change real infrastructure.
       </p>
+      {walkthrough}
 
       <DemoInvestigationList investigations={overview.investigations ?? []} />
       <DemoCoverageAndRecovery
@@ -342,7 +415,7 @@ export function DemoGuide({ overview }: { overview: DemoOverview }): JSX.Element
       />
 
       <h2>Scenarios</h2>
-      <DemoScenarioList scenarios={overview.scenarios} />
+      <DemoScenarioList scenarios={overview.scenarios} crossAppRefs={crossAppRefs} />
 
       <h2>Scan history</h2>
       <DemoGenerationList

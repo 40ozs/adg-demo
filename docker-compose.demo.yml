@@ -29,8 +29,17 @@
 x-demo-environment: &demo-environment
   ADG_RUNTIME_MODE: demo
   ADG_DEMO_DATASET: ${ADG_DEMO_DATASET:-genesee-press-v1}
+  # Set only when this stack deploys an exported release: it makes the demo public and
+  # LIVE_READ_ONLY, and the API then enforces the visitor account policy at startup.
+  ADG_DEMO_RELEASE_RECORD: ${ADG_DEMO_RELEASE_RECORD:-}
   ADG_ENVIRONMENT: ${ADG_ENVIRONMENT:-development}
   ADG_LOG_LEVEL: ${ADG_LOG_LEVEL:-INFO}
+  # demo-reset exists only in this file, so it inherits nothing from the base stack. It
+  # runs the same startup validation as the API, and a reset that reads a different
+  # account policy than the API it precedes would accept a stack the API then refuses.
+  ADG_AUTH_MODE: ${ADG_AUTH_MODE:-development}
+  ADG_DEV_AUTH_USERS: ${ADG_DEV_AUTH_USERS:-}
+  ADG_DEV_AUTH_SECRET: ${ADG_DEV_AUTH_SECRET:-}
   ADG_LOG_FORMAT: ${ADG_LOG_FORMAT:-json}
   ADG_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-adg}:${POSTGRES_PASSWORD:-adg_dev_password}@db:5432/adg_demo
   # Refused in demo mode when non-empty: a demo accepts no observations from collectors.

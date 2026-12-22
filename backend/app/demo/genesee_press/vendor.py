@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import re
 from functools import cache, lru_cache
 from typing import Any, Final
 
@@ -40,6 +41,7 @@ __all__ = [
     "VendorError",
     "header",
     "lock",
+    "manifest",
     "records",
     "verify",
 ]
@@ -51,9 +53,9 @@ LOCK_PATH: Final = VENDOR_DIR / "SYNTHETIC_ENTERPRISE.lock"
 
 PROJECTION: Final = "adg"
 REPOSITORY: Final = "40ozs/synthetic-enterprise"
-SNAPSHOT: Final = "standard-baseline"
+SNAPSHOT: Final = "standard-baseline-2.2.0"
 #: The projection version this code reads. A different version is a code change here first.
-PROJECTION_VERSION: Final = "0.3.0"
+PROJECTION_VERSION: Final = "0.4.0"
 CONTRACT_VERSION: Final = "0.2.0"
 
 
@@ -91,6 +93,14 @@ def verify() -> None:
     if _sha256(manifest_path) != pinned["manifest_sha256"]:
         raise VendorError("The vendored manifest is not the one SYNTHETIC_ENTERPRISE.lock pins.")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # C3 1.2.0 (CD-B15-11): ``commit`` holds the vendored bytes (checked by the coordinator's
+    # i1); ``manifest_source_commit`` is the digest-protected manifest's ``source.commit``.
+    if not re.fullmatch(r"[0-9a-f]{40}", str(pinned.get("commit"))):
+        raise VendorError("SYNTHETIC_ENTERPRISE.lock commit is not 40 lowercase hex.")
+    if pinned.get("manifest_source_commit") != manifest["source"]["commit"]:
+        raise VendorError(
+            "SYNTHETIC_ENTERPRISE.lock manifest_source_commit is not the manifest's source.commit."
+        )
     prefix = f"projections/{PROJECTION}/"
     listed = {path: info for path, info in manifest["files"].items() if path.startswith(prefix)}
     present = {f"{prefix}{path.name}" for path in projection_dir().iterdir() if path.is_file()}
@@ -120,6 +130,16 @@ def verify() -> None:
             f"This code reads {PROJECTION}@{PROJECTION_VERSION}; the lock pins "
             f"{pinned['projection']}."
         )
+
+
+@lru_cache(maxsize=1)
+def manifest() -> dict[str, Any]:
+    """The vendored snapshot manifest (its ``clock`` is the dataset's anchor and as-of)."""
+    verify()
+    document: dict[str, Any] = json.loads(
+        (snapshot_dir() / "manifest.json").read_text(encoding="utf-8")
+    )
+    return document
 
 
 def header() -> dict[str, Any]:

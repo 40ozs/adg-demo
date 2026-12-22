@@ -41,12 +41,13 @@ from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, Field, WithJsonSchema
 
 from app.access_engine import AccessPath, RightsMask
 from app.api.access import RightsView, render_rights
 from app.api.deps import PRINTABLE_IDENTIFIER, Session, TraversalBounds
+from app.api.ebm_views import comparison_operation
 from app.api.pagination import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -493,6 +494,16 @@ class ComparisonResponse(BaseModel):
             "parameters to send, including retry_of."
         ),
     )
+    operation: Annotated[
+        dict[str, Any] | None,
+        WithJsonSchema({"allOf": [{"$ref": "#/components/schemas/EbmOperationStatus"}]}),
+    ] = Field(
+        default=None,
+        description=(
+            "This comparison as ebm.operation/1 (C10): complete and incomplete are succeeded, "
+            "timed_out is timed_out; created_at is null (no queue). Always sent."
+        ),
+    )
 
 
 class AccessSideView(BaseModel):
@@ -806,7 +817,12 @@ async def change_impact(
     kind: Annotated[ObservationKind, Query(description="The changed object's kind.")],
     key: Annotated[
         str,
-        Query(min_length=1, max_length=1024, pattern=PRINTABLE_IDENTIFIER),
+        Query(
+            min_length=1,
+            max_length=1024,
+            pattern=PRINTABLE_IDENTIFIER,
+            description="The changed object's key, as the feed gave it.",
+        ),
     ],
     at: Annotated[
         dt.datetime,
@@ -944,20 +960,13 @@ def _filter(
 def _cursor(raw: str | None) -> VersionCursor | None:
     if raw is None:
         return None
-    try:
-        decoded = decode_keyset_cursor(raw)
-    except InvalidCursor as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
+    # InvalidCursor reaches the app's handler: 422, the same detail, code invalid_cursor (C7).
+    decoded = decode_keyset_cursor(raw)
     position = VersionCursor.decode(decoded or "")
     if position is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=(
-                "This cursor does not carry a position in the change feed. Cursors are "
-                "opaque: pass back the next_cursor value from a previous response."
-            ),
+        raise InvalidCursor(
+            "This cursor does not carry a position in the change feed. Cursors are "
+            "opaque: pass back the next_cursor value from a previous response."
         )
     return position
 
@@ -1153,6 +1162,9 @@ def _comparison_view(
         objects_read_to=comparison.objects_read_to,
         differences_found=comparison.differences_found,
         recovery=_recovery(comparison, comparison_id),
+        operation=comparison_operation(
+            comparison_id, comparison.outcome.value, dt.datetime.now(dt.UTC)
+        ),
     )
 
 

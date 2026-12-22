@@ -1,0 +1,13 @@
+{
+  "contract": "ebm.operation/1",
+  "operation_id": "run-0007",
+  "kind": "ao.ingestion_run",
+  "state": "running",
+  "native_state": "RUNNING",
+  "completeness": "unknown",
+  "created_at": "2026-10-01T12:00:00Z",
+  "finished_at": null,
+  "failure_code": "CONCURRENT_RUN",
+  "failure_class": "refused",
+  "result": null
+}

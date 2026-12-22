@@ -118,6 +118,17 @@ edge-served. A Mac build, by contrast, differs from a Linux one in most chunk na
 | `ADG_DEV_AUTH_USERS` | `viewer:viewer:Demo Viewer,planner:remediation_planner:Demo Remediation Planner` — **the public account list** (§8) |
 | `ADG_LOG_LEVEL` / `ADG_LOG_FORMAT` | `INFO` / `json` |
 
+**Added at B21 (LIVE_READ_ONLY, B12F; not applied to the running service, which is unchanged until
+B21 deploys under the owner's authorization):**
+
+| Name | Value |
+| --- | --- |
+| `ADG_DEMO_RELEASE_RECORD` | path of the exporter-written `demo-release.json`; the build's `source_revision` must match it. Makes the deployment `LIVE_READ_ONLY` (§8) |
+| `ADG_DEV_AUTH_USERS` | as above: `viewer` first (it is the one-click visitor; startup refuses a first account above viewer) |
+| `ADG_DEV_AUTH_TOKEN_LIFETIME_MINUTES` | `120` (recommended) |
+| `ADG_CLIENT_IP_TRUST` | `true`: partition sign-out revocations per visitor address ([B12-sessions §2](../ebm/B12-sessions.md)) |
+| `ADG_CLIENT_IP_EDGE_SECRET` | secret, ≥ 32 characters, the same value as the Worker's `ADG_CLIENT_IP_EDGE_SECRET`. Provisioning it is credential work under the B21 authorization. Without it, `ADG_CLIENT_IP_TRUST=true` refuses to start |
+
 Next.js receives only `ADG_WEB_URL`, `NEXT_PUBLIC_ADG_API_URL` (= `ADG_WEB_URL`),
 `ADG_INTERNAL_API_URL`, `PATH`, `HOME` and its own port settings (`webEnvironment` in
 `gate.ts`): never the database URL, the session secret or the origin key.
@@ -138,6 +149,7 @@ outbound alert sinks and any remediation mode but `disabled`.
 | --- | --- | --- |
 | `ADG_ORIGIN_KEY` | Worker secret | the same value as Render's |
 | `ADG_RENDER_ORIGIN` | var (`--var` at deploy) | `https://adg-demo-web.onrender.com` |
+| `ADG_CLIENT_IP_EDGE_SECRET` | Worker secret, optional (B21) | the same value as Render's `ADG_CLIENT_IP_EDGE_SECRET`. The Worker then sends `X-ADG-Client-IP` (from `CF-Connecting-IP`, replacing any visitor-sent copy) with `X-ADG-Edge-Secret`. Unset: sign-ins are unpartitioned |
 
 ### GitHub environment `cloudflare-staging` (workflow only)
 
@@ -198,16 +210,34 @@ A password that has ever been pasted into a chat, ticket or log is treated as ex
 2. **gates**: Worker typecheck, the Worker and gate unit tests.
 3. **bootstrap** (only when asked): `python -m app.demo_mode reset`, `--json verify`,
    `--json status` and the Genesee Press logical fingerprint, from this commit's API image.
-4. **deploy-origin**: a Render deploy of exactly this commit (Render builds
+4. **migrate** (every deploy): `python -m alembic upgrade heads` from this commit's API image,
+   through `ADG_MIGRATION_DATABASE_URL` when that secret is set, else `ADG_DATABASE_URL`.
+   Schema only and non-destructive: it never empties, resets or reseeds a table, and after a
+   bootstrap it changes nothing. It must succeed before the origin is deployed, because
+   `/health/ready` answers 503 unless the database is at exactly the revision the build
+   expects (`EXPECTED_SCHEMA_REVISION` in `backend/app/db.py`; B01 C11), and the smoke check
+   requires `ready`.
+5. **deploy-origin**: a Render deploy of exactly this commit (Render builds
    `Dockerfile.render`), waited on until live.
-5. **deploy**: `docker build --target web` of the same commit, its `.next/static` →
+6. **deploy**: `docker build --target web` of the same commit, its `.next/static` →
    `npm run cf:assets`, then `wrangler deploy --secrets-file … --var ADG_RENDER_ORIGIN:…`.
-6. **checks**: read-only `verify` + logical fingerprint, then `smoke.mjs` and `browser.mjs`
+7. **checks**: read-only `verify` + logical fingerprint, then `smoke.mjs` and `browser.mjs`
    against the public URL.
+
+Readiness is exact: while the schema is ahead of a running build (between **migrate** and a
+live **deploy-origin**), that build reports not ready. An expand/contract rolling deploy is
+therefore not possible; this is what C11 asks of every application.
+
+Because **migrate** runs before the new build is live, every migration must leave the
+previous build working on the migrated schema (it may report not ready, but must not fail
+requests). Before this workflow first runs, check the hosted database's current revision
+(`alembic current`): every migration between it and the head runs unattended.
 
 The same deploy from a workstation (wrangler logged in to the account; Docker running):
 
 ```bash
+# 0. The schema, non-destructively (as the workflow's migrate job; from backend/):
+ADG_RUNTIME_MODE=demo ADG_DEMO_DATASET=genesee-press-v1 ADG_DATABASE_URL="$(cat ~/.config/adg-staging/adg-database-url)" python -m alembic upgrade heads
 # 1. Render: deploy the pushed commit (dashboard → adg-demo-web → Manual Deploy → that commit,
 #    or POST /v1/services/<id>/deploys {"commitId": "<sha>"}), and wait until it is live.
 # 2. The Worker's static files, from the same Dockerfile stage and platform as Render's build:
@@ -307,18 +337,26 @@ wrangler OAuth token can read it; send a custom `User-Agent`, since Cloudflare r
 ## 8. Public access and the demo account policy
 
 There is no outer gate, so ADG's own sign-in is the policy. The deployment runs development
-sign-in (no password) restricted by `ADG_DEV_AUTH_USERS` to two accounts:
+sign-in (no password) restricted by `ADG_DEV_AUTH_USERS` to two accounts. With a release record
+(the B21 configuration in §4) the deployment is **`LIVE_READ_ONLY`** (OD-8): every write that would
+be stored is refused with `403 demo_only` before authentication, whoever asks, and nothing a visitor
+does is stored:
 
 | Visitor | Can | Cannot |
 | --- | --- | --- |
-| anonymous | load the page shells, the Demo indicator, `/runtime`, `/version`, `/health/*`, `/auth/config` | read any ADG data (every `/api/v1` data route → 401), write anything |
-| `viewer` | read the estate: resources, identities, access explanations, risks, changes, collector status | write anything |
-| `planner` (`remediation_planner`) | everything `viewer` reads, plus governance, simulation and remediation reads; **run, store, re-run and delete simulations**; **write, edit, simulate, submit and cancel change plans** | approve a plan (no approver is public), export a runbook, manage alert watches, run governance campaigns or review decisions, ingest scans (`403 demo_only` for everyone), execute remediation (no such route) |
+| anonymous | load the page shells, the Demo indicator, `/runtime`, `/version`, `/health/*`, `/auth/config`; **Explore the demo** (one click signs in as `viewer`) | read any ADG data (every `/api/v1` data route → 401), write anything |
+| `viewer` (the default visitor) | read the estate: resources, identities, access explanations, risks, changes, collector status; **Start over** (a fresh visitor session) | write anything |
+| `planner` (`remediation_planner`, optional persona) | everything `viewer` reads, plus governance, simulation and remediation reads; **preview a simulation** (computed, never stored) | store, re-run or delete a simulation; write, edit, simulate, submit, cancel, approve or export a change plan; manage alert watches; run governance campaigns or review decisions; run a synthetic scan; ingest scans; execute remediation (no such route). Each is `403 demo_only`; the UI's only write controls, *Save this proposal* and *Run this proposal again*, are disabled with the reason |
 
 `admin`, `auditor`, `reviewer`, `governance` and `approver` are not in the list: signing in as
-any of them is a 404, and the smoke checks assert that on every deploy.
+any of them is a 404, and the smoke checks assert that on every deploy. Visitors share no mutable
+state: sign-out writes only its revocation row, which is partitioned per visitor address behind
+the edge secret ([B12-sessions §2](../ebm/B12-sessions.md)).
 
-**Demo drift.** `planner` writes persist in `adg_demo` and are visible to every visitor:
+**Until B21 deploys this build with a release record**, the running hosted demo is the earlier,
+writable build, and the paragraph below describes it.
+
+**Demo drift (pre-B21 build only).** `planner` writes persist in `adg_demo` and are visible to every visitor:
 stored simulations and their evaluations, and change plans (draft, submitted or cancelled).
 A visitor can also delete a stored simulation another visitor made. None of this touches the
 estate data: the integrated fingerprint covers the current state, object versions, scan runs
@@ -328,7 +366,17 @@ or one before any public showing, is a reasonable cadence; scheduling one is the
 decision.
 
 Change `ADG_DEV_AUTH_USERS` on the Render service to change the public accounts. Never make
-`admin` public: it can manage alert watches, drain alert deliveries and export runbooks.
+`admin` public: it can manage alert watches, drain alert deliveries and export runbooks. A deployment
+that carries a release record (`ADG_DEMO_RELEASE_RECORD`) refuses to start if the list offers `admin`
+or any role holding `collectors:ingest` (B12). The hosted demo carries no release record today, so
+there this rule is kept by configuration alone.
+
+**Sessions.** Absolute lifetime 480 minutes by default, no idle timeout, recovery by signing in again;
+signing out or switching accounts ends the development token on the server, and the revocation
+normally survives a restart (the bound and the gaps are in §2 of the sessions definition). The full definition (expiry and "unavailable" screens, tabs, reload, the
+same-origin check on the web tier's writes) is [docs/ebm/B12-sessions.md](../ebm/B12-sessions.md).
+After deploying a build with migration `0020`, development tokens issued by the previous build are
+refused, so visitors sign in again.
 
 ## 9. Logs and diagnosis
 
@@ -376,8 +424,35 @@ billing for it, and a Render free service is suspended, not upgraded.
 
 ## 12. Known limitations
 
-* **Shared, writable demo.** Visitors share one database; planner records accumulate until a
-  manual reset (§8).
+* **Shared database.** Visitors share one database. With a release record (B21) it is read-only
+  for every visitor (§8); the running pre-B21 build is still writable, and planner records
+  accumulate until a manual reset.
+* **Shared addresses share fate, once B21 applies.** With the B21 settings (§4):
+  `ADG_CLIENT_IP_TRUST=true` and the same `ADG_CLIENT_IP_EDGE_SECRET` on Render and on the Worker.
+  Then revocations are partitioned per IPv4 address or IPv6 /56, so visitors behind one NAT can
+  sign each other out by signing out many times. A distributed attacker needs about 560
+  addresses to reach anyone else and 5 000 for a site-wide sign-out
+  ([B12-sessions §2](../ebm/B12-sessions.md)). The running service has neither setting, so
+  neither the partition nor this bound is in effect yet: it keeps the accepted D-10 behaviour.
+  An edge rate limit is evaluated, not active.
+* **A secret mismatch disables partitioning silently.** If the API trusts the header but the
+  Worker's `ADG_CLIENT_IP_EDGE_SECRET` is unset or different, every sign-in is unidentified. The
+  token then carries no `ck`, and revocation falls back to the accepted D-10 behaviour. Nothing
+  fails: the only signal is one INFO line per sign-in (`auth.client_identity.unidentified`,
+  `reason: edge_unproven`). After setting or rotating the secret, check that a hosted sign-in
+  token carries a `ck` claim.
+* **A leaked edge secret.** Alone it is useless: the Worker deletes any visitor-sent
+  `X-ADG-Client-IP` and `X-ADG-Edge-Secret`, and Render answers only requests that carry
+  `ADG_ORIGIN_KEY`. With the origin key too (or on a deployment without the Worker that turns
+  trust on), an attacker can claim any address. That allows unlimited identities, which is
+  back to about the D-10 level and no worse. It also allows a targeted sign-out of a chosen
+  address, with 17 sign-outs. To rotate it:
+  1. Generate a new value of at least 32 characters, as for the origin key (§5).
+  2. Set it on Render (`ADG_CLIENT_IP_EDGE_SECRET`, which restarts the service).
+  3. Set it on the Worker (`npx wrangler secret put ADG_CLIENT_IP_EDGE_SECRET`).
+
+  Sign-ins made while the two values differ are unpartitioned, as above. Rotation signs no
+  session out: `ck` is keyed by the development signing secret, not by the edge secret.
 * **Cold start.** The first request after 15 idle minutes waits about 85 s for the whole service
   to start (handoff §7).
 * **0.1 CPU.** Pages render on a 0.1-CPU instance: fine for one visitor at a time, slow under

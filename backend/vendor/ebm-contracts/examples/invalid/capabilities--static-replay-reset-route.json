@@ -1,0 +1,49 @@
+{
+  "contract": "ebm.demo-capabilities/1",
+  "runtime_type": "STATIC_REPLAY",
+  "public_reset_allowed": false,
+  "capabilities": [
+    {
+      "id": "inventory",
+      "title": "Inventory",
+      "treatment": "available",
+      "native_class": "real_static_projection",
+      "persistence": "none",
+      "reason": "Captured answers."
+    },
+    {
+      "id": "session.reset",
+      "title": "Reset the demo view",
+      "treatment": "browser_local",
+      "native_class": "browser_local_simulation",
+      "persistence": "browser_local",
+      "reason": "Clears browser-local state only; no request is sent."
+    }
+  ],
+  "session": {
+    "create": {
+      "method": "POST",
+      "path": "/api/v1/session",
+      "success_status": 200
+    },
+    "read": {
+      "method": "GET",
+      "path": "/api/v1/session",
+      "success_status": 200
+    },
+    "terminate": {
+      "method": "DELETE",
+      "path": "/api/v1/session",
+      "success_status": 204
+    },
+    "reset": {
+      "method": "POST",
+      "path": "/api/v1/demo/reset",
+      "success_status": 200
+    }
+  },
+  "health": {
+    "live": null,
+    "ready": null
+  }
+}

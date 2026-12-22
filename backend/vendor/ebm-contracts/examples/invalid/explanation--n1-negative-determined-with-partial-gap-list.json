@@ -1,0 +1,150 @@
+{
+  "contract": "ebm.explanation/1",
+  "application": "ao",
+  "determination_kind": "ao.access_paths",
+  "native_path": "/api/v1/snapshots/current/access-paths",
+  "subject": {
+    "resolution": "unavailable_projection",
+    "dataset": {
+      "dataset": "synthetic-enterprise-world@2.1.0",
+      "contract_version": "0.2.0",
+      "projection": "ao@0.3.0"
+    },
+    "reason": "app-owned",
+    "app_local": {
+      "application": "ao",
+      "type": "account",
+      "id": "SYN-72F21872081E"
+    }
+  },
+  "subject_resolution": {
+    "state": "resolved",
+    "candidate_count": null,
+    "candidates": [],
+    "native_value": null,
+    "native_vocabulary": null
+  },
+  "related": [
+    {
+      "resolution": "unavailable_projection",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "ao@0.3.0"
+      },
+      "reason": "app-owned",
+      "app_local": {
+        "application": "ao",
+        "type": "entitlement",
+        "id": "SYN-1C0E5A7B9D24"
+      }
+    }
+  ],
+  "basis": {
+    "snapshot_id": "ao-snap-0002",
+    "native_kind": "ao.access_snapshot",
+    "as_of": "2026-09-01T06:00:00Z",
+    "newer_basis": "none",
+    "collection_runs": []
+  },
+  "determination": {
+    "native_value": "NO_ACCESS",
+    "native_vocabulary": "AccessDetermination",
+    "status": "determined",
+    "polarity": "negative",
+    "direction": "exact",
+    "native_direction": null,
+    "label": "The account has no access to the entitlement.",
+    "reasons": [],
+    "confers_approval": false,
+    "computed_at": null
+  },
+  "coverage": {
+    "native_value": "COMPLETE",
+    "native_vocabulary": "completeness",
+    "state": "complete",
+    "truncated": false,
+    "truncation_native": null,
+    "scopes": []
+  },
+  "observations": {
+    "list_state": "complete",
+    "items": [
+      {
+        "observation_id": "o1",
+        "visibility": "visible",
+        "ref": {
+          "application": "ao",
+          "kind": "observation",
+          "native_kind": "account",
+          "id": "obs-0007",
+          "path": null,
+          "sha256": null,
+          "observed_at": "2026-09-01T06:00:00Z",
+          "knowledge": {
+            "state": "known",
+            "native_state": "OBSERVED"
+          },
+          "coverage": "complete",
+          "provenance": {
+            "source": "synthetic",
+            "run_id": null,
+            "snapshot_id": "ao-snap-0002"
+          }
+        },
+        "role": "account",
+        "stance": "neutral",
+        "freshness": {
+          "state": "not_assessed",
+          "basis": null,
+          "native_value": null,
+          "native_vocabulary": null
+        },
+        "resolution": {
+          "state": "resolved",
+          "candidate_count": null,
+          "candidates": [],
+          "native_value": "MATCHED",
+          "native_vocabulary": "CorrelationOutcome"
+        },
+        "first_observed_at": "2026-09-01T06:00:00Z",
+        "last_observed_at": null
+      }
+    ]
+  },
+  "rule_evaluations": {
+    "list_state": "not_supported",
+    "items": []
+  },
+  "paths": {
+    "list_state": "complete",
+    "items": []
+  },
+  "evidence_gaps": {
+    "list_state": "partial",
+    "items": [
+      {
+        "gap_kind": "missing",
+        "native_code": "USAGE_UNKNOWN",
+        "affects": "extent",
+        "observation_ids": [
+          "o1"
+        ],
+        "path_ids": [],
+        "explanation": null
+      }
+    ]
+  },
+  "history": {
+    "list_state": "not_supported",
+    "items": []
+  },
+  "permitted_actions": {
+    "computed_by": "server_policy",
+    "presentation_only": true,
+    "evaluated_at": "2026-12-03T10:00:00Z",
+    "list_state": "complete",
+    "actions": [],
+    "next_steps": []
+  }
+}

@@ -1,0 +1,195 @@
+{
+  "contract": "ebm.explanation/1",
+  "application": "csw",
+  "determination_kind": "csw.risk_finding",
+  "native_path": "/api/v1/risk-findings/7a2c9e41-3b5d-4f60-8a1e-2d9c4b6f0e13",
+  "subject": {
+    "resolution": "unavailable_projection",
+    "dataset": {
+      "dataset": "synthetic-enterprise-world@2.1.0",
+      "contract_version": "0.2.0",
+      "projection": "csw@0.3.0"
+    },
+    "reason": "app-owned",
+    "app_local": {
+      "application": "csw",
+      "type": "certificate_asset",
+      "id": "5e1f0c2a-9b7d-4e3a-8c6f-1a2b3c4d5e6f"
+    }
+  },
+  "subject_resolution": {
+    "state": "resolved",
+    "candidate_count": null,
+    "candidates": [],
+    "native_value": null,
+    "native_vocabulary": null
+  },
+  "basis": {
+    "snapshot_id": "4c8d2e6f-0a1b-4c3d-9e8f-7a6b5c4d3e2f",
+    "native_kind": "csw.inventory_snapshot",
+    "as_of": "2026-09-01T06:00:00Z",
+    "newer_basis": "none",
+    "collection_runs": []
+  },
+  "determination": {
+    "native_value": "not_evaluable",
+    "native_vocabulary": "RuleOutcome",
+    "status": "not_evaluable",
+    "polarity": null,
+    "direction": "not_applicable",
+    "native_direction": null,
+    "label": "The rule cannot be evaluated: an input is withheld from this caller.",
+    "reasons": [],
+    "confers_approval": false,
+    "computed_at": null
+  },
+  "coverage": {
+    "native_value": null,
+    "native_vocabulary": null,
+    "state": "incomplete",
+    "truncated": false,
+    "truncation_native": null,
+    "scopes": [
+      {
+        "scope": "source:inventory-scanner-01",
+        "state": "incomplete",
+        "could_change_answer": null,
+        "native_value": "partial",
+        "native_vocabulary": "CollectionRunStatus"
+      }
+    ]
+  },
+  "observations": {
+    "list_state": "complete",
+    "items": [
+      {
+        "observation_id": "o1",
+        "visibility": "withheld",
+        "ref": {
+          "application": "csw",
+          "kind": "observation",
+          "native_kind": "membership_edge",
+          "id": "e1",
+          "path": null,
+          "sha256": null,
+          "observed_at": "2026-09-01T06:00:00Z",
+          "knowledge": {
+            "state": "known",
+            "native_state": null
+          },
+          "coverage": "complete",
+          "provenance": {
+            "source": "s1",
+            "run_id": "r1",
+            "snapshot_id": null
+          }
+        },
+        "role": "risk_input",
+        "stance": null,
+        "freshness": {
+          "state": "not_assessed",
+          "basis": null,
+          "native_value": null,
+          "native_vocabulary": null
+        },
+        "resolution": {
+          "state": "resolved",
+          "candidate_count": null,
+          "candidates": [],
+          "native_value": null,
+          "native_vocabulary": null
+        },
+        "first_observed_at": "2026-09-01T06:00:00Z",
+        "last_observed_at": null
+      }
+    ]
+  },
+  "rule_evaluations": {
+    "list_state": "complete",
+    "items": [
+      {
+        "rule_id": "CSW-R-ASSET-EXPIRY-UNDETERMINED",
+        "rule_version": "1",
+        "policy": {
+          "policy_id": "p",
+          "version": "3",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "outcome": "not_evaluable",
+        "native_outcome": "not_evaluable",
+        "native_severity": "high",
+        "conditions": [
+          {
+            "key": "expires_at",
+            "status": "unknown",
+            "native_status": "unknown",
+            "observation_ids": [
+              "o1"
+            ]
+          }
+        ],
+        "explanation": null,
+        "evaluated_at": null,
+        "run_id": "r"
+      }
+    ]
+  },
+  "paths": {
+    "list_state": "not_supported",
+    "items": []
+  },
+  "evidence_gaps": {
+    "list_state": "complete",
+    "items": [
+      {
+        "gap_kind": "withheld",
+        "native_code": "withheld",
+        "affects": "conclusion",
+        "observation_ids": [
+          "o1"
+        ],
+        "path_ids": [],
+        "explanation": null
+      }
+    ]
+  },
+  "history": {
+    "list_state": "complete",
+    "items": [
+      {
+        "decision_id": "ack-0001",
+        "native_kind": "csw.acknowledgement",
+        "native_outcome": "active",
+        "decided_at": "2026-09-02T00:00:00Z",
+        "actor": {
+          "state": "withheld"
+        },
+        "standing": "in_force",
+        "basis_currency": "not_tracked",
+        "native_validity": "active",
+        "superseded_by": null,
+        "evidence_basis": null,
+        "audit": null
+      }
+    ]
+  },
+  "permitted_actions": {
+    "computed_by": "server_policy",
+    "presentation_only": true,
+    "evaluated_at": "2026-12-03T10:00:00Z",
+    "list_state": "complete",
+    "actions": [
+      {
+        "action": "acknowledge",
+        "method": "POST",
+        "path": "/api/v1/acknowledgements",
+        "permitted": false,
+        "refusal": {
+          "code": "missing_permission",
+          "native_code": "forbidden"
+        }
+      }
+    ],
+    "next_steps": []
+  }
+}

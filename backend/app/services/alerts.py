@@ -47,8 +47,10 @@ import datetime as dt
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID
+
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app.access_engine import AccessPath, RightsMask, summarize
 from app.alerts import (
@@ -83,6 +85,7 @@ from app.changes import (
 )
 from app.changes.model import ChangeAction
 from app.contracts.v1.common import ObservationKind
+from app.db import is_statement_timeout
 from app.repositories import MembershipRepository
 from app.repositories.alerts import (
     AlertRepository,
@@ -687,6 +690,11 @@ class PostRunOutcome:
     delivered: int = 0
     failed: str | None = None
     notes: tuple[str, ...] = ()
+    failure_code: Literal["query_timeout", "error"] | None = None
+    """Set with ``failed`` when findings or alerts for the run were not raised, a failed watch
+    detection alone included (B17 R3): the operator log and the collector's completion
+    response (``post_run_failed``) carry it, so a pass the machine ceiling cancelled is never
+    a silent skip (B17, review M1)."""
 
     @property
     def summary(self) -> str:
@@ -698,6 +706,13 @@ class PostRunOutcome:
             f"{self.alerts_suppressed} suppressed, {self.deliveries_enqueued} queued, "
             f"{self.delivered} delivered" + (f"; FAILED: {self.failed}" if self.failed else "")
         )
+
+
+def failure_code(error: BaseException) -> Literal["query_timeout", "error"]:
+    """What a post-run failure is called where it is surfaced: never the error's own text."""
+    # B19 R3b: no pooled connection within pool_timeout is the same query_timeout as on a request.
+    timed_out = is_statement_timeout(error) or isinstance(error, PoolTimeout)
+    return "query_timeout" if timed_out else "error"
 
 
 async def evaluate_run_after_commit(
@@ -741,7 +756,7 @@ async def evaluate_run_after_commit(
     evaluation_id: UUID | None = None
 
     try:
-        async with database.session() as session:
+        async with database.machine_session() as session:
             evaluation = await RiskService(
                 RiskFactsRepository(session),
                 RiskFindingRepository(session),
@@ -760,11 +775,14 @@ async def evaluate_run_after_commit(
             await session.commit()
     except Exception as error:
         logger.exception("alerts.post_run.risk_failed", extra={"run_id": str(run_id)})
-        return PostRunOutcome(ran=True, failed=f"risk evaluation: {error}")
+        return PostRunOutcome(
+            ran=True, failed=f"risk evaluation: {error}", failure_code=failure_code(error)
+        )
 
     notified = suppressed = enqueued = 0
+    detection_error: Exception | None = None
     try:
-        async with database.session() as session:
+        async with database.machine_session() as session:
             service = AlertService(session, settings.alert_policy)
             changes = await service.evaluate_window(
                 window_from=window_from, window_to=moment, source_run_id=run_id
@@ -787,8 +805,9 @@ async def evaluate_run_after_commit(
         # the estate, which is precisely the quiet this feature exists to prevent.
         logger.exception("alerts.post_run.detection_failed", extra={"run_id": str(run_id)})
         notes.append(f"watch detection failed and was skipped: {error}")
+        detection_error = error
         try:
-            async with database.session() as session:
+            async with database.machine_session() as session:
                 findings = await AlertService(session, settings.alert_policy).evaluate_findings(
                     opened=opened,
                     resolved_keys=resolved,
@@ -806,12 +825,13 @@ async def evaluate_run_after_commit(
                 findings_opened=len(opened),
                 findings_resolved=len(resolved),
                 failed=f"alert detection: {error}; findings: {second}",
+                failure_code=failure_code(second),
                 notes=tuple(notes),
             )
 
     delivered = 0
     try:
-        async with database.session() as session:
+        async with database.machine_session() as session:
             report = await AlertService(session, settings.alert_policy).dispatch(now=moment)
             delivered = report.delivered
             await session.commit()
@@ -833,4 +853,8 @@ async def evaluate_run_after_commit(
         deliveries_enqueued=enqueued,
         delivered=delivered,
         notes=tuple(notes),
+        # B17 R3 (m-new-1): the finding alerts went out and the run's watch alerts did not.
+        # That pass did not finish, so the collector is told, not only the log.
+        failed=None if detection_error is None else f"alert detection: {detection_error}",
+        failure_code=None if detection_error is None else failure_code(detection_error),
     )

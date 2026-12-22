@@ -49,6 +49,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Final
 
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.changes.classify import classify
@@ -66,6 +67,7 @@ from app.changes.model import (
 from app.changes.repository import ChangeRepository, VersionCursor
 from app.changes.scope import ChangeScope
 from app.contracts.v1.common import ObservationKind
+from app.db import is_statement_timeout
 from app.domain.errors import DomainValidationError
 from app.history.model import ObjectVersion
 from app.history.service import HistoryService
@@ -572,17 +574,6 @@ class ChangeService:
             if elapsed_ms() >= limits.window_ms:
                 raise _Interrupted(ComparisonOutcome.TIMED_OUT, phase)
 
-        earlier, cut_earlier = await self._repository.present_at(
-            at_from, kinds=kinds, scope=scope, limit=limits.objects_per_side
-        )
-        later, cut_later = await self._repository.present_at(
-            at_to, kinds=kinds, scope=scope, limit=limits.objects_per_side
-        )
-        boundary = _aligned_boundary(earlier, cut_earlier, later, cut_later)
-        if boundary is not None:
-            earlier = tuple(version for version in earlier if _identity(version) <= boundary)
-            later = tuple(version for version in later if _identity(version) <= boundary)
-
         def stopped(interrupted: _Interrupted, differences: int) -> ChangeComparison:
             return ChangeComparison(
                 at_from=at_from,
@@ -606,10 +597,42 @@ class ChangeService:
                 elapsed_ms=elapsed_ms(),
             )
 
+        async def cancelled(
+            failure: DBAPIError, phase: ComparisonPhase, differences: int
+        ) -> ChangeComparison:
+            # C18: a statement the request deadline cancelled is this comparison running out
+            # of time in that phase, answered as timed_out with its recovery offer -- not a
+            # 503. The cancel aborted the transaction: roll back before any further statement
+            # (the narrower-scope counts) runs.
+            if not is_statement_timeout(failure):
+                raise failure
+            await self._session.rollback()
+            return await self._narrower_if_time_allows(
+                stopped(_Interrupted(ComparisonOutcome.TIMED_OUT, phase), differences),
+                kinds,
+                time_left=elapsed_ms() < limits.window_ms,
+            )
+
+        earlier: tuple[ObjectVersion, ...] = ()
+        later: tuple[ObjectVersion, ...] = ()
+        try:
+            earlier, cut_earlier = await self._repository.present_at(
+                at_from, kinds=kinds, scope=scope, limit=limits.objects_per_side
+            )
+            later, cut_later = await self._repository.present_at(
+                at_to, kinds=kinds, scope=scope, limit=limits.objects_per_side
+            )
+        except DBAPIError as failure:
+            return await cancelled(failure, ComparisonPhase.READ, 0)
+        boundary = _aligned_boundary(earlier, cut_earlier, later, cut_later)
+        if boundary is not None:
+            earlier = tuple(version for version in earlier if _identity(version) <= boundary)
+            later = tuple(version for version in later if _identity(version) <= boundary)
+
         try:
             await checkpoint(ComparisonPhase.READ)
         except _Interrupted as interrupted:
-            return await self._with_narrower(stopped(interrupted, 0), kinds)
+            return await self._narrower_if_time_allows(stopped(interrupted, 0), kinds)
 
         was = {(version.kind, version.key): version for version in earlier}
         now = {(version.kind, version.key): version for version in later}
@@ -636,6 +659,7 @@ class ChangeService:
                 continue
             pairs.append((before, after))
 
+        phase = ComparisonPhase.CLASSIFY
         try:
             await checkpoint(ComparisonPhase.CLASSIFY)
             unmatched = [after for before, after in pairs if before is None]
@@ -661,13 +685,16 @@ class ChangeService:
                 )
 
             changes = [build(before, after, None) for before, after in pairs]
+            phase = ComparisonPhase.ORDERING
             materiality = await ordering_materiality(
                 self._session,
                 changes,
                 checkpoint=lambda: checkpoint(ComparisonPhase.ORDERING),
             )
         except _Interrupted as interrupted:
-            return await self._with_narrower(stopped(interrupted, len(pairs)), kinds)
+            return await self._narrower_if_time_allows(stopped(interrupted, len(pairs)), kinds)
+        except DBAPIError as failure:
+            return await cancelled(failure, phase, len(pairs))
         if materiality:
             changes = [
                 build(change.before, change.after, materiality.get(key_of(change)))
@@ -706,7 +733,34 @@ class ChangeService:
             budget=limits,
             elapsed_ms=elapsed_ms(),
         )
-        return await self._with_narrower(comparison, kinds)
+        return await self._narrower_if_time_allows(comparison, kinds)
+
+    async def _narrower_if_time_allows(
+        self,
+        comparison: ChangeComparison,
+        kinds: frozenset[ObservationKind] | None,
+        *,
+        time_left: bool = True,
+    ) -> ChangeComparison:
+        """:meth:`_with_narrower` at every exit of a stopped comparison (review m1): its counts
+        can be cut short by the deadline, and then the comparison is offered without them,
+        never a 503.
+
+        After a statement the deadline cancelled (``time_left`` false once that has used
+        the window) the counts are not run at all: each may take the whole statement
+        deadline again, and an 8 s read followed by two more would outlast the web tier's
+        10 s. Elsewhere they run as before; a compare of several near-deadline statements
+        can still outlast the web tier, which then answers 504 (a pure read: accepted).
+        """
+        if not time_left:
+            return comparison
+        try:
+            return await self._with_narrower(comparison, kinds)
+        except DBAPIError as failure:
+            if not is_statement_timeout(failure):
+                raise
+            await self._session.rollback()
+            return comparison
 
     async def _with_narrower(
         self, comparison: ChangeComparison, kinds: frozenset[ObservationKind] | None

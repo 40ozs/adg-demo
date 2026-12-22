@@ -1,0 +1,43 @@
+{
+  "contract": "ebm.scenario/1",
+  "id": "G",
+  "application": "adg",
+  "title": "Six-group nested chain",
+  "summary": "Who reaches the payroll folder through nested groups.",
+  "kind": "investigation",
+  "native_kind": "scenario",
+  "canonical_scenario_id": null,
+  "entities": [
+    {
+      "resolution": "exact",
+      "canonical_id": "org_80AJVSFG78Z0",
+      "kind": "organization",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "adg@0.3.0"
+      }
+    },
+    {
+      "resolution": "unavailable_projection",
+      "reason": "ADG folders are app-owned",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "adg@0.3.0"
+      },
+      "app_local": {
+        "application": "adg",
+        "type": "folder",
+        "id": "\\\\GP-FS-01\\Finance\\Payroll"
+      }
+    }
+  ],
+  "start": [
+    {
+      "rel": "acl",
+      "method": "GET",
+      "path": "/api/v1/resources/{resource}/acl"
+    }
+  ]
+}

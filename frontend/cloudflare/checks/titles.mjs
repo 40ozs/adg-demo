@@ -23,6 +23,8 @@
  * window read (the same two paths overview.mjs shifts) so it ends at DATASET_NOW, and keeps its
  * length. Every other read passes through unchanged. Without API_URL and PROXY_PORT there is no
  * proxy, as against the hosted demo, and the journey needs changes in the real last 90 days.
+ * Since EBM PR-02 a demo page already ends its windows at the dataset C3 clock (DATASET_NOW by
+ * default), so the proxy moves them by nothing; it still counts them, so it must see them.
  */
 
 import http from "node:http";
@@ -57,7 +59,7 @@ if (PROXIED) {
     const to = Date.parse(url.searchParams.get("to"));
     // Moved by the request's own `to`, not this script's clock: the window ends at DATASET_NOW
     // whatever date the Next.js server thinks it is.
-    if (WINDOW_READS.has(url.pathname) && to > DATASET_NOW && !Number.isNaN(from)) {
+    if (WINDOW_READS.has(url.pathname) && to >= DATASET_NOW && !Number.isNaN(from)) {
       url.searchParams.set("from", new Date(from - (to - DATASET_NOW)).toISOString());
       url.searchParams.set("to", new Date(DATASET_NOW).toISOString());
       anchored++;

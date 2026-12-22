@@ -19,13 +19,13 @@
  },
  "source": {
   "repository": "40ozs/synthetic-enterprise",
-  "commit": "ce7c0c7d9fbc82c67e596dde95cf5e2432acf450",
-  "snapshot": "standard-baseline",
+  "commit": "f010f1a9863fa3e67b1b393f5020b609f85692aa",
+  "snapshot": "standard-baseline-2.2.0",
   "contract_version": "0.2.0",
-  "dataset": "synthetic-enterprise-world@2.1.0",
-  "projection": "adg@0.3.0",
-  "manifest_sha256": "689d4e62dc8f592703830783fd3f0e6519f2e531098c5e07d126080ba559273f",
-  "canonical_digest": "62248ff7658d5fb374811437279ed00114446a0748273eb5d204111b661c83f0",
+  "dataset": "synthetic-enterprise-world@2.2.0",
+  "projection": "adg@0.4.0",
+  "manifest_sha256": "36af2e7af22145cb8bdee737ed8833f9b2a2664a853c56a4e567872bdc0dd3f0",
+  "canonical_digest": "e9cfb2448f5b66be6a4feb3901906c200af7800db6871012d65fc59b8f305159",
   "options": {
    "exclude_org_unit_ids": [
     "ou_M970YB9ACZCZ",

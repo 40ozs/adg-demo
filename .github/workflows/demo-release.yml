@@ -29,3 +29,7 @@ jobs:
           python3 -m pip install --quiet -e ".[dev]"
           python3 -c "from app.demo.genesee_press import vendor; vendor.verify(); print('vendored projection verified')"
           python3 -m pytest -q -p no:cacheprovider tests/demo -m "not smoke"
+      - name: "Frontend dependencies carry no advisory in the committed record (offline; never npm audit)"
+        run: |
+          test -s frontend/package-lock.json
+          python3 demo-release/dep_audit.py --app adg --lock frontend/package-lock.json --advisories demo-release/dep-advisories.json

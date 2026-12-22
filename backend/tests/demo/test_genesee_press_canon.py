@@ -8,13 +8,16 @@ snapshot its lock pins.
 
 from __future__ import annotations
 
+import builtins
 import datetime as dt
+import io
 import itertools
 import json
 import re
 import shutil
 from collections import Counter
 from pathlib import Path
+from typing import Any, ClassVar
 
 import pytest
 
@@ -47,6 +50,8 @@ from app.demo.genesee_press.canon import (
     is_standard_name,
     legacy_key,
 )
+from app.demo.genesee_press.estate import FIRST_SCAN, SERVERS
+from app.demo.genesee_press.generations import GENERATIONS_BY_KEY, build_generations
 from app.demo.genesee_press.manifest import build_manifest, canon_digests
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -426,9 +431,9 @@ class TestTheSharedWorld:
         lock = vendor.lock()
         assert lock["repository"] == "40ozs/synthetic-enterprise"
         assert re.fullmatch(r"[0-9a-f]{40}", lock["commit"])
-        assert lock["projection"] == "adg@0.3.0"
+        assert lock["projection"] == "adg@0.4.0"
         assert lock["contract_version"] == "0.2.0"
-        assert lock["dataset"] == "synthetic-enterprise-world@2.1.0"  # SYNTH-CROSSAPP-01
+        assert lock["dataset"] == "synthetic-enterprise-world@2.2.0"  # B18, OQ-B01-12
         vendor.verify()
 
     def test_an_edited_projection_file_is_refused(
@@ -477,3 +482,291 @@ class TestTheSharedWorld:
         manifest = MANIFEST_PATH.read_text(encoding="utf-8")
         for legacy in ("NM-", "sg-share-", "sg-okta-", "nullmeridian", "Lumen", "NULLMERIDIAN"):
             assert legacy not in manifest, legacy
+
+
+# --- B15: shared synthetic-enterprise interoperability (plan §2 ADG steps 5-7) --------------
+
+#: The instant both SE's header and ADG's generation g3 record (design §6.1 item 2).
+SHARED_SCAN_AT = "2026-10-01T02:00:00Z"
+
+
+def _kind(canonical_id: str) -> str:
+    return canonical_id.split("_", 1)[0]
+
+
+class TestB15HeldSet:
+    """Design §3.2 (CD-B15-2): what ADG's loader keeps equals the held rule over the files."""
+
+    def test_what_adg_loads_is_the_held_rule(self, canon: Canon) -> None:
+        loaded = {
+            canon_module._ORGANIZATION["canonical_id"],
+            canon_module._DIRECTORY["canonical_id"],
+            *(person.canonical_id for person in canon.employees),
+            *(person.account_canonical_id for person in canon.employees),
+            *(group.canonical_id for group in canon.groups),
+            *(edge.canonical_id for edge in canon.nesting),
+            *(link.canonical_id for link in canon.links),
+            *(department.canonical_id for department in DEPARTMENTS),
+            *(team.canonical_id for department in DEPARTMENTS for team in department.teams),
+        }
+        host_id = {host["name"]: host["canonical_id"] for host in vendor.records("hosts.jsonl")}
+        loaded |= {host_id[server.name] for server in SERVERS}
+
+        # The index rule, written over the raw vendored records (design §3.2, ADG row).
+        [organization] = vendor.records("organization.jsonl")
+        [directory] = vendor.records("directory.jsonl")
+        catalogue = {g["canonical_id"] for g in vendor.records("groups.jsonl") if g["legacy_name"]}
+        units = vendor.records("org_units.jsonl")
+        departments = {u["canonical_id"] for u in units if u["unit_type"] == "department"}
+        rule = {organization["canonical_id"], directory["canonical_id"], *catalogue, *departments}
+        rule |= {u["canonical_id"] for u in units if u["parent_canonical_id"] in departments}
+        for person in vendor.records("employees.jsonl"):
+            rule |= {person["canonical_id"], person["account_canonical_id"]}
+        rule |= {
+            h["canonical_id"] for h in vendor.records("hosts.jsonl") if h["role"] == "file_server"
+        }
+        rule |= {
+            m["canonical_id"]
+            for m in vendor.records("memberships.jsonl")
+            if m["member_kind"] == "group"
+            and m["group_canonical_id"] in catalogue
+            and m["member_canonical_id"] in catalogue
+        }
+
+        # B18 (adg@0.4.0): every links.jsonl record is held as a rel_ record (both ends kept;
+        # the far end is referenced, not held, so it is not added to the set).
+        rule |= {link["canonical_id"] for link in vendor.records("links.jsonl")}
+
+        assert loaded == rule
+        assert len(rule) == 5390
+        assert Counter(_kind(i) for i in rule) == {
+            "per": 2440,
+            "acc": 2440,
+            "grp": 206,
+            "ou": 75,
+            "hst": 33,
+            "rel": 194,
+            "sys": 1,
+            "org": 1,
+        }
+
+    def test_the_pair_index_covers_only_held_records(self, canon: Canon) -> None:
+        pairs = canon_module.recorded_pairs()
+        paired = {cid for found in pairs.values() for _, cid in found}
+        accounts = {person.account_canonical_id for person in canon.employees}
+        groups = {group.canonical_id for group in canon.groups}
+        hosts = {
+            h["canonical_id"] for h in vendor.records("hosts.jsonl") if h["role"] == "file_server"
+        }
+        assert paired == accounts | groups | hosts
+        assert all(len(found) == 1 for found in pairs.values())  # 0 ambiguous pairs on 2.1.0
+        assert all(value for _, value in pairs)  # no null SID: the 303 sid-null groups are out
+        domain_controller = next(
+            h for h in vendor.records("hosts.jsonl") if h["role"] != "file_server"
+        )
+        assert ("host", domain_controller["name"]) not in pairs
+
+
+class TestB18Links:
+    """B18 (adg@0.4.0): ``links.jsonl`` is held as ``rel_`` records, far end referenced only."""
+
+    JOURNEY: ClassVar[dict[str, tuple[str, str, str, str]]] = {
+        "rel_82PHTQ2PNSD6": ("ownership", "per_5D61066400NP", "acc_QKTDGTPJ50NB", "account"),
+        "rel_3QQS4HDX0MK5": (
+            "access_assignment",
+            "acc_W0BMJ2RAXYAS",
+            "app_7GQ9216MQ7X2",
+            "application",
+        ),
+    }
+
+    @staticmethod
+    def _held(canon: Canon) -> set[str]:
+        return {
+            *(p.canonical_id for p in canon.employees),
+            *(p.account_canonical_id for p in canon.employees),
+            *(g.canonical_id for g in canon.groups),
+        }
+
+    def test_the_two_journey_links_are_held_with_both_ends(self, canon: Canon) -> None:
+        assert {
+            link.canonical_id: (link.kind, link.from_id, link.to_id, link.to_kind)
+            for link in canon.links
+        } == self.JOURNEY
+        held = self._held(canon)
+        assert all(link.from_id in held and link.to_id not in held for link in canon.links)
+
+    def test_the_far_end_is_referenced_never_held(self, canon: Canon) -> None:
+        pairs = canon_module.recorded_pairs()
+        paired = {cid for found in pairs.values() for _, cid in found}
+        far = {link.to_id for link in canon.links}
+        assert far and not far & paired
+        # No held projection record names a far end: only links.jsonl does.
+        for name in ("employees", "groups", "hosts", "memberships", "org_units"):
+            text = (vendor.projection_dir() / f"{name}.jsonl").read_text(encoding="utf-8")
+            assert not any(end in text for end in far), name
+
+    @pytest.mark.parametrize(
+        ("change", "message"),
+        [
+            ({"to_canonical_id": "acc_W0BMJ2RAXYAS"}, "to end not"),  # far end is held
+            ({"from_canonical_id": "acc_QKTDGTPJ50NB"}, "from end must be held"),  # not held
+            ({"canonical_id": "grp_AAAAAAAAAAAA"}, "from end must be held"),  # not a rel_
+        ],
+    )
+    def test_a_link_that_breaks_the_rule_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, str], message: str
+    ) -> None:
+        real = vendor.records
+
+        def records(name: str) -> tuple[dict[str, Any], ...]:
+            rows = real(name)
+            if name == "links.jsonl":
+                return ({**rows[0], **change}, *rows[1:])
+            return rows
+
+        monkeypatch.setattr(vendor, "records", records)
+        with pytest.raises(vendor.VendorError, match=message):
+            build_canon.__wrapped__()
+
+
+class TestB15Clock:
+    """Design §6.1 item 2 (CD-B15-12): the scan instants SE's header and ADG both model."""
+
+    @staticmethod
+    def _observed() -> list[tuple[str, str, str, str]]:
+        names = {host["canonical_id"]: host["name"] for host in vendor.records("hosts.jsonl")}
+        return sorted(
+            (item["at"], names[host], item["behaviour"], item["reason"])
+            for item in vendor.header()["observations"]
+            if item["scenario"] == "gp-adg-scan-history"
+            for host in item["scope"]
+        )
+
+    def test_the_two_shared_observations_are_generation_g3(self) -> None:
+        shared = [row for row in self._observed() if row[0] == SHARED_SCAN_AT]
+        assert shared == [
+            (SHARED_SCAN_AT, "GP-FS-03", "failed", "host_unreachable"),
+            (SHARED_SCAN_AT, "GP-MIG-FS01", "partial", "access_denied on a restricted folder"),
+        ]
+        g3 = GENERATIONS_BY_KEY["g3"]
+        assert g3.started_at == dt.datetime.fromisoformat(SHARED_SCAN_AT)
+        transcripts = next(
+            runs for generation, runs in build_generations() if generation.key == "g3"
+        )
+        incomplete = {
+            run.collector_host: (run.status, {error["code"] for error in run.completion["errors"]})
+            for run in transcripts
+            if run.collector == "ntfs" and run.status != "succeeded"
+        }
+        # Exactly the hosts SE observes at that instant, with the same outcome and reason.
+        assert incomplete == {
+            "GP-FS-03": ("failed", {"host_unreachable"}),
+            "GP-MIG-FS01": ("partial", {"access_denied"}),
+        }
+
+    def test_the_g1_difference_is_pinned_as_the_t8_limitation(self) -> None:
+        """SE observes GP-SEC-FS01 failing on 09-02; ADG's g1 models it on 09-03. No date moves
+        (D-30 R9): a change on either side fails here and is noticed."""
+        [early] = [row for row in self._observed() if row[0] != SHARED_SCAN_AT]
+        assert early == ("2026-09-02T02:00:00Z", "GP-SEC-FS01", "failed", "access_denied")
+        g1 = GENERATIONS_BY_KEY["g1"]
+        assert set(g1.ntfs_failed) == {"GP-SEC-FS01"}
+        assert g1.ntfs_failed["GP-SEC-FS01"].code == "access_denied"
+        assert FIRST_SCAN == g1.day == dt.date(2026, 9, 3)
+        assert g1.started_at - dt.datetime.fromisoformat(early[0]) == dt.timedelta(days=1)
+
+
+class TestB15Lock:
+    """Design §8 (CD-B15-11): the in-app lock assertions."""
+
+    def test_commit_holds_the_bytes_and_manifest_source_commit_is_the_generator(self) -> None:
+        lock = vendor.lock()
+        assert lock["commit"] == "f010f1a9863fa3e67b1b393f5020b609f85692aa"  # SE integration
+        assert lock["manifest_source_commit"] == vendor.manifest()["source"]["commit"]
+        assert lock["manifest_source_commit"] == "0042aa477bd43189eb9aed3fecbf7b695571399b"
+        assert lock["commit"] != lock["manifest_source_commit"]
+
+    @pytest.mark.parametrize(
+        ("field", "value", "message"),
+        [
+            ("commit", "E279D384E0B3D2A63C1BAC816760B01CB1564049", "40 lowercase hex"),
+            ("commit", "e279d38", "40 lowercase hex"),
+            ("commit", None, "40 lowercase hex"),
+            ("manifest_source_commit", "e279d384e0b3d2a63c1bac816760b01cb1564049", "source.commit"),
+            ("manifest_source_commit", None, "source.commit"),
+        ],
+    )
+    def test_a_wrong_lock_is_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        field: str,
+        value: str | None,
+        message: str,
+    ) -> None:
+        copy = tmp_path / "synthetic-enterprise"
+        shutil.copytree(vendor.VENDOR_DIR, copy)
+        lock_path = copy / "SYNTHETIC_ENTERPRISE.lock"
+        document = json.loads(lock_path.read_text(encoding="utf-8"))
+        if value is None:
+            del document[field]
+        else:
+            document[field] = value
+        lock_path.write_text(json.dumps(document), encoding="utf-8")
+        monkeypatch.setattr(vendor, "VENDOR_DIR", copy)
+        monkeypatch.setattr(vendor, "LOCK_PATH", lock_path)
+        for cached in (vendor.lock, vendor.verify, vendor.records):
+            cached.cache_clear()
+        try:
+            with pytest.raises(vendor.VendorError, match=message):
+                vendor.verify()
+        finally:
+            for cached in (vendor.lock, vendor.verify, vendor.records):
+                cached.cache_clear()
+
+    def test_the_vendor_script_writes_the_committed_lock_with_lf_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review F5: re-running the script over the same snapshot reproduces the committed lock
+        byte for byte, LF only, on every platform."""
+        import importlib.util
+
+        path = REPOSITORY / "scripts" / "vendor-synthetic-enterprise.py"
+        spec = importlib.util.spec_from_file_location("vendor_script", path)
+        assert spec is not None and spec.loader is not None
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        lock = vendor.lock()
+        source = tmp_path / "synthetic-enterprise"
+        shutil.copytree(vendor.snapshot_dir(), source / "snapshots" / lock["snapshot"])
+        # A clean checkout at the pinned commit, without running git.
+        answers = {"status": "", "rev-parse": lock["commit"]}
+        monkeypatch.setattr(script, "_git", lambda _source, command, *_: answers[command])
+        monkeypatch.setattr(script, "VENDOR_DIR", tmp_path / "out")
+        # Review cda594e-1: a text write that leaves the newline to the platform writes CRLF on
+        # Windows but LF on Linux, so give it Windows' default here and the test fails anywhere.
+        real_open = io.open
+
+        def crlf_by_default(
+            file: Any,
+            mode: str = "r",
+            buffering: int = -1,
+            encoding: str | None = None,
+            errors: str | None = None,
+            newline: str | None = None,
+            closefd: bool = True,
+            opener: Any = None,
+        ) -> Any:
+            if newline is None and "b" not in mode and any(flag in mode for flag in "wax+"):
+                newline = "\r\n"
+            return real_open(file, mode, buffering, encoding, errors, newline, closefd, opener)
+
+        monkeypatch.setattr(io, "open", crlf_by_default)  # pathlib's write_text and open
+        monkeypatch.setattr(builtins, "open", crlf_by_default)
+
+        script.vendor(source, lock["snapshot"])
+
+        written = (tmp_path / "out" / "SYNTHETIC_ENTERPRISE.lock").read_bytes()
+        assert b"\r" not in written
+        assert written == vendor.LOCK_PATH.read_bytes()

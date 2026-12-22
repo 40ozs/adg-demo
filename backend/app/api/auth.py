@@ -5,10 +5,10 @@ development only — how to become somebody.
 before it can. It exposes only what a public client already needs to start an OIDC
 authorization-code flow (issuer, client id, endpoints, scopes), never a secret.
 
-``/auth/dev/login`` is **not registered at all** outside development mode. Not registered,
-rather than registered and refusing: a route that returns 403 still says "this deployment
-knows how to issue its own tokens", and the OpenAPI document of a production deployment
-should contain no such thing.
+``/auth/dev/login`` and ``/auth/dev/logout`` are **not registered at all** outside
+development mode. Not registered, rather than registered and refusing: a route that returns
+403 still says "this deployment knows how to issue its own tokens", and the OpenAPI document
+of a production deployment should contain no such thing.
 """
 
 from __future__ import annotations
@@ -20,9 +20,11 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from app.auth.client_identity import client_key
 from app.auth.dependencies import CurrentPrincipal
 from app.auth.dev_users import DevelopmentUser
 from app.auth.principal import AuthenticatedPrincipal
+from app.auth.revocations import revoke_development_token
 from app.auth.roles import RESERVED_ROLES, Capability, Role, capabilities_for
 from app.auth.tokens import issue_development_token
 from app.config import Settings
@@ -65,6 +67,13 @@ class AuthConfigResponse(BaseModel):
     development_accounts: list[str] = Field(
         default_factory=list,
         description="Selectable account names, in development mode only. Empty otherwise.",
+    )
+    visitor_account: str | None = Field(
+        default=None,
+        description=(
+            "The account a one-click 'Explore the demo' signs in as, on a public demo release "
+            "(LIVE_READ_ONLY) only. Null everywhere else."
+        ),
     )
     roles: list[RoleDescription]
 
@@ -115,6 +124,10 @@ class DevelopmentLoginResponse(BaseModel):
     )
 
 
+class DevelopmentLogoutResponse(BaseModel):
+    signed_out: Literal[True] = True
+
+
 @base_router.get(
     "/config",
     response_model=AuthConfigResponse,
@@ -135,6 +148,7 @@ async def auth_config(request: Request) -> AuthConfigResponse:
         development_accounts=(
             [user.username for user in settings.development_users] if development else []
         ),
+        visitor_account=settings.visitor_account,
         roles=[
             RoleDescription(
                 role=role.value,
@@ -184,6 +198,7 @@ async def development_login(
         display_name=user.display_name,
         email=user.email,
         lifetime=lifetime,
+        client_key=(ck := client_key(request.headers, settings)),
     )
     logger.warning(
         "auth.development_login",
@@ -191,6 +206,8 @@ async def development_login(
             "request_id": getattr(request.state, "request_id", None),
             "subject": f"dev:{user.username}",
             "roles": sorted(role.value for role in user.roles),
+            # Whether revocations of this token are partitioned (B12F); never the address.
+            "client_partitioned": ck is not None,
         },
     )
     return DevelopmentLoginResponse(
@@ -200,10 +217,38 @@ async def development_login(
     )
 
 
+async def development_logout(
+    request: Request, principal: CurrentPrincipal
+) -> DevelopmentLogoutResponse:
+    """End the presented development token on the server (B12, coordinator exception E24).
+
+    Registered only when ``ADG_AUTH_MODE=development``, beside the login route. The token is
+    refused on every route from now on, including a second call here (401), and stays
+    refused across a restart until it would have expired anyway.
+    """
+    claims = request.state.token_claims
+    await revoke_development_token(
+        request.app.state.database,
+        request.app.state.token_verifier.revocations,
+        jti=str(claims["jti"]),
+        expires=int(claims["exp"]),
+        iat=int(claims["iat"]),
+        client=claims.get("ck"),
+    )
+    logger.warning(
+        "auth.development_logout",
+        extra={
+            "request_id": getattr(request.state, "request_id", None),
+            "subject": principal.subject,
+        },
+    )
+    return DevelopmentLogoutResponse()
+
+
 def build_auth_router(settings: Settings) -> APIRouter:
     """The auth routes this deployment should have.
 
-    The development login route exists only in development mode, so a production
+    The development login and logout routes exist only in development mode, so a production
     deployment's OpenAPI document cannot advertise a way to mint identities.
     """
     router = APIRouter()
@@ -218,6 +263,15 @@ def build_auth_router(settings: Settings) -> APIRouter:
             summary="DEVELOPMENT ONLY: sign in as a configured account without a credential",
             tags=["auth"],
             responses={404: {"description": "No such development account."}},
+        )
+        router.add_api_route(
+            "/auth/dev/logout",
+            development_logout,
+            methods=["POST"],
+            response_model=DevelopmentLogoutResponse,
+            status_code=status.HTTP_200_OK,
+            summary="DEVELOPMENT ONLY: end the presented development token on the server",
+            tags=["auth"],
         )
     return router
 

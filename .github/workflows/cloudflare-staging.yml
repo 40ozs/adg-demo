@@ -19,7 +19,8 @@
 # service; this workflow holds the database URL only to bootstrap and verify, and the origin
 # key only to give it to the Worker.
 #   secrets:   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, ADG_DATABASE_URL, ADG_ORIGIN_KEY,
-#              RENDER_API_KEY
+#              RENDER_API_KEY; optional ADG_MIGRATION_DATABASE_URL (the schema owner, when the
+#              service connects as the app role; database/roles/adg-app-role.sql)
 #   variables: ADG_STAGING_URL, ADG_RENDER_ORIGIN, RENDER_SERVICE_ID
 name: Free staging (ADG demo)
 
@@ -66,6 +67,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ADG_DATABASE_URL: ${{ secrets.ADG_DATABASE_URL }}
+          ADG_MIGRATION_DATABASE_URL: ${{ secrets.ADG_MIGRATION_DATABASE_URL }}
           ADG_ORIGIN_KEY: ${{ secrets.ADG_ORIGIN_KEY }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           ADG_STAGING_URL: ${{ vars.ADG_STAGING_URL }}
@@ -99,6 +101,11 @@ jobs:
           name = urlsplit(url).path.lstrip("/").casefold()
           if not re.search(r"(?:^|[^a-z0-9])demo(?:[^a-z0-9]|$)", name):
               sys.exit("::error::ADG_DATABASE_URL must name a dedicated demo database (e.g. adg_demo)")
+          migrator = urlsplit(os.environ.get("ADG_MIGRATION_DATABASE_URL", ""))
+          if migrator.scheme:
+              same = lambda u: (u.hostname, u.port, u.path)
+              if same(migrator) != same(urlsplit(url)):
+                  sys.exit("::error::ADG_MIGRATION_DATABASE_URL must name the same database as ADG_DATABASE_URL")
           print("database name: demo-scoped")
           EOF
       - name: A database reset was asked for deliberately
@@ -164,11 +171,39 @@ jobs:
             status.json
             gp-fingerprint.json
 
+  migrate:
+    name: Migrate demo database (alembic upgrade heads, non-destructive)
+    needs: [preflight, gates, bootstrap]
+    # Every deploy: /health/ready answers 503 unless the database is at the revision this
+    # commit expects (C11), so the schema moves before the new API goes live and before the
+    # readiness smoke check. Schema only: it never empties, resets or reseeds anything; it is
+    # separate from the bootstrap reset, after which it is a no-op.
+    if: ${{ always() && needs.preflight.result == 'success' && needs.gates.result == 'success' && needs.bootstrap.result != 'failure' && needs.bootstrap.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    environment: cloudflare-staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the API image of this commit
+        run: docker build -f docker/Dockerfile.backend -t "adg-api:${GITHUB_SHA}" .
+      - name: alembic upgrade heads (through the migrator URL when one is set)
+        env:
+          ADG_DATABASE_URL: ${{ secrets.ADG_DATABASE_URL }}
+          ADG_MIGRATION_DATABASE_URL: ${{ secrets.ADG_MIGRATION_DATABASE_URL }}
+        run: |
+          # database/migrations/env.py migrates through ADG_MIGRATION_DATABASE_URL, or
+          # ADG_DATABASE_URL when it is empty.
+          migrate() {
+            docker run --rm -e ADG_RUNTIME_MODE=demo -e ADG_DEMO_DATASET=genesee-press-v1 -e ADG_DATABASE_URL -e ADG_MIGRATION_DATABASE_URL -e ADG_LOG_LEVEL=WARNING "adg-api:${GITHUB_SHA}" python -m alembic "$@"
+          }
+          migrate upgrade heads
+          echo "- schema revision: \`$(migrate current 2>/dev/null | tail -1)\`" >> "$GITHUB_STEP_SUMMARY"
+
   deploy-origin:
     name: "Deploy origin (Render: Next.js + API)"
-    needs: [preflight, gates, bootstrap]
-    # Runs after a bootstrap, or without one when none was asked for.
-    if: ${{ always() && needs.preflight.result == 'success' && needs.gates.result == 'success' && needs.bootstrap.result != 'failure' && needs.bootstrap.result != 'cancelled' }}
+    needs: [preflight, gates, bootstrap, migrate]
+    # Runs after a bootstrap, or without one when none was asked for, and only once the
+    # schema is at this commit's revision.
+    if: ${{ always() && needs.preflight.result == 'success' && needs.gates.result == 'success' && needs.bootstrap.result != 'failure' && needs.bootstrap.result != 'cancelled' && needs.migrate.result == 'success' }}
     runs-on: ubuntu-latest
     environment: cloudflare-staging
     steps:

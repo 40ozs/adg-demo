@@ -49,8 +49,11 @@ export function RiskTotalsReading({ summary }: { summary: RiskSummaryResponse })
   const held = (summary.interpretation?.held ?? []).filter((item) => item.evidence !== "current");
   const banner = notice.tone === "warning" ? "banner-warning" : "banner-info";
   return (
-    <div className={`banner ${banner}`} role="status" id="risk-reading">
-      <h2>{notice.headline}</h2>
+    <details className={`banner banner-compact ${banner}`} role="status" id="risk-reading">
+      <summary>
+        <h2>{notice.headline}</h2>
+        <span className="muted"> — why, and what this means</span>
+      </summary>
       <p>{notice.explanation}</p>
       {held.length > 0 && (
         <>
@@ -74,7 +77,7 @@ export function RiskTotalsReading({ summary }: { summary: RiskSummaryResponse })
           have found is not here.
         </p>
       )}
-    </div>
+    </details>
   );
 }
 

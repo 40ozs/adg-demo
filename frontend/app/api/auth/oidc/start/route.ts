@@ -13,6 +13,7 @@
 import { NextResponse } from "next/server";
 
 import { fetchAuthConfig } from "@/lib/api/adg";
+import { REQUEST_ID_HEADER, refusal, requestIdFor } from "@/lib/api/relay";
 import {
   OIDC_STATE_COOKIE,
   OIDC_VERIFIER_COOKIE,
@@ -23,35 +24,38 @@ import { resolveRedirectUri, secureCookiesEnabled } from "@/lib/config";
 /** Five minutes is longer than any honest sign-in and shorter than any useful replay. */
 const HANDSHAKE_SECONDS = 300;
 
-export async function GET(): Promise<NextResponse> {
+export async function GET(incoming: Request): Promise<NextResponse> {
+  const requestId = requestIdFor(incoming);
   const config = await fetchAuthConfig();
   if (!config.ok) {
-    return NextResponse.json(
-      { error: `Could not read the authentication configuration: ${config.failure.message}` },
-      { status: 502 },
+    // Review n4: a client timeout is 504 here as everywhere else in this tier.
+    const timedOut = config.failure.kind === "timeout";
+    return refusal(
+      timedOut ? 504 : 502,
+      timedOut ? "upstream_timeout" : "upstream_unreachable",
+      `Could not read the authentication configuration: ${config.failure.message}`,
+      requestId,
     );
   }
 
   if (config.data.mode !== "oidc") {
-    return NextResponse.json(
-      {
-        error:
-          "This deployment uses development authentication. Sign in at /login; there is no " +
-          "identity provider to redirect to.",
-      },
-      { status: 409 },
+    return refusal(
+      409,
+      "conflict",
+      "This deployment uses development authentication. Sign in at /login; there is no " +
+        "identity provider to redirect to.",
+      requestId,
     );
   }
 
   const { authorization_endpoint: endpoint, client_id: clientId } = config.data;
   if (!endpoint || !clientId) {
-    return NextResponse.json(
-      {
-        error:
-          "The API is in OIDC mode but publishes no authorization endpoint or client id. " +
-          "Set ADG_OIDC_AUTHORIZATION_ENDPOINT and ADG_OIDC_CLIENT_ID on the API.",
-      },
-      { status: 500 },
+    return refusal(
+      500,
+      "internal_error",
+      "The API is in OIDC mode but publishes no authorization endpoint or client id. " +
+        "Set ADG_OIDC_AUTHORIZATION_ENDPOINT and ADG_OIDC_CLIENT_ID on the API.",
+      requestId,
     );
   }
 
@@ -64,6 +68,8 @@ export async function GET(): Promise<NextResponse> {
   });
 
   const response = NextResponse.redirect(request.url);
+  // B19 (D-29): the redirect carries this request's id, like every other answer here (C6).
+  response.headers.set(REQUEST_ID_HEADER, requestId);
   const options = {
     httpOnly: true,
     sameSite: "lax",

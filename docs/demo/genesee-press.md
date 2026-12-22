@@ -428,7 +428,7 @@ accounts that kept a team group produce most of the 1,921. The reset report
 ## 8. Where the directory comes from
 
 The people, accounts, groups, memberships, servers, org units and organization facts are the
-`adg` projection (`adg@0.3.0`) of one snapshot of the shared synthetic world,
+`adg` projection (`adg@0.4.0`, dataset 2.2.0) of one snapshot of the shared synthetic world,
 `40ozs/synthetic-enterprise`, copied into `backend/vendor/synthetic-enterprise/` and pinned by
 `SYNTHETIC_ENTERPRISE.lock` (repository, commit, snapshot, contract, dataset, projection,
 manifest SHA-256). `app.demo.genesee_press.vendor` checks the lock, the manifest digest and every
@@ -438,7 +438,7 @@ To move to a newer snapshot: check out the commit in a local clone, run
 the tests show what changed.
 
 **ADG's demo estate is ADG's directory catalogue.** The canonical directory holds 509 groups
-(dataset 2.1.0): the 206 ADG's file estate was designed around (those whose projection record
+(dataset 2.1.0 and 2.2.0: 2.2.0 adds two cross-scope relationships and no group): the 206 ADG's file estate was designed around (those whose projection record
 carries an ADG `legacy_name`) and 303 more from the catalogue the world was reconciled with.
 SYNTH-CROSSAPP-01 merged OGWA's 12 case-only duplicates of ADG team groups (`eng-platform` /
 `ENG-Platform`, ...) into ADG's groups, so the directory went from 521 to 509 groups and the

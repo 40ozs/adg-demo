@@ -11,51 +11,65 @@
  * forwarded as a 403 with its own message, because that message names the capability the
  * account is missing.
  *
+ * Errors (B17, C5/C6): the API's own envelope is passed through byte for byte with its status
+ * and its `X-Request-ID`; the inbound id, when valid, is forwarded so both ends log one id;
+ * a failure that starts here (an unproxied path, no session, an API that timed out or never
+ * answered) is an envelope with an id of its own. Repeated query values survive
+ * (`?severity=high&severity=critical`), because they are how the API spells "any of".
+ *
  * Only GET is proxied. Every write in ADG today is collector ingestion, which authenticates
  * with a collector key from a Windows host and has no business coming through a browser
  * session; forwarding POST here would make the browser a route into ingestion that the
  * threat model does not include.
  */
 
-import { NextResponse } from "next/server";
+import type { NextResponse } from "next/server";
 
 import { apiRequest } from "@/lib/api/client";
 import { proxyTarget } from "@/lib/api/proxy";
+import { REQUEST_ID_HEADER, refusal, relayData, relayFailure, requestIdFor } from "@/lib/api/relay";
 import { currentSession } from "@/lib/auth/current";
 
 export async function GET(
   request: Request,
   context: { params: Promise<{ path: string[] }> },
 ): Promise<NextResponse> {
+  const requestId = requestIdFor(request);
   const { path } = await context.params;
   const joined = proxyTarget(path);
 
   if (joined === null) {
-    return NextResponse.json(
-      { detail: `This application does not proxy /${path.join("/")}.` },
-      { status: 404 },
+    return refusal(
+      404,
+      "not_found",
+      `This application does not proxy /${path.join("/")}.`,
+      requestId,
     );
   }
 
   const session = await currentSession();
   if (session === null) {
-    return NextResponse.json(
-      { detail: "Your session has ended. Sign in again to continue." },
-      { status: 401 },
+    return refusal(
+      401,
+      "unauthenticated",
+      "Your session has ended. Sign in again to continue.",
+      requestId,
     );
   }
 
-  const query = Object.fromEntries(new URL(request.url).searchParams.entries());
+  const search = new URL(request.url).searchParams;
+  const query: Record<string, readonly string[]> = {};
+  for (const key of new Set(search.keys())) {
+    query[key] = search.getAll(key);
+  }
   const result = await apiRequest<unknown>(`/${joined}`, {
     token: session.accessToken,
     query,
+    headers: { [REQUEST_ID_HEADER]: requestId },
   });
 
   if (result.ok) {
-    return NextResponse.json(result.data);
+    return relayData(result.data, requestId, { upstreamId: result.requestId });
   }
-  return NextResponse.json(
-    { detail: result.failure.detail ?? result.failure.message },
-    { status: result.failure.status ?? 502 },
-  );
+  return relayFailure(result.failure, requestId);
 }

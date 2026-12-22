@@ -17,6 +17,8 @@ WORKDIR /app/frontend
 ENV NEXT_TELEMETRY_DISABLED=1 \
     ADG_NEXT_OUTPUT=standalone
 COPY frontend/package.json frontend/package-lock.json ./
+# enterprise-ui is a file: dependency (vendor/enterprise-ui/*.tgz), so npm ci needs it present.
+COPY frontend/vendor ./vendor
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 # Render passes the deployed commit; with it, this build and the Worker's static files share a
@@ -37,12 +39,21 @@ ENV PYTHONUNBUFFERED=1 \
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
-# The API exactly as Dockerfile.backend installs it: dependencies from backend/pyproject.toml.
-COPY backend /app/backend
+# The API exactly as Dockerfile.backend installs it: the hash-checked runtime export of
+# backend/uv.lock, wheels only, and no installed copy of the application.
+COPY docker/backend-requirements.lock.txt /app/requirements.lock.txt
+RUN python -m pip install --require-hashes --no-deps --only-binary :all: -r /app/requirements.lock.txt
+# An exported demo release (the adg-demo repository) has the exporter's demo-release.json at its
+# root: it ships in the image with the code it describes, as /app/backend/demo-release.json
+# (ADG_DEMO_RELEASE_RECORD). The canonical repository has none; the pattern then matches nothing.
+COPY backend demo-release.jso[n] /app/backend/
 COPY database /app/database
-RUN python -m pip install --upgrade pip && python -m pip install /app/backend
-# The service runs from /app/backend, so it imports this source tree, not the installed copy.
-# Compile it now: PYTHONDONTWRITEBYTECODE stops the service writing bytecode, so it would
+# With a record, stamp the build (C4): the canonical commit the record names, and the adg-demo
+# commit Render passes. The API refuses to start under the record without this. No record: no stamp.
+ARG RENDER_GIT_COMMIT=""
+RUN cd /app/backend && if [ -f demo-release.json ]; then \
+      python -m app.build_info "$(python -c 'import json; print(json.load(open("demo-release.json"))["application_upstream_sha"])')" $RENDER_GIT_COMMIT; fi
+# The service runs from /app/backend, so it imports this source tree. Compile it now: PYTHONDONTWRITEBYTECODE stops the service writing bytecode, so it would
 # otherwise compile every module again on each cold start, on a 0.1-CPU instance.
 RUN python -m compileall -q /app/backend/app
 

@@ -22,6 +22,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
 from app.api.deps import PRINTABLE_IDENTIFIER, Session, TraversalBounds
+from app.api.ebm_explanations import ListCoverageField, list_coverage
 from app.api.pagination import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -32,6 +33,7 @@ from app.api.pagination import (
     encode_offset_cursor,
     normalize_limit,
 )
+from app.auth.dependencies import CurrentPrincipal
 from app.domain import GraphCycle, MembershipPath, PrincipalKind, Sid, TraversalLimits
 from app.repositories import (
     AliasRecord,
@@ -218,6 +220,7 @@ class PrincipalListResponse(BaseModel):
     )
     items: list[ListedPrincipalView]
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 class MembershipPathView(BaseModel):
@@ -231,6 +234,7 @@ class DirectMembersResponse(BaseModel):
     group: PrincipalSummary
     items: list[DirectMemberView]
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 class DirectGroupsResponse(BaseModel):
@@ -277,9 +281,11 @@ class MembershipPathsResponse(BaseModel):
     "/principals",
     response_model=PrincipalListResponse,
     summary="The users or the groups ADG has observed, searchable by SID or name prefix",
+    responses={422: {"description": "The search term cannot be used; the message says why."}},
 )
 async def list_principals(
     session: Session,
+    caller: CurrentPrincipal,
     kind: Annotated[
         Literal["users", "groups"],
         Query(
@@ -310,12 +316,19 @@ async def list_principals(
     kinds = _DIRECTORY_KINDS[kind]
     if exclude_local:
         kinds = tuple(k for k in kinds if k is not PrincipalKind.LOCAL_GROUP)
-    term = q.strip() if q and q.strip() else None
+    term = None if q is None else q.strip()
+    if term == "":
+        # An absent q lists everything; a present blank one is refused, as /search refuses.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A search term needs at least 1 character. Leave q out to list everything.",
+        )
     page_size = normalize_limit(limit)
     page = await repository.list_principals(
         kinds, term=term, limit=page_size, after=decode_keyset_cursor(cursor)
     )
     return PrincipalListResponse(
+        coverage=await list_coverage(session, caller),
         kind=kind,
         query=term,
         items=[_listed_view(item) for item in page.items],
@@ -361,6 +374,7 @@ async def get_principal(
 async def group_members(
     identifier: IdentifierPath,
     session: Session,
+    caller: CurrentPrincipal,
     host: HostQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
@@ -370,6 +384,7 @@ async def group_members(
     page_size = normalize_limit(limit)
     page = await repository.direct_members(key, limit=page_size, after=decode_keyset_cursor(cursor))
     return DirectMembersResponse(
+        coverage=await list_coverage(session, caller),
         group=principal_summary(key, record),
         items=[_direct_view(item) for item in page.items],
         page=PageInfo(

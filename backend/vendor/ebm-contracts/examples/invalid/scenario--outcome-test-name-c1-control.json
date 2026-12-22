@@ -1,0 +1,156 @@
+{
+  "contract": "ebm.scenario/1",
+  "id": "csw-guide-evidence-export",
+  "application": "csw",
+  "title": "Evidence export inspection",
+  "summary": "Inspect a pregenerated evidence export and its digest.",
+  "kind": "walkthrough",
+  "native_kind": "guide",
+  "canonical_scenario_id": null,
+  "entities": [
+    {
+      "resolution": "exact",
+      "canonical_id": "org_80AJVSFG78Z0",
+      "kind": "organization",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "csw@0.3.0"
+      }
+    },
+    {
+      "resolution": "unavailable_projection",
+      "reason": "CSW exports are app-owned",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "csw@0.3.0"
+      },
+      "app_local": {
+        "application": "csw",
+        "type": "evidence_export",
+        "id": "0b9d6f0e-6a53-4d1e-9a0e-3c7f1f6f2a11"
+      }
+    }
+  ],
+  "start": [
+    {
+      "rel": "exports",
+      "method": "GET",
+      "path": "/api/v1/evidence-exports"
+    }
+  ],
+  "guide": {
+    "objective": "Show what an evidence export contains and how its content digest is stated.",
+    "personas": [
+      "demo-auditor",
+      "demo-inventory-admin"
+    ],
+    "estimated_minutes": 6,
+    "starting_context": {
+      "persona": "demo-auditor",
+      "snapshot": null,
+      "ui_path": null,
+      "preconditions": []
+    },
+    "investigation_steps": [
+      {
+        "n": 1,
+        "title": "The export list",
+        "instruction": "Look at the export list.",
+        "persona": null,
+        "ui_path": null,
+        "mutates": false,
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/evidence-exports",
+          "query": {}
+        },
+        "outcomes": [],
+        "evidence": []
+      },
+      {
+        "n": 2,
+        "title": "One export",
+        "instruction": "Look at one export.",
+        "persona": null,
+        "ui_path": null,
+        "mutates": false,
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/evidence-exports/0b9d6f0e-6a53-4d1e-9a0e-3c7f1f6f2a11",
+          "query": {}
+        },
+        "outcomes": [
+          "digest-stated"
+        ],
+        "evidence": [
+          "export"
+        ]
+      }
+    ],
+    "expected_outcomes": [
+      {
+        "id": "digest-stated",
+        "statement": "The export states its content SHA-256, equal to the manifest's.",
+        "asserted_by": [
+          "frontend/tests/ux.hosted.ts::hosted demo 31m"
+        ]
+      }
+    ],
+    "required_capabilities": [
+      {
+        "method": "GET",
+        "path": "/api/v1/evidence-exports",
+        "c2_capability": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/evidence-exports/{evidence_export_id}",
+        "c2_capability": "evidence-export"
+      }
+    ],
+    "evidence_links": [
+      {
+        "rel": "export",
+        "kind": "export",
+        "method": "GET",
+        "path": "/api/v1/evidence-exports/0b9d6f0e-6a53-4d1e-9a0e-3c7f1f6f2a11",
+        "ref": {
+          "application": "csw",
+          "kind": "export",
+          "native_kind": "evidence_export",
+          "id": "0b9d6f0e-6a53-4d1e-9a0e-3c7f1f6f2a11",
+          "path": "/api/v1/evidence-exports/0b9d6f0e-6a53-4d1e-9a0e-3c7f1f6f2a11",
+          "sha256": null,
+          "observed_at": null,
+          "knowledge": {
+            "state": "known",
+            "native_state": "known"
+          },
+          "coverage": null,
+          "provenance": null
+        }
+      }
+    ],
+    "limitations": [
+      {
+        "code": "creation_disabled",
+        "text": "Creating an export is disabled in the hosted demo."
+      }
+    ],
+    "dataset_requirements": {
+      "dataset": "synthetic-enterprise-world@2.1.0",
+      "contract_version": "0.2.0",
+      "projection": "csw@0.3.0",
+      "snapshots": [
+        "standard-baseline"
+      ],
+      "se_scenario_keys": []
+    },
+    "presentation": {
+      "source": "captured",
+      "capture_source_revision": "b4a5061000000000000000000000000000000000"
+    }
+  }
+}

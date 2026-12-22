@@ -1,6 +1,8 @@
 import type { JSX } from "react";
 import Link from "next/link";
 
+import { Badge, type BadgeTone } from "enterprise-ui";
+
 import type {
   FindingDetailView,
   FindingSummaryView,
@@ -41,10 +43,18 @@ import { SortableTable } from "@/components/SortableTable";
  *   many resolved ones it is not showing.
  */
 
+/** `severityTone`'s three tones, onto enterprise-ui's `Badge` -- still three, not five: a
+ * badge is a glance, not a scale (`lib/risks.ts`). */
+const BADGE_TONE: Record<"bad" | "warn" | "ok", BadgeTone> = {
+  bad: "danger",
+  warn: "warning",
+  ok: "success",
+};
+
 export function SeverityBadge({ severity }: { severity: string }): JSX.Element {
   return (
-    <span className={`badge status-${severityTone(severity)}`} title={`Severity: ${severity}`}>
-      {severity}
+    <span title={`Severity: ${severity}`}>
+      <Badge tone={BADGE_TONE[severityTone(severity)]}>{severity}</Badge>
     </span>
   );
 }
@@ -55,8 +65,11 @@ export function CoverageBanner({ coverage }: { coverage: RiskCoverageView }): JS
   const banner =
     notice.tone === "warning" ? "banner-warning" : notice.tone === "ok" ? "banner-info" : "banner-info";
   return (
-    <div className={`banner ${banner}`} role="status">
-      <h2>{notice.headline}</h2>
+    <details className={`banner banner-compact ${banner}`} role="status">
+      <summary>
+        <h2>{notice.headline}</h2>
+        <span className="muted"> — why, and what this means</span>
+      </summary>
       <p>{notice.explanation}</p>
       {coverage.rules_skipped.length > 0 && (
         <p>
@@ -64,7 +77,7 @@ export function CoverageBanner({ coverage }: { coverage: RiskCoverageView }): JS
           have found is not here.
         </p>
       )}
-    </div>
+    </details>
   );
 }
 
@@ -93,13 +106,13 @@ export function RiskSummaryStrip({
   const configured = configurationNotice(configuration);
   const tallies = ruleTallies(ruleCounts, rules);
   return (
-    <section className="card" aria-label="Summary">
-      <h2>Findings</h2>
+    <section className="summary-strip" aria-label="Summary">
+      <h2 className="visually-hidden">Findings</h2>
       {/* role="list": Safari drops list semantics from a list with list-style: none. */}
       <ul className="filter-strip" role="list" aria-label="Severity counts">
         {severityTiles(severityCounts).map((tile) => (
           <li key={tile.severity}>
-            <span className={`badge status-${tile.tone}`}>{tile.severity}</span>{" "}
+            <Badge tone={BADGE_TONE[tile.tone]}>{tile.severity}</Badge>{" "}
             <strong>{tile.count}</strong>
           </li>
         ))}
@@ -190,7 +203,7 @@ export function FindingTable({
             {finding.status === "resolved" && (
               <>
                 {" "}
-                <span className="badge status-ok">resolved</span>
+                <Badge tone="success">resolved</Badge>
               </>
             )}
           </>,
@@ -199,7 +212,7 @@ export function FindingTable({
             {finding.subject.principal_key !== null && finding.subject.resource_key !== null && (
               <>
                 <br />
-                <span className="muted">
+                <span className="muted for-principal">
                   for <Identifier value={finding.subject.principal_key} />
                 </span>
               </>

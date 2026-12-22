@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "dd-reviewer",
+      "display_name": "Synthetic reviewer",
+      "description": null,
+      "roles": [
+        "reviewer"
+      ],
+      "presentation_only": true,
+      "sign_in": "passwordless_demo"
+    }
+  ],
+  "page": {
+    "limit": 50,
+    "next_cursor": null
+  },
+  "notice": "Personas are fictional and grant nothing."
+}

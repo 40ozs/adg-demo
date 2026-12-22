@@ -20,9 +20,12 @@ from app.repositories import MembershipRepository
 
 __all__ = [
     "PRINTABLE_IDENTIFIER",
+    "SESSION_PROVIDERS",
+    "MachineSession",
     "RequestSettings",
     "Session",
     "TraversalBounds",
+    "get_machine_session",
     "get_session",
     "membership_repository",
     "request_settings",
@@ -50,6 +53,18 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 
 Session = Annotated[AsyncSession, Depends(get_session)]
+
+
+async def get_machine_session(request: Request) -> AsyncIterator[AsyncSession]:
+    """For collector ingestion: the machine ceiling, not the request deadline (B17, M1)."""
+    database: Database = request.app.state.database
+    async with database.machine_session() as session:
+        yield session
+
+
+MachineSession = Annotated[AsyncSession, Depends(get_machine_session)]
+#: Every dependency that opens a session on the request engine.
+SESSION_PROVIDERS = (get_session, get_machine_session)
 
 
 def request_settings(request: Request) -> Settings:

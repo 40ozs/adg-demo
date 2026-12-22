@@ -9,7 +9,9 @@ superset, containing the development login route that a tenant deployment does n
 A frontend that must work in both has to know about both.
 
 The demo deployment's own routes (``/api/v1/demo``) are absent from that document by
-design -- a production deployment does not serve them -- and are published beside it, in
+design -- a production deployment does not serve them -- except the shared-contract routes
+``/api/v1/demo/info`` and ``/api/v1/demo/capabilities``, which every mode serves (B01
+OQ-B01-9). The demo-only routes are published beside it, in
 ``openapi.demo.json``: only the demo paths and the schemas they reference, generated from a
 demo-mode application. The frontend's demo guide is checked against that file.
 
@@ -78,8 +80,13 @@ def generate_demo() -> dict[str, Any]:
         )
     )
     full: dict[str, Any] = app.openapi()
+    # The shared-contract routes /api/v1/demo/info and /capabilities are served in every mode,
+    # so they are in openapi.json and not repeated here.
+    production = generate()["paths"]
     paths = {
-        path: item for path, item in full["paths"].items() if path.startswith(DEMO_PATH_PREFIX)
+        path: item
+        for path, item in full["paths"].items()
+        if path.startswith(DEMO_PATH_PREFIX) and path not in production
     }
     schemas: dict[str, Any] = full.get("components", {}).get("schemas", {})
     wanted: set[str] = set()
@@ -99,6 +106,9 @@ def generate_demo() -> dict[str, Any]:
                 collect(value)
 
     collect(paths)
+    if any(name.startswith("Ebm") for name in wanted):
+        # The vendored contract schemas reference each other by $id, not by #/components.
+        wanted.update(name for name in schemas if name.startswith("Ebm"))
     return {
         "openapi": full["openapi"],
         "info": {
@@ -109,7 +119,12 @@ def generate_demo() -> dict[str, Any]:
             ),
         },
         "paths": paths,
-        "components": {"schemas": {name: schemas[name] for name in sorted(wanted)}},
+        "x-adg-error-codes": full["x-adg-error-codes"],
+        "components": {
+            "schemas": {name: schemas[name] for name in sorted(wanted)},
+            "securitySchemes": full["components"]["securitySchemes"],
+            "headers": full["components"]["headers"],
+        },
     }
 
 
@@ -118,6 +133,7 @@ def _dump(document: dict[str, Any], path: pathlib.Path) -> pathlib.Path:
     path.write_text(
         json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
         encoding="utf-8",
+        newline="\n",  # LF on Windows too (.gitattributes eol=lf)
     )
     return path
 

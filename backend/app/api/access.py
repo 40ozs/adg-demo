@@ -112,6 +112,7 @@ from app.api.caching import (
     not_modified,
 )
 from app.api.deps import PRINTABLE_IDENTIFIER, Session, TraversalBounds
+from app.api.ebm_explanations import ListCoverageField, list_coverage
 from app.api.graph import PrincipalSummary, principal_summary, resolve_principal
 from app.api.pagination import (
     DEFAULT_LIMIT,
@@ -123,7 +124,10 @@ from app.api.pagination import (
     encode_offset_cursor,
     normalize_limit,
 )
+from app.auth.dependencies import CurrentPrincipal
+from app.auth.principal import AuthenticatedPrincipal
 from app.domain import DomainValidationError, PrincipalKind, TraversalLimits, parse_unc_path
+from app.domain.basis import CollectionBasis
 from app.repositories import MembershipRepository, PrincipalRecord, ResourceRepository
 from app.repositories.provenance import ObservedRecord, ProvenanceRepository
 from app.services.access import (
@@ -138,7 +142,7 @@ from app.services.graph import MemberInclusion
 
 router = APIRouter(prefix="/api/v1/access", tags=["access"])
 
-__all__ = ["router"]
+__all__ = ["AccessExplanationResponse", "build_explanation", "router"]
 
 
 IdentifierPath = Annotated[
@@ -984,6 +988,7 @@ class PrincipalResourcesResponse(BaseModel):
     token: TokenView
     items: list[ResourceAccessView] = Field(default_factory=list)
     page: PageInfo
+    coverage: ListCoverageField = None
 
 
 # ----------------------------------------------------------------- endpoints
@@ -1170,6 +1175,38 @@ async def explain(
     if validator.matches(if_none_match):
         return not_modified(validator)
 
+    answer = await build_explanation(
+        session,
+        validator.basis,
+        principal=principal,
+        resource=resource,
+        host=host,
+        access_path=access_path,
+        assumption=assumption,
+        limits=limits,
+        explanation_limits=explanation_limits,
+    )
+    validator.apply(response)
+    return answer
+
+
+async def build_explanation(
+    session: AsyncSession,
+    basis: CollectionBasis,
+    *,
+    principal: str,
+    resource: str,
+    host: str | None,
+    access_path: AccessPath,
+    assumption: TokenAssumption | None,
+    limits: TraversalLimits,
+    explanation_limits: ExplanationLimits,
+) -> AccessExplanationResponse:
+    """The body of ``/explain`` over ``basis``, failing as it fails (404, 409, 422).
+
+    Shared with the C19 explanation route (B16), which projects exactly this answer, so the
+    two cannot differ in what they compute or in whom they serve it to.
+    """
     resolved, record, key = await _explain(
         session,
         identifier=principal,
@@ -1183,9 +1220,8 @@ async def explain(
     explanation = resolved.explanation
     labels = resolved.principals
     evidence = await _hop_evidence(ProvenanceRepository(session), explanation)
-    validator.apply(response)
     return AccessExplanationResponse(
-        basis=basis_view(validator.basis),
+        basis=basis_view(basis),
         subject=principal_summary(key, record),
         resource=render_resource_ref(resolved),
         share=render_share_ref(resolved),
@@ -1383,6 +1419,7 @@ async def resource_principals(
 async def principal_resources(
     identifier: IdentifierPath,
     session: Session,
+    caller: CurrentPrincipal,
     limits: TraversalBounds,
     host: HostQuery = None,
     access_path: PathQuery = AccessPath.REMOTE_SMB,
@@ -1410,6 +1447,7 @@ async def principal_resources(
         assumption=assumption,
         limit=limit,
         cursor=cursor,
+        caller=caller,
         shares=False,
     )
 
@@ -1427,6 +1465,7 @@ async def principal_resources(
 async def principal_shares(
     identifier: IdentifierPath,
     session: Session,
+    caller: CurrentPrincipal,
     limits: TraversalBounds,
     host: HostQuery = None,
     access_path: PathQuery = AccessPath.REMOTE_SMB,
@@ -1449,6 +1488,7 @@ async def principal_shares(
         assumption=assumption,
         limit=limit,
         cursor=cursor,
+        caller=caller,
         shares=True,
     )
 
@@ -1464,6 +1504,7 @@ async def _principal_resource_page(
     limit: int | None,
     cursor: str | None,
     shares: bool,
+    caller: AuthenticatedPrincipal,
 ) -> PrincipalResourcesResponse:
     """The body both listing routes share; only the candidate source differs."""
     membership = MembershipRepository(session, edge_fetch_limit=limits.max_edges + 1)
@@ -1481,6 +1522,7 @@ async def _principal_resource_page(
         after=decode_keyset_cursor(cursor),
     )
     return PrincipalResourcesResponse(
+        coverage=await list_coverage(session, caller),
         subject=principal_summary(key, record),
         access_path=result.path.value,
         token=render_token(result.token, result.principals),

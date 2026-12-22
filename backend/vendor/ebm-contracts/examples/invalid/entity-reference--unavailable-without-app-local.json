@@ -1,0 +1,9 @@
+{
+  "resolution": "unavailable_projection",
+  "dataset": {
+    "dataset": "synthetic-enterprise-world@2.1.0",
+    "contract_version": "0.2.0",
+    "projection": "csw@0.3.0"
+  },
+  "reason": "Certificates are app-owned; no canonical kind."
+}

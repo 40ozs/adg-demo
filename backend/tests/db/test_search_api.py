@@ -368,6 +368,14 @@ class TestRefusals:
         assert body["identities"] == []
         assert body["shares"] == []
 
+    async def test_a_bare_domain_prefix_does_not_match_every_principal(
+        self, client: AsyncClient, estate: None
+    ) -> None:
+        """B19 ``CORP\\``: the term is a literal prefix, so names not starting with it stay out."""
+        body = (await client.get("/api/v1/search", params={"q": "CORP\\"})).json()
+
+        assert body["identities"] == []
+
     async def test_an_underscore_is_searched_for_literally(
         self, client: AsyncClient, estate: None
     ) -> None:

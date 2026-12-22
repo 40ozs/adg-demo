@@ -1,0 +1,215 @@
+{
+  "contract": "ebm.scenario/1",
+  "id": "adg-guide-ambiguous-identity",
+  "application": "adg",
+  "title": "Ambiguous identity investigation",
+  "summary": "Who reaches the payroll folder through nested groups.",
+  "kind": "investigation",
+  "native_kind": "guide",
+  "canonical_scenario_id": null,
+  "entities": [
+    {
+      "resolution": "exact",
+      "canonical_id": "org_80AJVSFG78Z0",
+      "kind": "organization",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "adg@0.3.0"
+      }
+    },
+    {
+      "resolution": "unavailable_projection",
+      "reason": "ADG folders are app-owned",
+      "dataset": {
+        "dataset": "synthetic-enterprise-world@2.1.0",
+        "contract_version": "0.2.0",
+        "projection": "adg@0.3.0"
+      },
+      "app_local": {
+        "application": "adg",
+        "type": "folder",
+        "id": "\\\\GP-FS-01\\Finance\\Payroll"
+      }
+    }
+  ],
+  "start": [
+    {
+      "rel": "acl",
+      "method": "GET",
+      "path": "/api/v1/resources/%5C%5CGP-FS-01%5CFinance%5CPayroll/acl"
+    }
+  ],
+  "guide": {
+    "objective": "Explain how a user reaches the payroll folder through a six-group nested chain.",
+    "personas": [
+      "viewer",
+      "auditor",
+      "reviewer",
+      "governance",
+      "planner",
+      "approver"
+    ],
+    "estimated_minutes": 6,
+    "starting_context": {
+      "persona": "viewer",
+      "snapshot": null,
+      "ui_path": "/access/explain",
+      "preconditions": [
+        "Signed in as a demo persona."
+      ]
+    },
+    "investigation_steps": [
+      {
+        "n": 1,
+        "title": "The folder's ACL",
+        "instruction": "Look at the folder's acl.",
+        "persona": null,
+        "ui_path": null,
+        "mutates": false,
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/resources/%5C%5CGP-FS-01%5CFinance%5CPayroll/acl",
+          "query": {}
+        },
+        "outcomes": [],
+        "evidence": []
+      },
+      {
+        "n": 2,
+        "title": "The access path",
+        "instruction": "Look at the access path.",
+        "persona": null,
+        "ui_path": null,
+        "mutates": false,
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/access/paths/principals/S-1-5-21-1004336348-1177238915-682003330-4105/resources/%5C%5CGP-FS-01%5CFinance%5CPayroll",
+          "query": {}
+        },
+        "outcomes": [
+          "six-group-chain"
+        ],
+        "evidence": []
+      },
+      {
+        "n": 3,
+        "title": "The explanation and its evidence",
+        "instruction": "Look at the explanation and its evidence.",
+        "persona": null,
+        "ui_path": null,
+        "mutates": false,
+        "request": {
+          "method": "GET",
+          "path": "/api/v1/access/explain",
+          "query": {
+            "principal": "S-1-5-21-1004336348-1177238915-682003330-4105",
+            "resource": "\\\\GP-FS-01\\Finance\\Payroll"
+          }
+        },
+        "outcomes": [],
+        "evidence": [
+          "membership",
+          "run",
+          "explanation"
+        ]
+      }
+    ],
+    "expected_outcomes": [
+      {
+        "id": "six-group-chain",
+        "statement": "The path runs through six nested groups and is complete.",
+        "asserted_by": [
+          "backend/tests/db/test_genesee_press_demo.py::TestGeneseePressDemo::test_g_the_six_group_chain"
+        ]
+      }
+    ],
+    "required_capabilities": [
+      {
+        "method": "GET",
+        "path": "/api/v1/resources/{resource}/acl",
+        "c2_capability": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/access/paths/principals/{identifier}/resources/{resource}",
+        "c2_capability": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/access/explain",
+        "c2_capability": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/principals/{identifier}/membership-paths",
+        "c2_capability": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/scan-runs/{run_id}",
+        "c2_capability": null
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/explanations/access",
+        "c2_capability": null
+      }
+    ],
+    "evidence_links": [
+      {
+        "rel": "membership",
+        "kind": "observation",
+        "method": "GET",
+        "path": "/api/v1/principals/S-1-5-21-1004336348-1177238915-682003330-4105/membership-paths",
+        "ref": null
+      },
+      {
+        "rel": "run",
+        "kind": "collection_run",
+        "method": "GET",
+        "path": "/api/v1/scan-runs/_",
+        "path_bindings": [
+          {
+            "segment": 4,
+            "from_step": 3,
+            "pointer": "/evidence/0/last_observed_run_id"
+          }
+        ],
+        "ref": null
+      },
+      {
+        "rel": "explanation",
+        "kind": "observation",
+        "method": "GET",
+        "path": "/api/v1/explanations/access",
+        "query": {
+          "principal": "S-1-5-21-1004336348-1177238915-682003330-4105",
+          "resource": "\\\\GP-FS-01\\Finance\\Payroll"
+        },
+        "ref": null
+      }
+    ],
+    "limitations": [
+      {
+        "code": "bounded_traversal",
+        "text": "A traversal marked complete=false is a subset, not the whole answer."
+      }
+    ],
+    "dataset_requirements": {
+      "dataset": "synthetic-enterprise-world@2.1.0",
+      "contract_version": "0.2.0",
+      "projection": "adg@0.3.0",
+      "snapshots": [
+        "standard-baseline"
+      ],
+      "se_scenario_keys": [
+        "gp-golden-g"
+      ]
+    },
+    "presentation": {
+      "source": "live",
+      "capture_source_revision": null
+    }
+  }
+}

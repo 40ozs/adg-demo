@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { fetchBackendStatus } from "@/lib/api/health";
 import { resolveApiUrl, resolveServerApiUrl } from "@/lib/config";
+import { CopyButton } from "@/components/CopyButton";
 import { SortableTable } from "@/components/SortableTable";
 import { documentTitle } from "@/lib/nav";
 
@@ -22,7 +23,7 @@ export default async function StatusPage() {
       <h1>System status</h1>
       <p className="muted">
         Browser API base URL: <code>{browserApiUrl}</code> (from{" "}
-        <code>NEXT_PUBLIC_ADG_API_URL</code>)
+        <code>NEXT_PUBLIC_ADG_API_URL</code>) <CopyButton label="the browser API base URL" value={browserApiUrl} />
       </p>
       {serverApiUrl !== browserApiUrl && (
         <p className="muted">

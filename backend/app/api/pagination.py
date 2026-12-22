@@ -29,12 +29,14 @@ __all__ = [
     "DEFAULT_LIMIT",
     "MAX_LIMIT",
     "InvalidCursor",
+    "OffsetPageInfo",
     "PageInfo",
     "decode_keyset_cursor",
     "decode_offset_cursor",
     "encode_keyset_cursor",
     "encode_offset_cursor",
     "normalize_limit",
+    "offset_start",
 ]
 
 DEFAULT_LIMIT: Final = 100
@@ -68,6 +70,23 @@ class PageInfo(BaseModel):
             "cheaply. Null means not counted, never zero."
         ),
     )
+
+
+class OffsetPageInfo(PageInfo):
+    """:class:`PageInfo` for a list that also accepts a numeric ``offset`` (the remediation
+    lists, B17): where this page starts, beside the cursor that continues it."""
+
+    offset: int = Field(ge=0, description="Index of this page's first item in the whole list.")
+
+
+def offset_start(offset: int, cursor: str | None) -> int:
+    """Where a page starts, from either the ``offset`` a client already sends or a ``cursor``
+    from ``next_cursor``. Both at once is refused: the two could disagree."""
+    if cursor is None:
+        return offset
+    if offset:
+        raise InvalidCursor("Give either cursor or offset, not both; they could disagree.")
+    return decode_offset_cursor(cursor)
 
 
 def normalize_limit(limit: int | None) -> int:

@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import type { JSX } from "react";
 
-import { fetchDemoOverview, fetchRuntime } from "@/lib/api/adg";
+import { fetchDemoOverview, fetchDemoScenarios, fetchRuntime } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
+import { indexEntityRefsBySid } from "@/lib/cross-app/resolver";
 import { classify } from "@/lib/state";
 import { StateMessage } from "@/components/Banners";
 import { DemoGuide } from "@/components/DemoGuide";
+import { GuidedWalkthrough } from "@/components/GuidedWalkthrough";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { documentTitle } from "@/lib/nav";
 
@@ -35,7 +37,12 @@ export default async function DemoPage(): Promise<JSX.Element> {
     return <SignedOutNotice viewer={viewer} />;
   }
 
-  const overview = await fetchDemoOverview(viewer.session.accessToken);
+  const [overview, scenarios] = await Promise.all([
+    fetchDemoOverview(viewer.session.accessToken),
+    // P15: entity references for the cross-app link resolver. A failure here is not fatal to
+    // the guide -- it just means no scenario gets a cross-app annotation this render.
+    fetchDemoScenarios(viewer.session.accessToken),
+  ]);
   if (!overview.ok) {
     return (
       <>
@@ -46,5 +53,12 @@ export default async function DemoPage(): Promise<JSX.Element> {
       </>
     );
   }
-  return <DemoGuide overview={overview.data} />;
+  const crossAppRefs = scenarios.ok ? indexEntityRefsBySid(scenarios.data.items) : undefined;
+  return (
+    <DemoGuide
+      overview={overview.data}
+      crossAppRefs={crossAppRefs}
+      walkthrough={<GuidedWalkthrough overview={overview.data} />}
+    />
+  );
 }

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import type { JSX } from "react";
 
-import { fetchSimulationVocabulary } from "@/lib/api/adg";
+import { fetchDemoPolicy, fetchSimulationVocabulary } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
-import { seedFromQuery } from "@/lib/simulation";
+import { STORE_ROUTE, demoRefusal, seedFromQuery } from "@/lib/simulation";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { SimulationEditor } from "@/components/SimulationEditor";
 import { documentTitle } from "@/lib/nav";
@@ -32,7 +32,10 @@ export default async function NewSimulationPage({
     return <SignedOutNotice viewer={viewer} />;
   }
 
-  const vocabulary = await fetchSimulationVocabulary(viewer.session.accessToken);
+  const [vocabulary, policy] = await Promise.all([
+    fetchSimulationVocabulary(viewer.session.accessToken),
+    fetchDemoPolicy(viewer.session.accessToken),
+  ]);
 
   return (
     <>
@@ -44,6 +47,7 @@ export default async function NewSimulationPage({
       <SimulationEditor
         seed={seedFromQuery(params)}
         vocabulary={vocabulary.ok ? vocabulary.data : null}
+        storeRefused={demoRefusal(policy, STORE_ROUTE)}
       />
     </>
   );

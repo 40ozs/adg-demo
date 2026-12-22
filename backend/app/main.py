@@ -7,21 +7,41 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Request, Response, status
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from app import __version__
-from app.api import build_api_router
+from app import OPENAPI_VERSION, __version__
+from app.api import DEMO_PUBLIC_PATHS, PUBLIC_PATHS, build_api_router
+from app.api.errors import (
+    MESSAGES,
+    REQUEST_ID_HEADER,
+    REQUEST_ID_PATTERN,
+    EnvelopedCORSMiddleware,
+    error_response,
+    install_envelope_handlers,
+)
 from app.api.pagination import InvalidCursor
 from app.auth.dependencies import install_auth
+from app.auth.revocations import load_revocations
 from app.config import Settings, get_settings
-from app.db import Database
+from app.contracts.ebm import decorate as decorate_openapi
+from app.contracts.query import declare as declare_queries
+from app.contracts.query import document_query_timeouts, document_request_ids
+from app.db import REQUEST_STATEMENT_TIMEOUT_MS, Database, is_statement_timeout, request_started
 from app.demo_mode.lifecycle import verify_demo_startup
-from app.demo_mode.policy import DEMO_ONLY_STATUS, SIMULATION_NOTICE, DemoOnlyRefusal, Treatment
-from app.demo_mode.policy import policy_for as demo_policy_for
+from app.demo_mode.policy import (
+    DEMO_ONLY_STATUS,
+    SIMULATION_NOTICE,
+    DemoOnlyRefusal,
+    Treatment,
+    effective_policy,
+)
 from app.demo_mode.providers import observation_source_for
+from app.demo_mode.release import require_release_build
 from app.domain import DomainValidationError
 from app.governance.generation import CampaignTooLarge
 from app.governance.repository import ScopeTooLarge
@@ -42,7 +62,6 @@ from app.remediation.errors import (
 
 logger = logging.getLogger("adg.api")
 
-REQUEST_ID_HEADER = "X-Request-ID"
 #: Set on every response of a demo deployment, so a client, a proxy log or a screenshot of
 #: the network tab can tell synthetic answers from real ones.
 RUNTIME_MODE_HEADER = "X-ADG-Runtime-Mode"
@@ -71,16 +90,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = resolved
-        app.state.database = Database(resolved)
+        # The request-serving engine, the only one with the C18 statement deadline.
+        app.state.database = Database(resolved, statement_timeout_ms=REQUEST_STATEMENT_TIMEOUT_MS)
         if resolved.is_demo:
             # Before the first request, as every other startup refusal is: a demo whose dataset
             # cannot load, or whose database is not marked demo, does not start. The exception
             # propagates out of the lifespan and the server exits naming the reason.
+            if resolved.demo_release_record.strip():
+                # A deployment of an exported release whose record is unreadable or invalid,
+                # or whose build is not the commit the record names, does not start rather
+                # than misreport what it is (C1/C4).
+                require_release_build(resolved.demo_release_record.strip())
             metadata = await verify_demo_startup(resolved, app.state.database)
             logger.warning(
                 "api.startup.demo_mode",
                 extra={"dataset": metadata.key, "organization": metadata.company_name},
             )
+        if resolved.is_development_auth:
+            # Before the first request: a token signed out before a restart stays refused.
+            await load_revocations(app.state.database, app.state.token_verifier.revocations)
         logger.info(
             "api.startup",
             extra={
@@ -98,7 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="ADG API",
         summary="Windows-domain share-access auditing and governance",
-        version=__version__,
+        version=OPENAPI_VERSION,
         lifespan=lifespan,
     )
     app.state.settings = resolved
@@ -110,7 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if resolved.cors_origin_list:
         app.add_middleware(
-            CORSMiddleware,
+            EnvelopedCORSMiddleware,
             allow_origins=resolved.cors_origin_list,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -124,10 +152,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def request_context(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        request_id = request.headers.get(REQUEST_ID_HEADER) or uuid.uuid4().hex
+        # C6 (OQ-B01-7): adopt an inbound id only if it matches the shared pattern; anything
+        # else is replaced, never echoed.
+        inbound = request.headers.get(REQUEST_ID_HEADER, "")
+        request_id = inbound if REQUEST_ID_PATTERN.fullmatch(inbound) else uuid.uuid4().hex
         request.state.request_id = request_id
         started = time.perf_counter()
-        response = await call_next(request)
+        # C18: the request's database budget starts now (app.db.request_started). Set before
+        # call_next, whose task copies this context; reset when the request is answered.
+        budget = request_started.set(time.monotonic())
+        try:
+            response = await call_next(request)
+        finally:
+            request_started.reset(budget)
         duration_ms = round((time.perf_counter() - started) * 1000, 3)
         response.headers[REQUEST_ID_HEADER] = request_id
         logger.info(
@@ -151,13 +188,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = await call_next(request)
             response.headers[RUNTIME_MODE_HEADER] = resolved.runtime_mode.value
             route = request.scope.get("route")
-            entry = demo_policy_for(request.method, getattr(route, "path", "") or "")
+            path = getattr(route, "path", "") or ""
+            entry = effective_policy(resolved).get((request.method.upper(), path))
             if entry is not None and entry.treatment is Treatment.SIMULATED:
                 response.headers[DEMO_NOTICE_HEADER] = DEMO_NOTICE_HEADER_VALUE
             return response
 
+    install_envelope_handlers(app)
     _install_exception_handlers(app)
     app.include_router(build_api_router(resolved))
+
+    generate_openapi = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        # openapi-conventions.md applied in code: EbmError on every documented error, the
+        # vendored contract schemas as components, the real security schemes.
+        # B17: x-ebm-query from the routes' own parameters, X-Request-ID on every response,
+        # and 503 query_timeout on every operation that can reach the request engine (C18).
+        if app.openapi_schema is None:
+            document = generate_openapi()
+            document_query_timeouts(document, app.routes)  # before decorate: EbmError body
+            decorate_openapi(document, PUBLIC_PATHS | DEMO_PUBLIC_PATHS)
+            declare_queries(document, app.routes)
+            document_request_ids(document)
+            app.openapi_schema = document
+        return app.openapi_schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
     return app
 
 
@@ -181,13 +238,11 @@ def _install_exception_handlers(app: FastAPI) -> None:
                 "operation": exc.entry.operation,
             },
         )
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={
-                "status": DEMO_ONLY_STATUS,
-                "operation": exc.entry.operation,
-                "detail": str(exc),
-            },
+        return error_response(
+            request,
+            status.HTTP_403_FORBIDDEN,
+            {"status": DEMO_ONLY_STATUS, "operation": exc.entry.operation, "detail": str(exc)},
+            code="demo_only",
         )
 
     @app.exception_handler(DomainValidationError)
@@ -203,9 +258,7 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "api.rejected.invalid_payload",
             extra={"request_id": getattr(request.state, "request_id", None), "field": exc.field},
         )
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": detail}
-        )
+        return error_response(request, status.HTTP_422_UNPROCESSABLE_ENTITY, {"detail": detail})
 
     @app.exception_handler(IngestionConflict)
     async def _ingestion_conflict(request: Request, exc: IngestionConflict) -> JSONResponse:
@@ -213,15 +266,15 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "api.rejected.conflict",
             extra={"request_id": getattr(request.state, "request_id", None)},
         )
-        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_409_CONFLICT, {"detail": str(exc)})
 
     @app.exception_handler(RunNotFound)
     async def _run_not_found(request: Request, exc: RunNotFound) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_404_NOT_FOUND, {"detail": str(exc)})
 
     @app.exception_handler(RemediationNotFound)
     async def _remediation_not_found(request: Request, exc: RemediationNotFound) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_404_NOT_FOUND, {"detail": str(exc)})
 
     @app.exception_handler(RemediationConflict)
     async def _remediation_conflict(request: Request, exc: RemediationConflict) -> JSONResponse:
@@ -234,7 +287,7 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "remediation.rejected.conflict",
             extra={"request_id": getattr(request.state, "request_id", None)},
         )
-        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_409_CONFLICT, {"detail": str(exc)})
 
     @app.exception_handler(RemediationForbidden)
     async def _remediation_forbidden(request: Request, exc: RemediationForbidden) -> JSONResponse:
@@ -245,7 +298,7 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "remediation.denied.separation_of_duties",
             extra={"request_id": getattr(request.state, "request_id", None)},
         )
-        return JSONResponse(status_code=status.HTTP_403_FORBIDDEN, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_403_FORBIDDEN, {"detail": str(exc)})
 
     @app.exception_handler(RemediationDisabled)
     async def _remediation_disabled(request: Request, exc: RemediationDisabled) -> JSONResponse:
@@ -257,13 +310,11 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "remediation.execution_attempted",
             extra={"request_id": getattr(request.state, "request_id", None)},
         )
-        return JSONResponse(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED, content={"detail": str(exc)}
-        )
+        return error_response(request, status.HTTP_501_NOT_IMPLEMENTED, {"detail": str(exc)})
 
     @app.exception_handler(GovernanceNotFound)
     async def _governance_not_found(request: Request, exc: GovernanceNotFound) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_404_NOT_FOUND, {"detail": str(exc)})
 
     @app.exception_handler(GovernanceConflict)
     async def _governance_conflict(request: Request, exc: GovernanceConflict) -> JSONResponse:
@@ -275,7 +326,7 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "governance.rejected.conflict",
             extra={"request_id": getattr(request.state, "request_id", None)},
         )
-        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_409_CONFLICT, {"detail": str(exc)})
 
     @app.exception_handler(GovernanceForbidden)
     async def _governance_forbidden(request: Request, exc: GovernanceForbidden) -> JSONResponse:
@@ -286,7 +337,7 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "governance.denied.not_assigned",
             extra={"request_id": getattr(request.state, "request_id", None)},
         )
-        return JSONResponse(status_code=status.HTTP_403_FORBIDDEN, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_403_FORBIDDEN, {"detail": str(exc)})
 
     @app.exception_handler(NotHomogeneous)
     async def _not_homogeneous(request: Request, exc: NotHomogeneous) -> JSONResponse:
@@ -297,22 +348,48 @@ def _install_exception_handlers(app: FastAPI) -> None:
             "governance.rejected.not_homogeneous",
             extra={"request_id": getattr(request.state, "request_id", None)},
         )
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": str(exc)}
-        )
+        return error_response(request, status.HTTP_422_UNPROCESSABLE_ENTITY, {"detail": str(exc)})
 
     @app.exception_handler(CampaignTooLarge)
     async def _campaign_too_large(request: Request, exc: CampaignTooLarge) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_409_CONFLICT, {"detail": str(exc)})
 
     @app.exception_handler(ScopeTooLarge)
     async def _scope_too_large(request: Request, exc: ScopeTooLarge) -> JSONResponse:
-        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+        return error_response(request, status.HTTP_409_CONFLICT, {"detail": str(exc)})
+
+    @app.exception_handler(DBAPIError)
+    async def _query_timeout(request: Request, exc: DBAPIError) -> JSONResponse:
+        # C18: a statement past the request deadline (57014) is a 503 with constant text.
+        # Database.session has already rolled the transaction back. Any other database
+        # error is re-raised and stays the last-resort 500, as before.
+        if not is_statement_timeout(exc):
+            raise exc
+        return _query_timeout_answer(request, "api.query_timeout")
+
+    @app.exception_handler(PoolTimeout)
+    async def _pool_timeout(request: Request, exc: PoolTimeout) -> JSONResponse:
+        # B19 R3b: no pooled connection within pool_timeout (below the deadline) is the same
+        # declared 503 as a cancelled statement, never the catch-all 500. Only this class: it is
+        # what the pool raises at checkout, and any other error keeps its own answer.
+        return _query_timeout_answer(request, "api.pool_timeout")
+
+    def _query_timeout_answer(request: Request, event: str) -> JSONResponse:
+        logger.warning(event, extra={"request_id": getattr(request.state, "request_id", None)})
+        return error_response(
+            request,
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            {"detail": MESSAGES["query_timeout"]},
+            code="query_timeout",
+        )
 
     @app.exception_handler(InvalidCursor)
     async def _invalid_cursor(request: Request, exc: InvalidCursor) -> JSONResponse:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": str(exc)}
+        return error_response(
+            request,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {"detail": str(exc)},
+            code="invalid_cursor",
         )
 
 
