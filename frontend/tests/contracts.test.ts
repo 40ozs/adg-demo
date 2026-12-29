@@ -252,7 +252,7 @@ const EXPECTED: Record<string, string[]> = {
     "payload",
     "detail_url",
   ],
-  AlertDetailView: ["alert", "events", "deliveries"],
+  AlertDetailView: ["alert", "events", "events_page", "deliveries"],
   AlertEventView: [
     "event_id",
     "transition",
@@ -409,6 +409,7 @@ const EXPECTED: Record<string, string[]> = {
     "scopes",
     "counts",
     "errors",
+    "errors_page",
     "total_errors",
   ],
   ScopeOperationsView: [
@@ -491,8 +492,10 @@ const EXPECTED: Record<string, string[]> = {
     "shares",
     "directories",
     "truncated",
+    "match_counts",
     "not_searched",
   ],
+  MatchCountView: ["match_count", "match_count_kind"],
   IdentityHitView: [
     "principal_key",
     "sid",
@@ -774,6 +777,7 @@ const EXPECTED: Record<string, string[]> = {
   PrincipalResourcesResponse: ["access_path", "items", "page", "subject", "token"],
   ResourceAccessView: [
     "access",
+    "outcome",
     "certainty",
     "conditions",
     "limiting_layer",
@@ -818,6 +822,7 @@ const EXPECTED: Record<string, string[]> = {
   ],
   PrincipalAccessView: [
     "access",
+    "outcome",
     "certainty",
     "conditions",
     "limiting_layer",
@@ -978,6 +983,7 @@ describe("the access vocabulary", () => {
   it.each([
     ["AccessCertainty", ["at_least", "at_most", "certain", "uncertain"]],
     ["LimitingLayer", ["both", "none", "ntfs", "smb_share", "unknown"]],
+    ["AccessOutcome", ["denied", "granted", "indeterminate", "no_grant"]],
     ["MemberInclusion", ["all", "non_groups", "users"]],
   ])("declares exactly the %s values the union allows", (name, expected) => {
     const schema = document.components.schemas[name] as { enum?: string[] } | undefined;

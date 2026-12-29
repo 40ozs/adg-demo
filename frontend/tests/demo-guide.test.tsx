@@ -246,10 +246,15 @@ describe("the guide", () => {
     expect(screen.getByText(/Simulation only/)).toBeInTheDocument();
   });
 
-  it("offers no control: the guide changes nothing", () => {
+  it("offers no control that changes anything: the only buttons order or show columns of the generations table", () => {
+    // The generations are a complete set shown on the shared table (D-ADG-1), so its header sorts and its Columns menu
+    // are present. Both change only the view, in the address; no other button exists.
     render(<DemoGuide overview={overview} />);
 
-    expect(screen.queryByRole("button")).toBeNull();
+    const others = screen
+      .queryAllByRole("button")
+      .filter((button) => button.closest("th") === null && button.closest("details") === null && !/Columns/.test(button.textContent ?? ""));
+    expect(others.map((button) => button.textContent)).toEqual([]);
   });
 });
 
@@ -376,7 +381,7 @@ describe("coverage and recovery (ADG-DEMO-03)", () => {
     expect(steps).toHaveLength(10);
     expect(COVERAGE_WALKTHROUGH).toHaveLength(10);
     const links = steps.map((step) => within(step).queryByRole("link")?.getAttribute("href") ?? null);
-    expect(links.slice(0, 3)).toEqual(["/risks#risk-reading", "/risks#risk-coverage", "/collectors"]);
+    expect(links.slice(0, 3)).toEqual(["/risks", "/risks", "/collectors"]);
     const answer = new URL(links[3] ?? "", "http://x");
     expect(answer.pathname).toBe("/access/investigate");
     expect(answer.hash).toBe("#collection-coverage");

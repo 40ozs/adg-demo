@@ -82,6 +82,7 @@ export function ExplanationExplorer({
               </div>
             )}
             <PathTable
+              complete={explanation.complete}
               paths={explanation.paths}
               selectedPathId={selectedPathId}
               onSelect={toggle}
@@ -115,13 +116,19 @@ export function PathTable({
   paths,
   selectedPathId,
   onSelect,
+  complete = true,
 }: {
+  /** False when the enumeration hit a limit: the rows are not every route, so no sort over them is offered. */
+  complete?: boolean;
   paths: readonly CausalPathView[];
   selectedPathId: string | null;
   onSelect: (pathId: string) => void;
 }): JSX.Element {
   return (
     <SortableTable
+      id="explorer-routes"
+      complete={complete}
+      nextAction="Narrow the question (one identity, one directory) to get an answer that can be sorted."
       className="access-table"
       caption="Select a route to inspect every hop, the exact entry, and where it was set."
       columns={[
@@ -291,6 +298,9 @@ export function StructureTable({
   const rows = structureRows(explanation);
   return (
     <SortableTable
+      id="explorer-structure"
+      complete={explanation.complete}
+      nextAction="Narrow the question (one identity, one directory) to get an answer that can be sorted."
       className="acl-table"
       caption="Every node and relationship the diagram draws, in text."
       columns={[

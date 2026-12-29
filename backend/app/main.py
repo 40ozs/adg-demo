@@ -25,6 +25,7 @@ from app.api.errors import (
     install_envelope_handlers,
 )
 from app.api.pagination import InvalidCursor
+from app.auth.anonymous import ANONYMOUS_SCOPE_KEY, AnonymousGate
 from app.auth.dependencies import install_auth
 from app.auth.revocations import load_revocations
 from app.config import Settings, get_settings
@@ -52,6 +53,7 @@ from app.governance.service import (
     NotHomogeneous,
 )
 from app.ingestion.service import IngestionConflict, RunNotFound
+from app.listing import InvalidSort, SortNotAvailable
 from app.logging_config import configure_logging
 from app.remediation.errors import (
     RemediationConflict,
@@ -106,6 +108,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "api.startup.demo_mode",
                 extra={"dataset": metadata.key, "organization": metadata.company_name},
             )
+            # Last, so that it is true only once everything above has passed: a process whose
+            # demo verification failed never gets here (D-ADG-10B, DESIGN.md section 3).
+            app.state.anonymous_demo_verified = resolved.anonymous_demo_access
+            if app.state.anonymous_gate is not None:
+                app.state.anonymous_gate.mark_verified()
         if resolved.is_development_auth:
             # Before the first request: a token signed out before a restart stays refused.
             await load_revocations(app.state.database, app.state.token_verifier.revocations)
@@ -135,6 +142,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Verifier and claims mapping are built once here, not per request: the OIDC
     # verifier owns the JWKS cache.
     install_auth(app, resolved)
+    # Anonymous read-only demo access (D-ADG-10B): no gate at all unless opted in, and the gate
+    # stays inactive until the lifespan has verified the demo database.
+    app.state.anonymous_gate = (
+        AnonymousGate(resolved, verify=lambda database: verify_demo_startup(resolved, database))
+        if resolved.anonymous_demo_access
+        else None
+    )
+    app.state.anonymous_demo_verified = False
 
     if resolved.cors_origin_list:
         app.add_middleware(
@@ -178,6 +193,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
         return response
+
+    if resolved.anonymous_demo_access:
+
+        @app.middleware("http")
+        async def anonymous_not_cacheable(
+            request: Request, call_next: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            # Every response to a request the anonymous gate decided on (200, its own 422 and
+            # 429, a handler's own Response): the same URL answers differently with and without
+            # a credential, so a shared cache must never keep it. One place, whatever the handler.
+            response = await call_next(request)
+            if request.scope.get(ANONYMOUS_SCOPE_KEY):
+                response.headers["Cache-Control"] = "no-store"
+                vary = [v.strip() for v in response.headers.get("Vary", "").split(",") if v.strip()]
+                if "authorization" not in {v.casefold() for v in vary}:
+                    response.headers["Vary"] = ", ".join([*vary, "Authorization"])
+            return response
 
     if resolved.is_demo:
 
@@ -390,6 +422,36 @@ def _install_exception_handlers(app: FastAPI) -> None:
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             {"detail": str(exc)},
             code="invalid_cursor",
+            details=[{"field": "cursor", "issue": exc.reason}],
+        )
+
+    @app.exception_handler(InvalidSort)
+    async def _invalid_sort(request: Request, exc: InvalidSort) -> JSONResponse:
+        return error_response(
+            request,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {"detail": str(exc)},
+            code="invalid_sort",
+            details=[
+                {"field": exc.field, "issue": "unknown_key", "allowed_keys": list(exc.allowed)}
+            ],
+        )
+
+    @app.exception_handler(SortNotAvailable)
+    async def _sort_not_available(request: Request, exc: SortNotAvailable) -> JSONResponse:
+        return error_response(
+            request,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            {"detail": str(exc)},
+            code="sort_not_available",
+            details=[
+                {
+                    "field": "sort",
+                    "issue": exc.reason,
+                    "narrowing": list(exc.narrowing),
+                    **exc.facts,
+                }
+            ],
         )
 
 

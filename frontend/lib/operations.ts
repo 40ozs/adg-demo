@@ -16,24 +16,24 @@
 
 import type {
   CollectionOperations,
-  CollectorErrorGroup,
   Completeness,
   ObjectCounts,
   RunOutcome,
   ScopeOperations,
 } from "@/lib/contracts";
+import { relativeAge, type ReportingClock } from "@/lib/clock";
 
 /** How a completeness verdict should read, and how loudly. */
 export interface Tone {
   /** The CSS status class, matching the rest of the application. */
-  className: "status-ok" | "status-warn" | "status-bad" | "muted";
+  className: "status-ok" | "status-warn" | "status-bad" | "status-neutral" | "muted";
   label: string;
 }
 
 const TONES: Record<Completeness, Tone> = {
-  complete: { className: "status-ok", label: "complete" },
+  complete: { className: "status-neutral", label: "complete" },
   partial: { className: "status-warn", label: "incomplete" },
-  none: { className: "status-bad", label: "nothing collected" },
+  none: { className: "status-warn", label: "nothing collected" },
   in_progress: { className: "muted", label: "running" },
 };
 
@@ -60,32 +60,16 @@ export function formatUtc(value: string | null): string {
 }
 
 /**
- * How old a run is, in words, relative to a reference instant.
+ * How old a run is, in words, measured from the data clock and naming it ("4 hours before the data clock").
  *
- * The reference is a parameter rather than `Date.now()` so that this is testable and so
- * that the page passes one instant to every row: two rows computed from two different
- * "now"s can disagree by a minute and look like a bug.
- *
- * Returns `null` for anything under an hour — an operator does not need to be told that a
- * run from twenty minutes ago is recent, and a line that says so is a line in the way.
+ * The clock is a parameter rather than `Date.now()` so that this is testable and so that the page passes one
+ * instant to every row: two rows computed from two different "now"s can disagree by a minute and look like a bug.
+ * Returns `null` when the clock names nothing (the caller shows the absolute time) and for anything under an
+ * hour — an operator does not need to be told that a run from twenty minutes ago is recent.
  */
-export function ageInWords(value: string | null, now: Date): string | null {
-  if (value === null) {
-    return null;
-  }
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return null;
-  }
-  const hours = Math.floor((now.getTime() - parsed.getTime()) / 3_600_000);
-  if (hours < 1) {
-    return null;
-  }
-  if (hours < 48) {
-    return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  }
-  const days = Math.floor(hours / 24);
-  return `${days} day${days === 1 ? "" : "s"} ago`;
+export function ageInWords(value: string | null, clock: ReportingClock): string | null {
+  const words = relativeAge(value, clock, "hours");
+  return words === null || words.startsWith("less than an hour") ? null : words;
 }
 
 /**
@@ -96,12 +80,14 @@ export function ageInWords(value: string | null, now: Date): string | null {
  * The only case this adds is the healthy one, where the API says nothing because there is
  * nothing wrong, and a blank cell reads as missing rather than fine.
  */
-export function scopeSentence(scope: ScopeOperations, now: Date): string {
+export function scopeSentence(scope: ScopeOperations, clock: ReportingClock): string {
   if (scope.note !== null) {
     return scope.note;
   }
-  const age = ageInWords(scope.latest.completed_at ?? scope.latest.started_at, now);
-  const when = age === null ? "just now" : age;
+  const at = scope.latest.completed_at ?? scope.latest.started_at;
+  // Without a clock the sentence says when, in absolute terms, instead of how long ago.
+  const age = clock.basis === "none" ? `at ${at === null ? "an unknown time" : formatUtc(at)}` : ageInWords(at, clock);
+  const when = age === null ? "within the hour" : age;
   return `Last read ${when}, with nothing reported missing.`;
 }
 
@@ -198,7 +184,7 @@ const COUNT_LABELS: ReadonlyArray<{ key: keyof ObjectCounts; label: string; empt
   {
     key: "ntfs_aces",
     label: "NTFS ACL entries",
-    empty: "No NTFS entry was read, so every directory looks like it grants nobody access.",
+    empty: "No NTFS entry was read, so no directory's permissions are known. This is missing evidence, not a finding that nobody has access.",
   },
   { key: "scan_runs", label: "Scan runs", empty: "Nothing has ever run." },
 ];
@@ -217,19 +203,6 @@ export function countRows(counts: ObjectCounts): CountRow[] {
     value: counts[key],
     concern: counts[key] === 0 ? empty : null,
   }));
-}
-
-/** Error groups, with the widespread ones first: they are the ones that are not one object. */
-export function orderedErrors(errors: readonly CollectorErrorGroup[]): CollectorErrorGroup[] {
-  return [...errors].sort((left, right) => {
-    if (left.is_widespread !== right.is_widespread) {
-      return left.is_widespread ? -1 : 1;
-    }
-    if (left.count !== right.count) {
-      return right.count - left.count;
-    }
-    return left.code.localeCompare(right.code);
-  });
 }
 
 /**

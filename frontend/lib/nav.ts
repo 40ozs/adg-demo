@@ -30,7 +30,8 @@ export interface NavItem {
   id: string;
   label: string;
   href: string;
-  group: NavGroupId;
+  /** The group it sits under, or null for the one item above the groups: Overview. */
+  group: NavGroupId | null;
   /** The capability required to see anything on this page, or null for always-visible. */
   requires: string | null;
   /** Shown as a badge; the section exists but has no data behind it yet. */
@@ -44,7 +45,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     id: "overview",
     label: "Overview",
     href: "/",
-    group: "investigate",
+    group: null,
     requires: null,
     description: "Collection state and where to start.",
   },
@@ -58,6 +59,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
     requires: "risks:read",
     description:
       "Conditions ADG detected in the collected access data, with the evidence behind each.",
+  },
+  {
+    // The route exists and viewers hold `alerts:read`; it was reachable only from a link on Findings.
+    id: "alerts",
+    label: "Alerts",
+    href: "/risks/alerts",
+    group: "investigate",
+    requires: "alerts:read",
+    description: "Watches on findings, and the alert events they raised and delivered.",
   },
   {
     id: "access",
@@ -81,7 +91,23 @@ export const NAV_ITEMS: readonly NavItem[] = [
     href: "/identities",
     group: "directory",
     requires: "identities:read",
-    description: "Users, groups, and the memberships that connect them.",
+    description: "Look up an identity, and the memberships that connect users and groups.",
+  },
+  {
+    id: "users",
+    label: "Users",
+    href: "/identities/users",
+    group: "directory",
+    requires: "identities:read",
+    description: "Every user and service account ADG has observed, searchable by name or SID.",
+  },
+  {
+    id: "groups",
+    label: "Groups",
+    href: "/identities/groups",
+    group: "directory",
+    requires: "identities:read",
+    description: "Every domain and local group ADG has observed, searchable by name or SID.",
   },
   {
     id: "resources",
@@ -90,6 +116,22 @@ export const NAV_ITEMS: readonly NavItem[] = [
     group: "directory",
     requires: "resources:read",
     description: "Servers, shares, and the directories beneath them.",
+  },
+  {
+    id: "directories",
+    label: "Directories",
+    href: "/resources/directories",
+    group: "directory",
+    requires: "resources:read",
+    description: "Every directory ADG holds an NTFS descriptor for, searchable and sortable.",
+  },
+  {
+    id: "shares",
+    label: "Shares",
+    href: "/resources/shares",
+    group: "directory",
+    requires: "resources:read",
+    description: "Every share on every server, searchable and sortable.",
   },
   {
     id: "governance",
@@ -149,6 +191,11 @@ export function visibleNavItems(
 ): NavItem[] {
   const held = new Set(capabilities);
   return items.filter((item) => item.requires === null || held.has(item.requires));
+}
+
+/** The items that sit above the groups (Overview), in order. */
+export function ungroupedNavItems(items: readonly NavItem[]): NavItem[] {
+  return items.filter((item) => item.group === null);
 }
 
 /**

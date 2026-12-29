@@ -340,23 +340,27 @@ class TestWhereTheCostStillFollowsTheEstate:
         )
 
     async def test_the_principal_listings_do_not_share_the_defect(
-        self, client: AsyncClient
+        self, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The contrast that makes the finding actionable: two of the three already page well.
 
-        Neither reports a total, because neither builds one: both ask the database for one page
-        of rows with a keyset cursor and resolve exactly what comes back.
+        They state a total now (D-ADG-4: a count of **candidates**, one indexed SQL count), but
+        a total here is not the defect: the engine still runs on exactly the page, never on the
+        whole candidate set. What this holds is the resolution count, not the absence of a total.
         """
         await load(client, LARGE)
+        counter = _count_resolutions(monkeypatch)
         for url in (
             f"/api/v1/access/principals/{SUBJECT}/shares?limit=25",
             f"/api/v1/access/principals/{SUBJECT}/resources?limit=25",
         ):
+            counter.reset()
             page = (await client.get(url)).json()["page"]
-            assert page["total"] is None, (
-                f"{url} reports a total of {page['total']}, which means it materialized the "
-                "whole answer to serve one page"
+            assert counter.calls <= 25, (
+                f"{url} resolved {counter.calls} access checks to serve a page of 25: it "
+                "materialized more than the page"
             )
+            assert page["total"] > 25 and page["total_kind"] == "exact"
             assert page["has_more"] is True
             assert page["next_cursor"]
 

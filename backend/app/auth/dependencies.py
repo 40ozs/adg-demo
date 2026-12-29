@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import hmac
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any
 
 from anyio import to_thread
 from fastapi import Depends, Header, HTTPException, Request, status
 
+from app.auth.anonymous import AnonymousGate
 from app.auth.principal import (
     AuthenticatedPrincipal,
     ClaimsMapping,
@@ -162,10 +163,37 @@ async def optional_principal(
     return principal
 
 
+async def anonymous_admission(request: Request) -> AsyncIterator[AuthenticatedPrincipal | None]:
+    """The anonymous principal when this request is admitted as one (D-ADG-10B), else ``None``.
+
+    ``None`` whenever the deployment has no anonymous gate (everywhere but the opted-in demo
+    release), so this is a no-op outside it. A yield dependency so that the concurrency slot an
+    admitted request holds is released when the response is done, on every path. The
+    ``Cache-Control`` and ``Vary`` headers are not set here: the gate flags the request and one
+    middleware (``app.main``) marks every anonymous response, refusals included.
+    """
+    gate: AnonymousGate | None = getattr(request.app.state, "anonymous_gate", None)
+    admitted = None if gate is None else gate.admit(request)
+    try:
+        if gate is not None and admitted is not None and not await gate.marker_ok(request):
+            gate.release()
+            admitted = None  # the database no longer says demo: the ordinary 401
+        yield admitted
+    finally:
+        if gate is not None and admitted is not None:
+            gate.release()
+
+
 async def authenticated_principal(
     principal: Annotated[AuthenticatedPrincipal | None, Depends(optional_principal)],
+    anonymous: Annotated[AuthenticatedPrincipal | None, Depends(anonymous_admission)],
 ) -> AuthenticatedPrincipal:
-    """The caller's principal. 401 when there is none."""
+    """The caller's principal. 401 when there is none.
+
+    A bearer principal always wins; ``anonymous`` is only ever set for a request that carried
+    no credential at all (see :mod:`app.auth.anonymous`).
+    """
+    principal = principal or anonymous
     if principal is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

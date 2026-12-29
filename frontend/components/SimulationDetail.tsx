@@ -78,6 +78,9 @@ export function StoredResultPanel({
 
       {report.deltas && report.deltas.length > 0 && (
         <SortableTable
+      id="simulation-deltas-stored"
+          complete={report.complete !== false}
+          nextAction="Run the proposal again with larger bounds or fewer changes to get a result that can be sorted."
           className="access-table"
           rowHeader={null}
           columns={[

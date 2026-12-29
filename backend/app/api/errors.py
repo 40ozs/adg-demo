@@ -52,6 +52,10 @@ REQUEST_ID_PATTERN: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 MESSAGES: Final[dict[str, str]] = {
     "validation_failed": "The request is not valid; detail says what to correct.",
     "invalid_cursor": "The cursor is not one this endpoint issued. Repeat the request without it.",
+    "invalid_sort": "The sort is not one this list offers; detail names the keys it does.",
+    "sort_not_available": (
+        "This list cannot be completely ordered by that key here; the previous order stands."
+    ),
     "not_found": "The requested resource was not found.",
     "method_not_allowed": "This method is not allowed on this path.",
     "conflict": "The request conflicts with the current state.",
@@ -102,14 +106,17 @@ def error_response(
     content: dict[str, Any],
     code: str | None = None,
     headers: dict[str, str] | None = None,
+    details: list[dict[str, Any]] | None = None,
 ) -> JSONResponse:
-    """``content`` unchanged, plus the C5 ``error`` member."""
+    """``content`` unchanged, plus the C5 ``error`` member (``details``: value-free objects)."""
     code = code or _code_for(status_code)
-    envelope = {
+    envelope: dict[str, Any] = {
         "code": code,
         "message": MESSAGES.get(code, "The request could not be completed."),
         "request_id": request_id_for(request),
     }
+    if details:
+        envelope["details"] = details
     return JSONResponse(
         status_code=status_code, content={**content, "error": envelope}, headers=headers
     )

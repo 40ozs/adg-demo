@@ -166,7 +166,7 @@ export interface Principal {
   subject: string;
   display_name: string | null;
   email: string | null;
-  source: "oidc" | "development" | "collector_key";
+  source: "oidc" | "development" | "collector_key" | "anonymous";
   development: boolean;
   roles: string[];
   capabilities: string[];
@@ -355,6 +355,8 @@ export interface CollectionOperations {
   scopes: ScopeOperations[];
   counts: ObjectCounts;
   errors: CollectorErrorGroup[];
+  /** Where this page of error groups sits in all of them (total is the number of distinct codes, exact). */
+  errors_page: PageInfo;
   total_errors: number;
 }
 
@@ -363,6 +365,13 @@ export interface PageInfo {
   has_more: boolean;
   next_cursor: string | null;
   total: number | null;
+  /**
+   * What `total` is (D-ADG-4): `exact`, `lower_bound` (a bounded traversal that stopped at a limit, named in
+   * `truncation`) or `none` (not countable within the request budget). A lower bound is never presented as a total.
+   * Absent on a server older than the sort API.
+   */
+  total_kind?: "exact" | "lower_bound" | "none";
+  truncation?: string | null;
 }
 
 /**
@@ -388,11 +397,13 @@ export const API_ERROR_CODES = [
   "forbidden",
   "internal_error",
   "invalid_cursor",
+  "invalid_sort",
   "method_not_allowed",
   "not_found",
   "not_implemented",
   "query_timeout",
   "service_unavailable",
+  "sort_not_available",
   "unauthenticated",
   "validation_failed",
 ] as const;
@@ -475,6 +486,16 @@ export interface SkippedCategory {
   reason: string;
 }
 
+/** How many matches a searched category has, however many it shows. */
+export interface MatchCountView {
+  /** At most the cap. */
+  match_count: number;
+  /** `lower_bound` once the count stopped at its cap (match_count is the cap). */
+  match_count_kind: "exact" | "lower_bound";
+}
+
+export type SearchCategory = "identities" | "servers" | "shares" | "directories";
+
 export interface SearchResults {
   query: string;
   interpreted_as: "sid" | "unc_path" | "server" | "share" | "name";
@@ -485,6 +506,8 @@ export interface SearchResults {
   shares: ShareHit[];
   directories: DirectoryHit[];
   truncated: string[];
+  /** Per searched category; a category in `not_searched` has no entry (neither sorted nor counted). */
+  match_counts?: Partial<Record<SearchCategory, MatchCountView>>;
   not_searched: SkippedCategory[];
 }
 
@@ -692,6 +715,34 @@ export interface NtfsResourceSummary {
   declared_ace_count: number;
 }
 
+/**
+ * `GET /api/v1/directories` (A-4, contract A-R1): the current NTFS resource rows, the population global search reads for
+ * its directories category. `interpreted_as` and `interpretation` say how `q` was read, as `/search` does.
+ */
+export interface DirectoriesResponse {
+  /** The trimmed `q`; null without one. */
+  query?: string | null;
+  interpreted_as?: SearchResults["interpreted_as"] | null;
+  interpretation?: string | null;
+  /** Said when `q` cannot match any row (so an empty list is not read as a clean estate); null otherwise. */
+  q_note?: string | null;
+  items: NtfsResourceSummary[];
+  page: PageInfo;
+  /** The collection marker every list carries; the page reads collection status itself, so this is not drawn twice. */
+  coverage?: unknown;
+}
+
+/** `GET /api/v1/shares` (A-R4): every current share of every server; the interpretation fields are as for directories. */
+export interface AllSharesResponse {
+  query?: string | null;
+  interpreted_as?: SearchResults["interpreted_as"] | null;
+  interpretation?: string | null;
+  q_note?: string | null;
+  items: ShareSummary[];
+  page: PageInfo;
+  coverage?: unknown;
+}
+
 export interface SharesResponse {
   server: ServerSummary | null;
   items: ShareSummary[];
@@ -818,6 +869,8 @@ export interface TrusteeSharesResponse {
 
 export type AccessCertainty = "certain" | "at_most" | "at_least" | "uncertain";
 export type LimitingLayer = "none" | "smb_share" | "ntfs" | "both" | "unknown";
+/** What a verdict is, so a list can be ordered and read by it; `indeterminate` is "unknown", never "no access". */
+export type AccessOutcome = "granted" | "denied" | "no_grant" | "indeterminate";
 export type MemberInclusion = "users" | "non_groups" | "all";
 
 export interface RightsView {
@@ -882,6 +935,7 @@ export interface ResourceAccessView {
   resource: ResourceRef;
   share: ShareRef | null;
   access: boolean;
+  outcome: AccessOutcome;
   rights: RightsView;
   certainty: AccessCertainty;
   limiting_layer: LimitingLayer;
@@ -899,6 +953,7 @@ export interface PrincipalResourcesResponse {
 export interface PrincipalAccessView {
   principal: PrincipalSummary;
   access: boolean;
+  outcome: AccessOutcome;
   rights: RightsView;
   certainty: AccessCertainty;
   limiting_layer: LimitingLayer;
@@ -1781,6 +1836,8 @@ export interface AlertDeliveryView {
 export interface AlertDetailResponse {
   alert: AlertView;
   events: AlertEventView[];
+  /** Where this page of occurrences sits in all of them (total is exact). */
+  events_page: PageInfo;
   deliveries: AlertDeliveryView[];
 }
 

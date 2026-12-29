@@ -1,31 +1,22 @@
 import type { JSX } from "react";
+import { Breadcrumbs } from "@/components/Breadcrumbs";
 import Link from "next/link";
 
 import { daclNotes, inheritanceNotes } from "@/lib/acl";
-import {
-  fetchCollectionStatus,
-  fetchResourcePrincipals,
-  fetchShare,
-  fetchShareAcl,
-  fetchShareRootAcl,
-} from "@/lib/api/adg";
+import { fetchCollectionStatus, fetchShare } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import { recentOwner } from "@/lib/recent-owner";
-import type { CollectionStatus, ShareDetailView } from "@/lib/contracts";
-import { cursorFor, decodeTrail, hrefWith, pageNavigation, type Trail } from "@/lib/paging";
+import type { ShareDetailView } from "@/lib/contracts";
+import { hrefWith } from "@/lib/paging";
 import { directoryHref, serverHref } from "@/lib/resources";
 import { classify, coverageCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
-import {
-  EnumerationNotice,
-  FindingsNotice,
-  PrincipalAccessTable,
-} from "@/components/EffectiveAccess";
 import { FactList, Maybe, NoteList, Provenance, TriState } from "@/components/Facts";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { EffectiveLayer, FactSection, RawLayer } from "@/components/Layer";
-import { PagePosition, Pager } from "@/components/Pager";
-import { NtfsAceTable, ShareAceTable } from "@/components/RawAcl";
+import { ResourcePrincipalsList } from "@/components/lists/AccessLists";
+import { NtfsAclList, ShareAclList } from "@/components/lists/AclLists";
+import { segment } from "@/lib/api/browser";
 import { ForgetRecentView, RecordRecentView } from "@/components/RecentlyViewed";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { Tabs, type TabDefinition } from "@/components/Tabs";
@@ -73,6 +64,13 @@ export default async function SharePage({
         {detail.failure.kind === "not_found" && (
           <ForgetRecentView owner={recentOwner(viewer.principal.subject)} kind="share" entityKey={key} />
         )}
+        <Breadcrumbs
+          crumbs={[
+            { label: "Overview", href: "/" },
+            { label: "Resources", href: "/resources", list: true },
+            { label: "Share", href: null },
+          ]}
+        />
         <h1>Share</h1>
         <p className="muted">
           <code>{key}</code>
@@ -81,7 +79,7 @@ export default async function SharePage({
           state={classify(detail, {
             isEmpty: () => false,
             coverage: coverageData,
-            subject: "share",
+            subject: "this share",
           })}
         />
       </>
@@ -91,29 +89,25 @@ export default async function SharePage({
   const share = detail.data;
   const tabs = tabsFor(share);
   const current = tabs.find((tab) => tab.id === single(params.tab))?.id ?? tabs[0].id;
-  const trail = decodeTrail(single(params.p));
 
   return (
-    <>
+    <div className="record">
       <RecordRecentView
         owner={recentOwner(viewer.principal.subject)}
         kind="share"
         entityKey={share.key}
         label={share.name}
       />
-      <nav className="breadcrumb" aria-label="Location">
-        <ol>
-          <li>
-            <Link href="/resources">Servers</Link>
-          </li>
-          <li>
-            <Link href={serverHref(share.server_key)}>{share.server?.name ?? share.server_key}</Link>
-          </li>
-          <li>
-            <span aria-current="page">{share.name}</span>
-          </li>
-        </ol>
-      </nav>
+      <Breadcrumbs
+        crumbs={[
+          { label: "Overview", href: "/" },
+          { label: "Resources", href: "/resources", list: true },
+          // The Shares list as it was left (its search, narrowing, sort and page), as the Directories crumb is for a directory.
+          { label: "Shares", href: "/resources/shares", list: true },
+          { label: share.server?.name ?? share.server_key, href: serverHref(share.server_key), list: true },
+          { label: share.name, href: null },
+        ]}
+      />
 
       <h1>
         {share.unc_path} <span className="title-kind">share</span>
@@ -124,10 +118,9 @@ export default async function SharePage({
       <Identity share={share} />
 
       <Tabs label="Share sections" tabs={tabs} current={current} />
-      <PagePosition trail={trail} firstPageHref={hrefWith(PATH, { key: share.key, tab: current })} />
 
-      {await panel({ share, tab: current, token, trail, coverage: coverageData })}
-    </>
+      {await panel({ share, tab: current })}
+    </div>
   );
 }
 
@@ -195,9 +188,6 @@ function Identity({ share }: { share: ShareDetailView }): JSX.Element {
 interface PanelOptions {
   share: ShareDetailView;
   tab: string;
-  token: string;
-  trail: Trail;
-  coverage: CollectionStatus | null;
 }
 
 async function panel(options: PanelOptions): Promise<JSX.Element> {
@@ -212,80 +202,33 @@ async function panel(options: PanelOptions): Promise<JSX.Element> {
 }
 
 async function shareAclPanel(options: PanelOptions): Promise<JSX.Element> {
-  const { share, token, trail, coverage } = options;
-  const result = await fetchShareAcl(token, share.key, { cursor: cursorFor(trail) });
-  const state = classify(result, {
-    isEmpty: (data) => data.entries.length === 0,
-    coverage,
-    subject: "share-level entries",
-  });
-
+  const { share } = options;
   return (
     <RawLayer title="Share-level ACL" id="panel-share-acl" layer="SMB share">
-      <StateMessage state={state} />
-      {state.kind === "ready" && (
-        <>
-          <ShareAceTable entries={state.data.entries} shareKey={share.key} />
-          <Pager
-            navigation={pageNavigation({
-              basePath: PATH,
-              params: { key: share.key, tab: "share-acl" },
-              trailParam: "p",
-              trail,
-              nextCursor: state.data.page.next_cursor,
-            })}
-            page={state.data.page}
-            subject="entries"
-          />
-        </>
-      )}
+      <ShareAclList shareKey={share.key} />
     </RawLayer>
   );
 }
 
 async function rootAclPanel(options: PanelOptions): Promise<JSX.Element> {
-  const { share, token, trail, coverage } = options;
-  const result = await fetchShareRootAcl(token, share.key, { cursor: cursorFor(trail) });
-  const state = classify(result, {
-    isEmpty: (data) => data.entries.length === 0,
-    coverage,
-    subject: "NTFS entries on the share root",
-  });
-
+  const { share } = options;
   return (
     <RawLayer title="NTFS ACL of the directory this share publishes" id="panel-root-acl" layer="NTFS">
       <p className="muted">
         A different descriptor from the one above, on a different object, enforced by a
         different component. Remote access has to satisfy both.
       </p>
-      <StateMessage state={state} />
-      {state.kind === "ready" && (
-        <>
-          {state.data.resource && (
-            <p className="muted">
-              Directory: <Link href={directoryHref(state.data.resource.key)}>{state.data.resource.path}</Link>
-            </p>
-          )}
-          <NtfsAceTable entries={state.data.entries} resourceKey={state.data.resource?.path} />
-          <Pager
-            navigation={pageNavigation({
-              basePath: PATH,
-              params: { key: share.key, tab: "root-acl" },
-              trailParam: "p",
-              trail,
-              nextCursor: state.data.page.next_cursor,
-            })}
-            page={state.data.page}
-            subject="entries"
-          />
-        </>
-      )}
+      <NtfsAclList
+        tableId="root-acl"
+        path={`/api/v1/shares/${segment(share.key)}/root-acl`}
+        resourceKey={share.root_resource?.path}
+      />
     </RawLayer>
   );
 }
 
 async function effectivePanel(options: PanelOptions): Promise<JSX.Element> {
-  const { share, token, trail, coverage } = options;
+  const { share } = options;
   const root = share.root_resource;
 
   if (root === null) {
@@ -306,38 +249,13 @@ async function effectivePanel(options: PanelOptions): Promise<JSX.Element> {
     );
   }
 
-  const result = await fetchResourcePrincipals(token, root.key, { cursor: cursorFor(trail) });
-  const state = classify(result, {
-    isEmpty: (data) => data.items.length === 0,
-    coverage,
-    subject: "identities with access",
-  });
-
   return (
     <EffectiveLayer title="Who can reach this share" id="panel-effective">
       <p className="muted">
         Evaluated over remote SMB against{" "}
         <Link href={directoryHref(root.key)}>{root.path}</Link>, so both layers apply.
       </p>
-      <StateMessage state={state} />
-      {state.kind === "ready" && (
-        <>
-          <EnumerationNotice enumeration={state.data.enumeration} />
-          <FindingsNotice findings={state.data.findings} />
-          <PrincipalAccessTable items={state.data.items} explainOn={root.key} />
-          <Pager
-            navigation={pageNavigation({
-              basePath: PATH,
-              params: { key: share.key, tab: "effective" },
-              trailParam: "p",
-              trail,
-              nextCursor: state.data.page.next_cursor,
-            })}
-            page={state.data.page}
-            subject="identities"
-          />
-        </>
-      )}
+      <ResourcePrincipalsList resourceKey={root.key} explainOn={root.key} />
     </EffectiveLayer>
   );
 }

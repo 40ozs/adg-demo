@@ -50,7 +50,13 @@ export interface ApiFailure {
 }
 
 export type ApiResult<T> =
-  | { ok: true; data: T; requestId?: string }
+  | {
+      ok: true;
+      data: T;
+      requestId?: string;
+      /** The response's `Date` header: the API's own clock, the only "now" a live deployment can name. */
+      date?: string;
+    }
   | { ok: false; failure: ApiFailure };
 
 export interface RequestOptions {
@@ -128,7 +134,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       failure: {
         kind: "unreachable",
         status: null,
-        message: `The ADG API at ${base} did not respond.`,
+        // No address in the words: they reach a signed-out visitor, and the deployment's internal origin is not theirs to read.
+        message: "The ADG API did not respond.",
         detail: error instanceof Error ? error.message : String(error),
       },
     };
@@ -137,7 +144,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (response.ok) {
     try {
       const requestId = response.headers.get("X-Request-ID") ?? undefined;
-      return { ok: true, data: (await response.json()) as T, requestId };
+      const date = response.headers.get("Date") ?? undefined;
+      return {
+        ok: true,
+        data: (await response.json()) as T,
+        requestId,
+        ...(date === undefined ? {} : { date }),
+      };
     } catch (error) {
       return {
         ok: false,

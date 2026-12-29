@@ -1,4 +1,7 @@
 import type { JSX } from "react";
+
+import { BeforeAfterDetail } from "@/components/BeforeAfterDetail";
+import { SortableTable } from "@/components/SortableTable";
 import Link from "next/link";
 
 import type {
@@ -59,8 +62,11 @@ export function SeverityBadge({ severity }: { severity: ChangeView["severity"] }
  */
 export function ChangeSummaryStrip({
   summary,
+  searching = false,
 }: {
   summary: ChangeSummaryResponse;
+  /** A search is active: the counts are the window's, taken before it. */
+  searching?: boolean;
 }): JSX.Element {
   const hidden = exclusionNotice(summary);
   const truncated = truncationNotice(summary);
@@ -69,7 +75,7 @@ export function ChangeSummaryStrip({
       <h2>In this window</h2>
       <p>
         <strong>{summary.total}</strong> changes recorded,{" "}
-        <strong>{summary.returned}</strong> shown.
+        <strong>{summary.returned}</strong> {searching ? "pass the filters (counted before the search)" : "shown"}.
         {summary.highest_severity !== null && (
           <>
             {" "}
@@ -278,29 +284,17 @@ export function DeltaTable({ deltas }: { deltas: readonly FieldDeltaView[] }): J
     return null;
   }
   return (
-    <div className="table-scroll">
-      <table className="acl-table">
-        <caption>What moved</caption>
-        <thead>
-          <tr>
-            <th scope="col">Field</th>
-            <th scope="col">Before</th>
-            <th scope="col">After</th>
-            <th scope="col">Means</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((delta) => (
-            <tr key={delta.field}>
-              <th scope="row">{delta.field}</th>
-              <td>{renderValue(delta.before)}</td>
-              <td>{renderValue(delta.after)}</td>
-              <td>{delta.significance}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <SortableTable
+      id="change-field-deltas"
+      className="acl-table"
+      caption="What moved"
+      columns={[{ label: "Field" }, { label: "Before" }, { label: "After" }, { label: "Means" }]}
+      rows={rows.map((delta) => ({
+        key: delta.field,
+        sort: [delta.field, renderValue(delta.before), renderValue(delta.after), delta.significance],
+        cells: [delta.field, renderValue(delta.before), renderValue(delta.after), delta.significance],
+      }))}
+    />
   );
 }
 
@@ -316,39 +310,24 @@ export function BeforeAfter({ change }: { change: ChangeView }): JSX.Element | n
     return null;
   }
   return (
-    <div className="table-scroll">
-      <table className="acl-table">
-        <caption>Before and after</caption>
-        <thead>
-          <tr>
-            <th scope="col">Field</th>
-            <th scope="col">Before</th>
-            <th scope="col">After</th>
-          </tr>
-        </thead>
-        <tbody>
-          {fieldNames(change).map((name) => (
-            <tr key={name}>
-              <th scope="row">{name}</th>
-              <td>
-                {change.before === null ? (
-                  <span className="muted">not recorded</span>
-                ) : (
-                  renderValue(change.before.state?.[name])
-                )}
-              </td>
-              <td>
-                {change.after.state === null ? (
-                  <span className="muted">gone — a scan looked and did not find it</span>
-                ) : (
-                  renderValue(change.after.state[name])
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <BeforeAfterDetail
+      label="Before and after"
+      rows={fieldNames(change).map((name) => ({
+        term: name,
+        before:
+          change.before === null ? (
+            <span className="muted">not recorded</span>
+          ) : (
+            renderValue(change.before.state?.[name])
+          ),
+        after:
+          change.after.state === null ? (
+            <span className="muted">gone — a scan looked and did not find it</span>
+          ) : (
+            renderValue(change.after.state[name])
+          ),
+      }))}
+    />
   );
 }
 
@@ -380,6 +359,66 @@ export function ImpactCaveat({
     <div className="banner banner-warning" role="status">
       <h3>Not conclusive</h3>
       <p>{text}</p>
+    </div>
+  );
+}
+
+/**
+ * One change opened in place in the Changes table: everything the row's columns do not say. The row keeps the object,
+ * what happened, the effect on access, its severity and rule; this adds the window in words, the links, the collector
+ * time, what moved and the stored before and after, in the order a reader asks for them.
+ */
+export function ChangeExpansion({
+  change,
+  edits,
+  impactHref,
+  timelineHref,
+}: {
+  change: ChangeView;
+  edits: readonly AceEditView[];
+  impactHref: ((change: ChangeView) => string) | null;
+  timelineHref: (change: ChangeView) => string;
+}): JSX.Element {
+  const action = actionWording(change.action);
+  const reconstruction = reconstructionCaveat(change);
+  return (
+    <div className="change-expansion">
+      <p>{headline(change, edits)}</p>
+      <p className="muted">
+        {windowWording(change.window)} <code>{change.key}</code>
+      </p>
+      {reconstruction !== null && (
+        <div className="banner banner-info" role="status">
+          <p>{reconstruction}</p>
+        </div>
+      )}
+      <p>
+        <Link href={timelineHref(change)}>Full history of this object</Link>
+        {impactHref !== null && (
+          <>
+            {" · "}
+            <Link href={impactHref(change)}>Why access changed</Link>
+          </>
+        )}
+        {change.rule_ids.length > 0 && <span className="muted"> · Rule: {change.rule_ids.join(", ")}</span>}
+      </p>
+      <p className="muted">
+        Recorded at {change.at}, which is when a collector looked rather than when the change happened.
+      </p>
+      {(change.action === "first_observed" || change.action === "removed") && <p className="muted">{action.explanation}</p>}
+      {change.subject.container_key !== null && (
+        <p className="muted">
+          On <code>{change.subject.container_key}</code>
+          {change.subject.related_key !== null && (
+            <>
+              {" "}
+              for <code>{change.subject.related_key}</code>
+            </>
+          )}
+        </p>
+      )}
+      <DeltaTable deltas={change.deltas} />
+      <BeforeAfter change={change} />
     </div>
   );
 }

@@ -23,7 +23,9 @@ import binascii
 import json
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.listing import InvalidCursor
 
 __all__ = [
     "DEFAULT_LIMIT",
@@ -46,14 +48,6 @@ _KEYSET: Final = "k"
 _OFFSET: Final = "o"
 
 
-class InvalidCursor(ValueError):
-    """A cursor was malformed or belongs to a different endpoint. Maps to HTTP 422.
-
-    Rejected rather than ignored: silently restarting from the first page would make a
-    client's second page look like a complete result set.
-    """
-
-
 class PageInfo(BaseModel):
     """Where a caller is in a list, and how to continue."""
 
@@ -66,10 +60,28 @@ class PageInfo(BaseModel):
     total: int | None = Field(
         default=None,
         description=(
-            "Exact number of items across all pages, when the endpoint can count them "
-            "cheaply. Null means not counted, never zero."
+            "Number of items across all pages, when the endpoint can count them cheaply; "
+            "total_kind says how far to trust it. Null means not counted, never zero."
         ),
     )
+    total_kind: Literal["exact", "lower_bound", "none"] = Field(
+        default="none",
+        description=(
+            "exact: total is the whole size of the set. lower_bound: a bounded traversal or "
+            "enumeration stopped at a limit (truncation names it); there may be more, so no "
+            "page count may be shown. none: not counted. Defaults to exact when a total is "
+            "given and none otherwise."
+        ),
+    )
+    truncation: str | None = Field(
+        default=None, description="What stopped a lower_bound count, when total_kind says so."
+    )
+
+    @model_validator(mode="after")
+    def _kind_follows_total(self) -> PageInfo:
+        if "total_kind" not in self.model_fields_set:
+            self.total_kind = "exact" if self.total is not None else "none"
+        return self
 
 
 class OffsetPageInfo(PageInfo):

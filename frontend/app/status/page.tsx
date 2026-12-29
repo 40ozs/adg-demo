@@ -21,6 +21,7 @@ export default async function StatusPage() {
   return (
     <>
       <h1>System status</h1>
+      <p className="muted">Whether the API and the services it depends on answer, and the addresses this web app uses.</p>
       <p className="muted">
         Browser API base URL: <code>{browserApiUrl}</code> (from{" "}
         <code>NEXT_PUBLIC_ADG_API_URL</code>) <CopyButton label="the browser API base URL" value={browserApiUrl} />
@@ -59,6 +60,7 @@ export default async function StatusPage() {
           <div className="card">
             <h2>Dependencies</h2>
             <SortableTable
+      id="status-dependencies"
               rowHeader={null}
               columns={[
                 { label: "Dependency" },

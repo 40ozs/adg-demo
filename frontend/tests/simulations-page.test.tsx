@@ -58,6 +58,7 @@ vi.mock("@/lib/api/adg", () => ({
 }));
 
 import * as adg from "@/lib/api/adg";
+import { mockApi } from "./list-support";
 import { currentViewer } from "@/lib/auth/current";
 import SimulationsPage from "@/app/simulations/page";
 import SimulationDetailPage from "@/app/simulations/[simulationId]/page";
@@ -145,9 +146,9 @@ beforeEach(() => {
 
 describe("the proposals listing", () => {
   it("says nothing will be applied before it lists anything", async () => {
-    vi.mocked(adg.fetchSimulations).mockResolvedValue(ok(listing()));
+    mockApi(() => listing());
 
-    render(await SimulationsPage({ searchParams: Promise.resolve({}) }));
+    render(await SimulationsPage());
 
     expect(screen.getByRole("alert")).toHaveTextContent("NO CHANGES WILL BE APPLIED");
     expect(screen.getByRole("link", { name: "Write a new proposal" })).toBeInTheDocument();
@@ -156,24 +157,20 @@ describe("the proposals listing", () => {
   it("still says it when the API cannot be reached", async () => {
     // The state where a half-rendered page is most likely to be misread is the one where the
     // notice matters most, so it does not come from the response body alone.
-    vi.mocked(adg.fetchSimulations).mockResolvedValue({
-      ok: false,
-      failure: { kind: "unreachable", status: null, message: "The API is not answering." },
-    });
+    mockApi(() => ({ status: 503, body: { detail: "down" } }));
 
-    render(await SimulationsPage({ searchParams: Promise.resolve({}) }));
+    render(await SimulationsPage());
 
     expect(screen.getAllByRole("alert")[0]).toHaveTextContent("NO CHANGES WILL BE APPLIED");
+    expect(await screen.findByText(/could not be read|cannot be reached|unavailable/i)).toBeInTheDocument();
   });
 
   it("marks a proposal measured against a state the estate has moved on from", async () => {
-    vi.mocked(adg.fetchSimulations).mockResolvedValue(
-      ok(listing({ simulations: [storedSimulation({ baseline: simBaseline({ stale: true }) })] })),
-    );
+    mockApi(() => listing({ simulations: [storedSimulation({ baseline: simBaseline({ stale: true }) })] }));
 
-    render(await SimulationsPage({ searchParams: Promise.resolve({}) }));
+    render(await SimulationsPage());
 
-    expect(screen.getByText("the estate has moved since")).toBeInTheDocument();
+    expect(await screen.findByText("the estate has moved since")).toBeInTheDocument();
   });
 });
 
@@ -236,7 +233,8 @@ describe("one proposal", () => {
       await SimulationDetailPage({ params: Promise.resolve({ simulationId: "missing" }) }),
     );
 
-    expect(screen.getByRole("link", { name: "Back to proposals" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Not found: this proposal");
+    expect(screen.queryByRole("link", { name: "Back to proposals" })).toBeNull(); // the breadcrumb row's link is the only one
     expect(screen.queryByRole("button", { name: "Run this proposal again" })).toBeNull();
   });
 });

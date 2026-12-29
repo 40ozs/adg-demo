@@ -72,6 +72,7 @@ from app.governance.model import (
     ReviewDecision,
     ReviewItem,
 )
+from app.governance.repository import CAMPAIGNS, ITEMS
 from app.governance.review import (
     MAX_DRIFT_ITEMS,
     AccessAt,
@@ -94,6 +95,7 @@ from app.governance.service import (
     QueueEntry,
     ReviewerProgress,
 )
+from app.listing import ListRequest, SortQuery
 from app.repositories import MembershipRepository
 
 router = APIRouter(prefix="/api/v1/governance", tags=["governance"])
@@ -1010,25 +1012,35 @@ async def list_campaigns(
     mine: Annotated[
         bool, Query(description="Only campaigns this caller has an active assignment on.")
     ] = False,
+    sort: SortQuery = None,
     limit: Annotated[int | None, Query(ge=1, le=MAX_LIMIT)] = None,
-    cursor: Annotated[str | None, Query(description="Opaque cursor from a previous page.")] = None,
+    cursor: Annotated[
+        str | None, Query(max_length=2048, description="Opaque cursor from a previous page.")
+    ] = None,
 ) -> CampaignListResponse:
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
-    campaigns, has_more = await GovernanceService(session).list_campaigns(
+    request = ListRequest.build(
+        CAMPAIGNS,
+        sort=sort,
+        cursor=cursor,
+        caller=principal,
+        filters={"status": campaign_status.value if campaign_status else None, "mine": mine},
+    )
+    page = await GovernanceService(session).list_campaigns(
         status=campaign_status,
         reviewer_subject=principal.subject if mine else None,
         limit=page_size,
-        offset=offset,
+        request=request,
     )
     # One lookup for the whole page, never one per row.
-    names = await _scope_names(session, (scope for item in campaigns for scope in item.scopes))
+    names = await _scope_names(session, (scope for item in page.items for scope in item.scopes))
     return CampaignListResponse(
-        items=[_campaign_view(campaign, names) for campaign in campaigns],
+        items=[_campaign_view(campaign, names) for campaign in page.items],
         page=PageInfo(
             limit=page_size,
-            has_more=has_more,
-            next_cursor=encode_offset_cursor(offset + page_size) if has_more else None,
+            has_more=page.has_more,
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
+            total=page.total,
         ),
     )
 
@@ -1194,11 +1206,27 @@ async def list_items(
         str | None, Query(max_length=512, pattern=PRINTABLE_IDENTIFIER)
     ] = None,
     target_key: Annotated[str | None, Query(max_length=512, pattern=PRINTABLE_IDENTIFIER)] = None,
+    sort: SortQuery = None,
     limit: Annotated[int | None, Query(ge=1, le=MAX_LIMIT)] = None,
-    cursor: Annotated[str | None, Query(description="Opaque cursor from a previous page.")] = None,
+    cursor: Annotated[
+        str | None, Query(max_length=2048, description="Opaque cursor from a previous page.")
+    ] = None,
 ) -> ItemListResponse:
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
+    request = ListRequest.build(
+        ITEMS,
+        sort=sort,
+        cursor=cursor,
+        caller=principal,
+        path={"campaign": str(campaign_id)},
+        filters={
+            "status": item_status.value if item_status else None,
+            "mine": mine,
+            "unassigned": unassigned,
+            "principal_key": principal_key,
+            "target_key": target_key,
+        },
+    )
     page = await GovernanceService(session).list_items(
         campaign_id,
         status=item_status,
@@ -1207,14 +1235,14 @@ async def list_items(
         principal_key=principal_key,
         target_key=target_key,
         limit=page_size,
-        offset=offset,
+        request=request,
     )
     return ItemListResponse(
         items=[_item_view(item) for item in page.items],
         page=PageInfo(
             limit=page_size,
             has_more=page.has_more,
-            next_cursor=encode_offset_cursor(offset + page_size) if page.has_more else None,
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
             total=page.total,
         ),
     )

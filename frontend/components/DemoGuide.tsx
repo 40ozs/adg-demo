@@ -9,7 +9,7 @@ import type {
   DemoPolicyEntry,
   DemoScenario,
 } from "@/lib/contracts";
-import { DataTable } from "enterprise-ui";
+import { SortableTable } from "@/components/SortableTable";
 
 import { CrossAppLink } from "@/components/CrossAppLink";
 import { resolveCrossAppLink } from "@/lib/cross-app/resolver";
@@ -255,8 +255,8 @@ export function DemoCoverageAndRecovery({
     time_budget_ms: drill.drill_window_ms === null ? null : String(drill.drill_window_ms),
   });
   const targets: Record<string, string | null> = {
-    risks: "/risks#risk-reading",
-    coverage: "/risks#risk-coverage",
+    risks: "/risks",
+    coverage: "/risks",
     collectors: "/collectors",
     answer:
       investigation === undefined
@@ -314,37 +314,29 @@ export function DemoGenerationList({
   baseline: number;
 }): JSX.Element {
   return (
-    <DataTable
-      columns={[
-        {
-          key: "generation",
-          header: "Scan generation",
-          render: (generation: DemoGeneration) => (
-            <>
-              <code>{generation.name}</code>
-              {generation.in_baseline ? "" : " (beyond the baseline)"}
-            </>
-          ),
-        },
-        { key: "observed", header: "Observed", render: (generation: DemoGeneration) => generation.description },
-        {
-          key: "state",
-          header: "State",
-          render: (generation: DemoGeneration) => (
-            <span className={generation.applied ? "status-ok" : "muted"}>
-              {generation.applied ? "applied" : "not yet applied"}
-            </span>
-          ),
-        },
-      ]}
-      rows={generations}
-      rowKey={(generation) => generation.name}
+    <SortableTable
+      id="demo-generations"
       caption={
         <span className="muted">
           A reset installs the first {baseline} of {generations.length}. Each generation is a
           set of collector-protocol runs posted through ADG&rsquo;s own ingestion routes.
         </span>
       }
+      columns={[{ label: "Scan generation" }, { label: "Observed" }, { label: "State" }]}
+      rows={generations.map((generation) => ({
+        key: generation.name,
+        sort: [generation.name, generation.description, generation.applied ? "applied" : "not yet applied"],
+        cells: [
+          <>
+            <code>{generation.name}</code>
+            {generation.in_baseline ? "" : " (beyond the baseline)"}
+          </>,
+          generation.description,
+          <span key="state" className={generation.applied ? "status-ok" : "muted"}>
+            {generation.applied ? "applied" : "not yet applied"}
+          </span>,
+        ],
+      }))}
     />
   );
 }

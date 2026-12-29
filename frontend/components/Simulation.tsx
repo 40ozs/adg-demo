@@ -1,12 +1,10 @@
 import type { JSX } from "react";
-import Link from "next/link";
 
 import type {
   SimulationApplicationView,
   SimulationBaselineView,
   SimulationDeltaView,
   SimulationReportView,
-  StoredSimulationView,
 } from "@/lib/contracts";
 import { principalLabel } from "@/lib/identity";
 import { Identifier } from "@/components/Facts";
@@ -237,6 +235,9 @@ export function DeltaTable({ report }: { report: SimulationReportView }): JSX.El
         evaluated.
       </p>
       <SortableTable
+      id="simulation-deltas-live"
+        complete={report.complete !== false}
+        nextAction="Run the proposal again with larger bounds or fewer changes to get a result that can be sorted."
         className="access-table"
         rowHeader={null}
         columns={[
@@ -364,49 +365,6 @@ export function SimulationReport({
       <BaselinePanel baseline={report.baseline} />
       <CostFooter report={report} />
     </>
-  );
-}
-
-export function StoredSimulationsTable({
-  simulations,
-}: {
-  simulations: readonly StoredSimulationView[];
-}): JSX.Element {
-  return (
-    <SortableTable
-      className="access-table"
-      caption="Sorting orders the rows on this page."
-      rowHeader={null}
-      columns={[
-        { label: "Proposal" },
-        { label: "Changes", type: "number" },
-        { label: "Written", type: "date" },
-        { label: "Baseline" },
-      ]}
-      rows={simulations.map((item) => ({
-        key: item.simulation_id,
-        sort: [item.name, item.change_count, item.created_at, item.baseline.stale],
-        cells: [
-          <>
-            <Link href={`/simulations/${item.simulation_id}`}>{item.name}</Link>
-            {item.description && <p className="muted">{item.description}</p>}
-          </>,
-          <>
-            {item.change_count}
-            <p className="muted">{item.changes[0]?.description}</p>
-          </>,
-          <>
-            {item.created_at}
-            {item.created_by && <p className="muted">{item.created_by}</p>}
-          </>,
-          item.baseline.stale ? (
-            <span key="baseline" className="status-warn">the estate has moved since</span>
-          ) : (
-            <span key="baseline" className="muted">current</span>
-          ),
-        ],
-      }))}
-    />
   );
 }
 

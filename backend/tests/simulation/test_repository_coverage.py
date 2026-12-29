@@ -84,6 +84,11 @@ RESOURCE_REFUSED = frozenset(
         "servers_by_keys",
         "list_shares",
         "count_shares",
+        # The current-state inventories behind /directories and /shares (A-4, A-R4).
+        "list_directories",
+        "count_directories",
+        "list_all_shares",
+        "count_all_shares",
         "has_aces",
         "share_acl",
         "count_acl",
@@ -96,6 +101,9 @@ RESOURCE_REFUSED = frozenset(
         "shares_referencing",
         "count_shares_referencing",
         "reference_keys_for",
+        # The sorted effective-access lists (B2): stored candidates only, never simulated.
+        "named_by_page",
+        "count_named_by",
     }
 )
 

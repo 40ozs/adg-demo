@@ -1,11 +1,21 @@
 "use client";
 
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
 
-import { NAV_ITEMS, activeNavItem, groupNavItems, visibleNavItems, type NavItem } from "@/lib/nav";
+import { useRecordList } from "@/components/Breadcrumbs";
+import { useNavMenu } from "@/components/NavMenu";
+import { usePendingNav } from "@/components/PendingNav";
+
+import {
+  NAV_ITEMS,
+  activeNavItem,
+  groupNavItems,
+  ungroupedNavItems,
+  visibleNavItems,
+  type NavItem,
+} from "@/lib/nav";
 
 /**
  * The primary navigation.
@@ -32,30 +42,41 @@ export function PrimaryNav({
   // distinction the whole product turns on -- so it must keep working for the next section
   // that lands ahead of its data, not only for whichever one happens to be unfinished today.
   items: source = NAV_ITEMS,
+  top,
 }: {
   capabilities: readonly string[];
   items?: readonly NavItem[];
+  /** Above the list, inside the sidebar: the shell puts the global search and the data clock here. */
+  top?: ReactNode;
 }): JSX.Element {
   const pathname = usePathname() ?? "/";
   const items = visibleNavItems(capabilities, source);
-  const current = activeNavItem(pathname, items);
-  // Below 1024px the list is collapsed behind a Menu button; CSS ignores `open` at >=1024px.
-  // Remember the path the menu was opened on: navigating elsewhere closes it without an effect.
-  const [openedOn, setOpenedOn] = useState<string | null>(null);
-  const open = openedOn === pathname;
+  // A user's page sits under /identities/principal, but the reader came from Users (or Groups): that item is current.
+  const recordList = useRecordList();
+  // Moving to another page: the destination's item is highlighted at once, not the page being left.
+  const pending = usePendingNav();
+  const current =
+    pending?.page === true
+      ? activeNavItem(pending.to, items)
+      : (recordList !== null ? items.find((item) => item.href === recordList.href) : undefined) ?? activeNavItem(pathname, items);
+  // Below 1024px the list is collapsed behind the header's Menu button (components/NavMenu.tsx); CSS ignores `open` at >=1024px.
+  const { open } = useNavMenu();
 
   return (
-    <nav className="shell-nav" aria-label="Primary" data-open={open ? "true" : "false"}>
-      <button
-        type="button"
-        className="nav-toggle"
-        aria-expanded={open}
-        aria-controls="primary-nav-list"
-        onClick={() => setOpenedOn(open ? null : pathname)}
-      >
-        Menu{current ? <span className="muted"> · {current.label}</span> : null}
-      </button>
+    <nav id="primary-nav" className="shell-nav" aria-label="Primary" data-open={open ? "true" : "false"}>
+      {top}
       <ul id="primary-nav-list">
+        {ungroupedNavItems(items).map((item: NavItem) => (
+          <li key={item.id} className="nav-top">
+            <Link
+              href={item.href}
+              aria-current={current?.id === item.id ? "page" : undefined}
+              title={item.description}
+            >
+              {item.label}
+            </Link>
+          </li>
+        ))}
         {groupNavItems(items).map((group) => (
           <li key={group.id} className="nav-group">
             <span className="nav-group-label" id={`nav-group-${group.id}`}>

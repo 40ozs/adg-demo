@@ -40,12 +40,14 @@ still current and is still reported with a ``None`` parent, exactly as above. Se
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, TypeVar
+from typing import Any, Final, TypeVar
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy import CompoundSelect, RowMapping, Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,19 +72,50 @@ from app.domain import (
     parse_local_path,
     parse_unc_path,
 )
+from app.listing import (
+    SORT_ORDERS,
+    Listing,
+    ListRequest,
+    Part,
+    count_rows,
+    fetch_page,
+    numeric_sid,
+    order_by,
+    rank,
+    sort_key,
+    substring,
+    text_ci,
+)
 from app.models.current import (
     current_ntfs_aces,
     current_ntfs_resources,
+    current_principals,
     current_servers,
     current_smb_share_aces,
     current_smb_shares,
 )
 from app.models.schema import ReferenceKind, principal_references
-from app.repositories.membership import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, RowLike
+from app.repositories.membership import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    Page,
+    RowLike,
+    principal_label,
+)
+from app.repositories.search import resource_path_predicate, share_match_predicates
 
 __all__ = [
+    "DIRECTORIES",
     "MAX_ACL_FETCH",
+    "RESOURCE_ACL",
+    "ROOT_ACL",
+    "SERVERS",
+    "SERVER_SHARES",
+    "SHARES",
+    "SHARE_ACL",
+    "TRUSTEE_SHARES",
     "UNCOMPARED_BOUNDARY_REASONS",
+    "CandidateScope",
     "NtfsAceRecord",
     "NtfsAclRecomputation",
     "NtfsBoundaryVerification",
@@ -98,6 +131,679 @@ __all__ = [
     "share_ace_record",
     "share_record",
 ]
+
+
+# ------------------------------------------------------------------- sort declarations
+
+_NEVER = "never missing (NOT NULL)"
+_V = current_servers.c
+_H = current_smb_shares.c
+_SHARE_COUNT = (
+    select(func.count())
+    .select_from(current_smb_shares)
+    .where(current_smb_shares.c.server_key == current_servers.c.server_key)
+    .scalar_subquery()
+)
+
+
+def _server_search(term: str | None) -> list[Any]:
+    """``q`` over a server's key, name, DNS and NetBIOS names and operating system."""
+    if not term:
+        return []
+    return [
+        substring(
+            term, _V.server_key, _V.name, _V.dns_host_name, _V.netbios_name, _V.operating_system
+        )
+    ]
+
+
+def _share_search(term: str | None) -> list[Any]:
+    """``q`` over a share's name, UNC path, description and local path."""
+    if not term:
+        return []
+    unc = sa.func.concat("\\\\", _H.server_key, "\\", _H.name)
+    return [substring(term, _H.name, unc, _H.description, _H.local_path)]
+
+
+def _keys(*keys: Any) -> dict[str, Any]:
+    return {key.name: key for key in keys}
+
+
+SERVERS: Final = Listing(
+    id="resources.servers",
+    route="/api/v1/servers",
+    key=_V.server_key,
+    key_name="server_key",
+    default="server_key",
+    sorts=_keys(
+        sort_key(
+            "server_key", _V.server_key, "text", column="server_key", missing=_NEVER, nullable=False
+        ),
+        sort_key("name", text_ci(_V.name), "text", column="name", missing=_NEVER, nullable=False),
+        sort_key(
+            "dns_host_name",
+            text_ci(_V.dns_host_name),
+            "text",
+            column="dns_host_name",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "netbios_name",
+            text_ci(_V.netbios_name),
+            "text",
+            column="netbios_name",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "computer_sid",
+            numeric_sid(_V.computer_sid),
+            "array",
+            column="computer_sid",
+            missing="not reported or not a well-formed SID sorts last",
+            order="numeric sub-authorities",
+        ),
+        sort_key(
+            "domain_sid",
+            numeric_sid(_V.domain_sid),
+            "array",
+            column="domain_sid",
+            missing="not reported or not a well-formed SID sorts last",
+            order="numeric sub-authorities",
+        ),
+        sort_key(
+            "is_domain_member",
+            _V.is_domain_member,
+            "bool",
+            column="is_domain_member",
+            missing="not established (null) sorts last",
+            order="false, true",
+        ),
+        sort_key(
+            "operating_system",
+            text_ci(_V.operating_system),
+            "text",
+            column="operating_system",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "share_count",
+            _SHARE_COUNT,
+            "int",
+            column="(count of smb_shares of the server)",
+            missing=_NEVER,
+            nullable=False,
+        ),
+    ),
+)
+
+
+def _share_sorts(share_key: Any, server: Any) -> dict[str, Any]:
+    """The share columns, over ``current_smb_shares``. ``share_key`` and ``server`` come from the
+    listing's own scope, so a share ACL recorded for a share nobody described still has them."""
+    name = _H.name
+    upper = sa.func.upper(name)
+    return _keys(
+        sort_key(
+            "share",
+            share_key,
+            "text",
+            column="share_key",
+            missing=_NEVER,
+            nullable=False,
+            order="server, then share name",
+        ),
+        sort_key("server", server, "text", column="server_key", missing=_NEVER, nullable=False),
+        sort_key(
+            "name",
+            text_ci(name),
+            "text",
+            column="name",
+            missing="a share no run described sorts last",
+        ),
+        sort_key(
+            "share_type",
+            rank(_H.share_type, SORT_ORDERS["share_type"]),
+            "int",
+            column="share_type",
+            missing="a share no run described sorts last",
+            order=", ".join(SORT_ORDERS["share_type"]),
+        ),
+        sort_key(
+            "local_path",
+            text_ci(_H.local_path),
+            "text",
+            column="local_path",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "description",
+            text_ci(_H.description),
+            "text",
+            column="description",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "concurrent_user_limit",
+            _H.concurrent_user_limit,
+            "int",
+            column="concurrent_user_limit",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "caching_mode",
+            text_ci(_H.caching_mode),
+            "text",
+            column="caching_mode",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "is_special",
+            _H.is_special,
+            "bool",
+            column="is_special",
+            missing="not reported (null) sorts last",
+            order="false, true",
+        ),
+        sort_key(
+            "is_hidden",
+            sa.case((name.is_(None), None), else_=sa.func.right(name, 1) == "$"),
+            "bool",
+            column="name",
+            missing="a share no run described sorts last",
+            order="false, true",
+            sql="right(name, 1) = '$'",
+        ),
+        sort_key(
+            "is_administrative",
+            sa.case(
+                (name.is_(None), None),
+                else_=sa.or_(upper.in_(["ADMIN$", "IPC$"]), upper.op("~")(r"^[A-Z]\$$")),
+            ),
+            "bool",
+            column="name",
+            missing="a share no run described sorts last",
+            order="false, true",
+            sql="upper(name) IN ('ADMIN$','IPC$') OR upper(name) ~ '^[A-Z]\\$$'",
+        ),
+        sort_key(
+            "carries_file_permissions",
+            sa.case((_H.share_type.is_(None), None), else_=_H.share_type == "disk"),
+            "bool",
+            column="share_type",
+            missing="a share no run described sorts last",
+            order="false, true",
+            sql="share_type = 'disk'",
+        ),
+    )
+
+
+SERVER_SHARES: Final = Listing(
+    id="resources.server_shares",
+    route="/api/v1/servers/{server}/shares",
+    key=_H.share_key,
+    key_name="share_key",
+    default="share",
+    sorts=_share_sorts(_H.share_key, _H.server_key),
+)
+
+
+def _all_share_sorts() -> dict[str, Any]:
+    """The columns of ``ShareSummary``, named as the row names them (``key``, ``server_key``,
+    ``unc_path`` ...), over the current shares of every server."""
+    renamed = {"share": "key", "server": "server_key"}
+    sorts = {
+        renamed.get(name, name): (
+            dataclasses.replace(key, name=renamed[name]) if name in renamed else key
+        )
+        for name, key in _share_sorts(_H.share_key, _H.server_key).items()
+    }
+    sorts["unc_path"] = sort_key(
+        "unc_path",
+        text_ci(sa.func.concat("\\\\", _H.server_key, "\\", _H.name)),
+        "text",
+        column="server_key, name",
+        missing=_NEVER,
+        nullable=False,
+        sql="lower(\\\\ || server_key || \\ || name)",
+    )
+    return sorts
+
+
+SHARES: Final = Listing(
+    id="resources.shares",
+    route="/api/v1/shares",
+    key=_H.share_key,
+    key_name="share_key",
+    default="key",
+    note="Rows are the current shares of every server, the population /search searches.",
+    sorts=_all_share_sorts(),
+)
+
+
+#: Every share that has an ACE, described or not: an orphaned ACL is evidence, so the list is
+#: built from the ACEs and the share row is joined in when one exists.
+_ACL_SHARES: Final = select(current_smb_share_aces.c.share_key).distinct().subquery("acl_shares")
+TRUSTEE_SHARES: Final = Listing(
+    id="resources.trustee_shares",
+    route="/api/v1/principals/{trustee}/shares",
+    key=_ACL_SHARES.c.share_key,
+    key_name="share_key",
+    default="share",
+    note="Rows are shares; the entries inside each share keep the canonical ACE order.",
+    sorts=_share_sorts(
+        _ACL_SHARES.c.share_key, sa.func.split_part(_ACL_SHARES.c.share_key, "|", 1)
+    ),
+)
+
+
+#: The candidates behind "what can this principal reach", ordered by name in SQL. Their other
+#: columns (access, rights, certainty, layer) need the engine: see ``MemoryListing`` in the API.
+_CANDIDATE: Final = sa.column("candidate_key", sa.Text())
+ACCESS_RESOURCES: Final = Listing(
+    id="access.principal_resources",
+    route="/api/v1/access/principals/{identifier}/resources",
+    key=_CANDIDATE,
+    key_name="candidate_key",
+    default="resource",
+    note="Rows are candidates (directories whose ACL names the token, plus NULL DACLs).",
+    sorts=_keys(
+        sort_key(
+            "resource",
+            _CANDIDATE,
+            "text",
+            column="resource_key",
+            missing=_NEVER,
+            nullable=False,
+            order="the directory's comparison key (its case-folded UNC path)",
+        )
+    ),
+)
+ACCESS_SHARES: Final = Listing(
+    id="access.principal_shares",
+    route="/api/v1/access/principals/{identifier}/shares",
+    key=_CANDIDATE,
+    key_name="candidate_key",
+    default="share",
+    note="Rows are candidates (shares whose ACL names the token).",
+    # The columns a row shows (key, server, name); the share's other columns are on /shares.
+    sorts={
+        name: key
+        for name, key in _share_sorts(_CANDIDATE, sa.func.split_part(_CANDIDATE, "|", 1)).items()
+        if name in {"share", "server", "name"}
+    },
+)
+
+
+def _trustee_sorts(table: Any) -> list[Any]:
+    """Sorts shared by every ACE list: position, type, trustee and the observation times."""
+    c = table.c
+    return [
+        sort_key(
+            "order_index",
+            c.order_index,
+            "int",
+            column="order_index",
+            missing="a source that reported no position sorts last",
+            order="canonical ACE order",
+        ),
+        sort_key(
+            "ace_type",
+            rank(c.ace_type, SORT_ORDERS["ace_type"]),
+            "int",
+            column="ace_type",
+            missing=_NEVER,
+            nullable=False,
+            order=", ".join(SORT_ORDERS["ace_type"])
+            + " (the canonical evaluation order, not a severity)",
+        ),
+        sort_key(
+            "trustee",
+            principal_label(c.trustee_sid),
+            "text",
+            column="trustee's display name, account name, UPN, last known name, else SID",
+            missing=_NEVER + " (an undescribed trustee sorts by its SID)",
+            nullable=False,
+        ),
+        sort_key(
+            "trustee_sid",
+            numeric_sid(c.trustee_sid),
+            "array",
+            column="trustee_sid",
+            missing="not a well-formed SID sorts last",
+            order="numeric sub-authorities",
+        ),
+        sort_key(
+            "first_observed_at",
+            c.first_observed_at,
+            "timestamp",
+            column="first_observed_at",
+            missing=_NEVER,
+            nullable=False,
+        ),
+        sort_key(
+            "last_observed_at",
+            c.last_observed_at,
+            "timestamp",
+            column="last_observed_at",
+            missing=_NEVER,
+            nullable=False,
+        ),
+    ]
+
+
+_S = current_smb_share_aces.c
+SHARE_ACL: Final = Listing(
+    id="resources.share_acl",
+    route="/api/v1/shares/{share}/acl",
+    key=_S.ace_key,
+    key_name="ace_key",
+    default="order_index",
+    sorts=_keys(
+        *_trustee_sorts(current_smb_share_aces),
+        sort_key(
+            "right",
+            sa.case((_S.permission.is_not(None), 0), else_=1),
+            "int",
+            column="permission, access_mask",
+            missing=_NEVER,
+            nullable=False,
+            order="levels (read, change, full) before masks; masks by numeric value",
+            then=(
+                Part(
+                    sa.type_coerce(
+                        sa.func.coalesce(
+                            rank(_S.permission, SORT_ORDERS["share_permission"]),
+                            sa.cast(_S.access_mask, sa.BigInteger),
+                        ),
+                        sa.BigInteger(),
+                    ),
+                    nullable=False,
+                ),
+            ),
+        ),
+        sort_key(
+            "access_mask",
+            _S.access_mask,
+            "int",
+            column="access_mask",
+            missing="an ACE reported as a level has no mask and sorts last",
+        ),
+        sort_key(
+            "permission",
+            rank(_S.permission, SORT_ORDERS["share_permission"]),
+            "int",
+            column="permission",
+            missing="an ACE reported as a mask has no level and sorts last",
+            order=", ".join(SORT_ORDERS["share_permission"]),
+        ),
+    ),
+)
+
+
+def _ntfs_acl(id_: str, route: str) -> Listing:
+    c = current_ntfs_aces.c
+    return Listing(
+        id=id_,
+        route=route,
+        key=c.ace_key,
+        key_name="ace_key",
+        default="order_index",
+        sorts=_keys(
+            *_trustee_sorts(current_ntfs_aces),
+            sort_key(
+                "access_mask",
+                c.access_mask,
+                "int",
+                column="access_mask",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "rights",
+                c.access_mask,
+                "int",
+                column="access_mask",
+                missing=_NEVER,
+                nullable=False,
+                order="numeric access mask (the named rights render it); deterministic only",
+            ),
+            sort_key(
+                "ace_flags", c.ace_flags, "int", column="ace_flags", missing=_NEVER, nullable=False
+            ),
+            sort_key(
+                "source",
+                rank(c.source, SORT_ORDERS["ace_source"]),
+                "int",
+                column="source",
+                missing=_NEVER,
+                nullable=False,
+                order=", ".join(SORT_ORDERS["ace_source"]),
+            ),
+            sort_key(
+                "inherited_from",
+                text_ci(c.inherited_from),
+                "text",
+                column="inherited_from",
+                missing="explicit entries and unnamed origins sort last",
+            ),
+            sort_key(
+                "is_inheritable",
+                (c.ace_flags.op("&")(3)) != 0,
+                "bool",
+                column="ace_flags",
+                missing=_NEVER,
+                nullable=False,
+                order="false, true",
+                sql="(ace_flags & 3) <> 0",
+            ),
+            sort_key(
+                "applies_to_this_object",
+                (c.ace_flags.op("&")(8)) == 0,
+                "bool",
+                column="ace_flags",
+                missing=_NEVER,
+                nullable=False,
+                order="false, true",
+                sql="(ace_flags & 8) = 0",
+            ),
+        ),
+    )
+
+
+ROOT_ACL: Final = _ntfs_acl("resources.root_acl", "/api/v1/shares/{share}/root-acl")
+RESOURCE_ACL: Final = _ntfs_acl("resources.resource_acl", "/api/v1/resources/{resource}/acl")
+
+
+_R = current_ntfs_resources.c
+_SHARE_ROOT_PATH = r"^\\\\[^\\]+\\[^\\]+$"
+
+
+def _is_share_root_sql() -> Any:
+    r"""``\\server\share`` and nothing beneath it, read off the stored path as the API does.
+
+    shortcut: this reads the stored ``path`` text. ``is_share_root`` in the response is parsed
+    from the same text, so the two agree for every path ingestion writes (canonical, no
+    trailing separator); upgrade to a stored column only if a non-canonical path is ever stored.
+    """
+    return _R.path.op("~")(_SHARE_ROOT_PATH)
+
+
+def _directory_sorts() -> dict[str, Any]:
+    """Every data-bearing scalar column of ``NtfsResourceSummary`` (``current_ntfs_resources``)."""
+    root = _is_share_root_sql()
+    return _keys(
+        sort_key("path", text_ci(_R.path), "text", column="path", missing=_NEVER, nullable=False),
+        sort_key(
+            "key",
+            _R.resource_key,
+            "text",
+            column="resource_key",
+            missing=_NEVER,
+            nullable=False,
+            order="the case-folded canonical UNC path",
+        ),
+        sort_key(
+            "server_key", _R.server_key, "text", column="server_key", missing=_NEVER, nullable=False
+        ),
+        sort_key(
+            "share_key", _R.share_key, "text", column="share_key", missing=_NEVER, nullable=False
+        ),
+        sort_key(
+            "local_path",
+            text_ci(_R.local_path),
+            "text",
+            column="local_path",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "is_share_root",
+            root,
+            "bool",
+            column="path",
+            missing=_NEVER,
+            nullable=False,
+            order="false, true",
+            sql=f"path ~ '{_SHARE_ROOT_PATH}'",
+        ),
+        sort_key(
+            "depth_from_share_root",
+            _R.depth_from_share_root,
+            "int",
+            column="depth_from_share_root",
+            missing="not reported sorts last",
+        ),
+        sort_key(
+            "owner_sid",
+            numeric_sid(_R.owner_sid),
+            "array",
+            column="owner_sid",
+            missing="not reported or not a well-formed SID sorts last",
+            order="numeric sub-authorities",
+        ),
+        sort_key(
+            "group_sid",
+            numeric_sid(_R.group_sid),
+            "array",
+            column="group_sid",
+            missing="not reported or not a well-formed SID sorts last",
+            order="numeric sub-authorities",
+        ),
+        sort_key(
+            "dacl_present",
+            _R.dacl_present,
+            "bool",
+            column="dacl_present",
+            missing=_NEVER,
+            nullable=False,
+            order="false, true",
+        ),
+        sort_key(
+            "dacl_protected",
+            _R.dacl_protected,
+            "bool",
+            column="dacl_protected",
+            missing=_NEVER,
+            nullable=False,
+            order="false, true",
+        ),
+        sort_key(
+            "inheritance_enabled",
+            _R.inheritance_enabled,
+            "bool",
+            column="inheritance_enabled",
+            missing=_NEVER,
+            nullable=False,
+            order="false, true",
+        ),
+        sort_key(
+            "is_acl_boundary",
+            _R.is_acl_boundary,
+            "bool",
+            column="is_acl_boundary",
+            missing=_NEVER,
+            nullable=False,
+            order="false, true",
+        ),
+        sort_key(
+            "grants_everyone_full_access",
+            # a CASE: a bare ``NOT col`` loses its parentheses inside the cursor's comparison
+            sa.case((_R.dacl_present, False), else_=True),
+            "bool",
+            column="dacl_present",
+            missing=_NEVER,
+            nullable=False,
+            order="false, true",
+            sql="NOT dacl_present",
+        ),
+        sort_key(
+            "denies_everyone",
+            sa.and_(_R.dacl_present, _R.ace_count == 0),
+            "bool",
+            column="dacl_present, ace_count",
+            missing=_NEVER,
+            nullable=False,
+            order="false, true",
+            sql="dacl_present AND ace_count = 0",
+        ),
+        sort_key(
+            "declared_ace_count",
+            _R.ace_count,
+            "int",
+            column="ace_count",
+            missing=_NEVER,
+            nullable=False,
+        ),
+        sort_key(
+            "resource_kind",
+            _R.resource_kind,
+            "text",
+            column="resource_kind",
+            missing=_NEVER,
+            nullable=False,
+            order="directory, file",
+        ),
+        sort_key(
+            "parent_path",
+            text_ci(sa.case((root, None), else_=sa.func.regexp_replace(_R.path, r"\\[^\\]+$", ""))),
+            "text",
+            column="path",
+            missing="a share root has no parent and sorts last",
+            sql="lower(parent of path; NULL at a share root)",
+        ),
+        sort_key(
+            "boundary_reason",
+            _R.boundary_reason,
+            "text",
+            column="boundary_reason",
+            missing="no reason (carrying exactly what it inherited) sorts last",
+            order="alphabetical by the reason token (not a severity)",
+        ),
+    )
+
+
+DIRECTORIES: Final = Listing(
+    id="resources.directories",
+    route="/api/v1/directories",
+    key=_R.resource_key,
+    key_name="resource_key",
+    default="path",
+    note="Rows are the current NTFS resource rows, the population /search searches.",
+    sorts=_directory_sorts(),
+)
+
+
+def _ace_base(table: Any, scope: Any) -> Select[Any]:
+    """One ACL's rows: the ACE columns only, with the principal joined in to sort on its name."""
+    return (
+        select(*table.c)
+        .select_from(
+            table.outerjoin(
+                current_principals, current_principals.c.principal_key == table.c.trustee_key
+            )
+        )
+        .where(scope)
+    )
+
 
 ItemT = TypeVar("ItemT")
 
@@ -522,20 +1228,22 @@ class ResourceRepository:
     # ---------------------------------------------------------------- servers
 
     async def list_servers(
-        self, *, limit: int = DEFAULT_PAGE_SIZE, after: str | None = None
+        self,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
+        search: str | None = None,
     ) -> Page[ServerRecord]:
-        """Every known server, ordered by key."""
+        """Every known server, in the request's order (default: by key)."""
         page_size = _page_size(limit)
-        statement: Select[Any] = (
-            select(current_servers, _share_count_column())
-            .order_by(current_servers.c.server_key)
-            .limit(page_size + 1)
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(SERVERS),
+            select(current_servers, _share_count_column()),
+            filters=_server_search(search),
+            limit=page_size,
         )
-        if after is not None:
-            statement = statement.where(current_servers.c.server_key > after)
-
-        rows = (await self._session.execute(statement)).mappings().all()
-        return _page(rows, page_size, server_record, lambda record: record.server_key)
+        return _fetched_page(fetched, server_record)
 
     async def get_server(self, server_key: str) -> ServerRecord | None:
         row = (
@@ -551,10 +1259,12 @@ class ResourceRepository:
         )
         return None if row is None else server_record(row)
 
-    async def count_servers(self) -> int:
+    async def count_servers(self, search: str | None = None) -> int:
         return int(
             (
-                await self._session.execute(select(func.count()).select_from(current_servers))
+                await self._session.execute(
+                    select(func.count()).select_from(current_servers).where(*_server_search(search))
+                )
             ).scalar_one()
         )
 
@@ -577,29 +1287,65 @@ class ResourceRepository:
     # ----------------------------------------------------------------- shares
 
     async def list_shares(
-        self, server_key: str, *, limit: int = DEFAULT_PAGE_SIZE, after: str | None = None
+        self,
+        server_key: str,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
+        search: str | None = None,
     ) -> Page[ShareRecord]:
-        """Shares published by one server, ordered by key."""
+        """Shares published by one server, in the request's order (default: by key)."""
         page_size = _page_size(limit)
-        statement: Select[Any] = (
-            select(current_smb_shares)
-            .where(current_smb_shares.c.server_key == server_key.casefold())
-            .order_by(current_smb_shares.c.share_key)
-            .limit(page_size + 1)
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(SERVER_SHARES),
+            select(current_smb_shares).where(
+                current_smb_shares.c.server_key == server_key.casefold()
+            ),
+            filters=_share_search(search),
+            limit=page_size,
         )
-        if after is not None:
-            statement = statement.where(current_smb_shares.c.share_key > after)
+        return _fetched_page(fetched, share_record)
 
-        rows = (await self._session.execute(statement)).mappings().all()
-        return _page(rows, page_size, share_record, lambda record: record.share_key)
-
-    async def count_shares(self, server_key: str) -> int:
+    async def count_shares(self, server_key: str, search: str | None = None) -> int:
         statement = (
             select(func.count())
             .select_from(current_smb_shares)
-            .where(current_smb_shares.c.server_key == server_key.casefold())
+            .where(current_smb_shares.c.server_key == server_key.casefold(), *_share_search(search))
         )
         return int((await self._session.execute(statement)).scalar_one())
+
+    async def list_all_shares(
+        self,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
+        match: tuple[str | None, str | None, bool] | None = None,
+        searched: bool = False,
+        server_key: str | None = None,
+    ) -> Page[ShareRecord]:
+        """The current shares of every server, in the request's order (default: by key)."""
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(SHARES),
+            select(current_smb_shares),
+            filters=_all_share_filters(match, searched, server_key),
+            limit=_page_size(limit),
+        )
+        return _fetched_page(fetched, share_record)
+
+    async def count_all_shares(
+        self,
+        *,
+        match: tuple[str | None, str | None, bool] | None = None,
+        searched: bool = False,
+        server_key: str | None = None,
+    ) -> int:
+        return await count_rows(
+            self._session,
+            select(current_smb_shares.c.share_key),
+            _all_share_filters(match, searched, server_key),
+        )
 
     async def get_share(self, share_key: str) -> ShareRecord | None:
         row = (
@@ -643,27 +1389,27 @@ class ResourceRepository:
     # -------------------------------------------------------------- share ACL
 
     async def share_acl(
-        self, share_key: str, *, limit: int = DEFAULT_PAGE_SIZE, offset: int = 0
+        self,
+        share_key: str,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
     ) -> tuple[tuple[ShareAceRecord, ...], bool]:
-        """One share's ACL in DACL order, plus whether more entries follow.
+        """One share's ACL in the request's order, plus whether more entries follow.
 
-        ``order_index`` leads the sort with nulls last: a source that did not report a
-        position gets no invented one, and the remaining rows keep a deterministic order
-        through ``ace_key``.
+        The default is DACL order: ``order_index`` with nulls last, so a source that did not
+        report a position gets no invented one, and ``ace_key`` keeps ties deterministic.
         """
-        page_size = _page_size(limit)
-        statement = (
-            select(current_smb_share_aces)
-            .where(current_smb_share_aces.c.share_key == share_key.casefold())
-            .order_by(
-                current_smb_share_aces.c.order_index.nulls_last(), current_smb_share_aces.c.ace_key
-            )
-            .offset(max(0, offset))
-            .limit(page_size + 1)
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(SHARE_ACL),
+            _ace_base(
+                current_smb_share_aces,
+                current_smb_share_aces.c.share_key == share_key.casefold(),
+            ),
+            limit=_page_size(limit),
         )
-        rows = (await self._session.execute(statement)).mappings().all()
-        has_more = len(rows) > page_size
-        return tuple(share_ace_record(row) for row in rows[:page_size]), has_more
+        return tuple(share_ace_record(row) for row in fetched.rows), fetched.has_more
 
     async def count_acl(self, share_key: str) -> int:
         statement = (
@@ -674,6 +1420,87 @@ class ResourceRepository:
         return int((await self._session.execute(statement)).scalar_one())
 
     # --------------------------------------------------------- NTFS resources
+
+    # ------------------------------------------------------------ directories
+
+    @staticmethod
+    def _directory_filters(
+        *,
+        prefix: str | None,
+        contains: str | None,
+        server_key: str | None,
+        share_key: str | None,
+        acl_boundary: bool | None,
+        resource_kind: str | None,
+    ) -> list[Any]:
+        """``q`` (a UNC path or server: the shared search prefix predicate; any other term, A-R5:
+        a case-insensitive substring of the path) and the exact-match filters."""
+        clauses: list[Any] = []
+        if prefix is not None:
+            clauses.append(resource_path_predicate(prefix))
+        if contains is not None:
+            clauses.append(substring(contains, _R.path))
+        if server_key is not None:
+            clauses.append(_R.server_key == server_key)
+        if share_key is not None:
+            clauses.append(_R.share_key == share_key)
+        if acl_boundary is not None:
+            clauses.append(_R.is_acl_boundary == acl_boundary)
+        if resource_kind is not None:
+            clauses.append(_R.resource_kind == resource_kind)
+        return clauses
+
+    async def list_directories(
+        self,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
+        prefix: str | None = None,
+        contains: str | None = None,
+        server_key: str | None = None,
+        share_key: str | None = None,
+        acl_boundary: bool | None = None,
+        resource_kind: str | None = None,
+    ) -> Page[NtfsResourceRecord]:
+        """The current directory rows, in the request's order (default: by path)."""
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(DIRECTORIES),
+            select(current_ntfs_resources),
+            filters=self._directory_filters(
+                prefix=prefix,
+                contains=contains,
+                server_key=server_key,
+                share_key=share_key,
+                acl_boundary=acl_boundary,
+                resource_kind=resource_kind,
+            ),
+            limit=_page_size(limit),
+        )
+        return _fetched_page(fetched, ntfs_resource_record)
+
+    async def count_directories(
+        self,
+        *,
+        prefix: str | None = None,
+        contains: str | None = None,
+        server_key: str | None = None,
+        share_key: str | None = None,
+        acl_boundary: bool | None = None,
+        resource_kind: str | None = None,
+    ) -> int:
+        return await count_rows(
+            self._session,
+            select(current_ntfs_resources.c.resource_key),
+            self._directory_filters(
+                prefix=prefix,
+                contains=contains,
+                server_key=server_key,
+                share_key=share_key,
+                acl_boundary=acl_boundary,
+                resource_kind=resource_kind,
+            ),
+        )
 
     async def get_ntfs_resource(self, resource_key: str) -> NtfsResourceRecord | None:
         """One directory, or ``None`` when no run has read its descriptor."""
@@ -729,26 +1556,27 @@ class ResourceRepository:
     # --------------------------------------------------------------- NTFS ACL
 
     async def ntfs_acl(
-        self, resource_key: str, *, limit: int = DEFAULT_PAGE_SIZE, offset: int = 0
+        self,
+        resource_key: str,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
     ) -> tuple[tuple[NtfsAceRecord, ...], bool]:
-        """One directory's DACL in evaluation order, plus whether more entries follow.
+        """One directory's DACL in the request's order, plus whether more entries follow.
 
-        Same ordering rule as a share ACL, for the same reason: ``order_index`` first with
-        nulls last, ``ace_key`` to break ties deterministically. A Deny ahead of an Allow
-        and the same Deny behind it are different ACLs, so the position a collector
-        reported is preserved rather than re-derived from anything here.
+        The default is evaluation order, for the same reason as a share ACL: ``order_index``
+        first with nulls last. A Deny ahead of an Allow and the same Deny behind it are
+        different ACLs, so the position a collector reported is preserved, not re-derived.
         """
-        page_size = _page_size(limit)
-        statement = (
-            select(current_ntfs_aces)
-            .where(current_ntfs_aces.c.resource_key == resource_key.casefold())
-            .order_by(current_ntfs_aces.c.order_index.nulls_last(), current_ntfs_aces.c.ace_key)
-            .offset(max(0, offset))
-            .limit(page_size + 1)
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(RESOURCE_ACL),
+            _ace_base(
+                current_ntfs_aces, current_ntfs_aces.c.resource_key == resource_key.casefold()
+            ),
+            limit=_page_size(limit),
         )
-        rows = (await self._session.execute(statement)).mappings().all()
-        has_more = len(rows) > page_size
-        return tuple(ntfs_ace_record(row) for row in rows[:page_size]), has_more
+        return tuple(ntfs_ace_record(row) for row in fetched.rows), fetched.has_more
 
     async def count_ntfs_acl(self, resource_key: str) -> int:
         statement = (
@@ -880,7 +1708,8 @@ class ResourceRepository:
         trustee_key: str | None = None,
         trustee_sid: Sid | None = None,
         limit: int = DEFAULT_PAGE_SIZE,
-        after: str | None = None,
+        request: ListRequest | None = None,
+        ace_request: ListRequest | None = None,
     ) -> Page[ShareReferenceRecord]:
         """Shares whose ACL names a trustee, with the entries that name it.
 
@@ -889,35 +1718,42 @@ class ResourceRepository:
         is the right answer for a BUILTIN SID: "which shares grant S-1-5-32-544" is a
         question about every server that has one, and answering with a 409 would refuse a
         question that has a single correct answer.
+
+        ``ace_request`` orders the entries inside each share by any column of the share ACL
+        list (default: the ACL's own evaluation order).
         """
         page_size = _page_size(limit)
         predicate = _trustee_predicate(trustee_key, trustee_sid)
 
-        keys_statement: Select[Any] = (
-            select(current_smb_share_aces.c.share_key)
-            .where(predicate)
-            .group_by(current_smb_share_aces.c.share_key)
-            .order_by(current_smb_share_aces.c.share_key)
-            .limit(page_size + 1)
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(TRUSTEE_SHARES),
+            select(_ACL_SHARES.c.share_key).select_from(
+                _ACL_SHARES.outerjoin(
+                    current_smb_shares, current_smb_shares.c.share_key == _ACL_SHARES.c.share_key
+                )
+            ),
+            filters=[
+                sa.exists().where(
+                    current_smb_share_aces.c.share_key == _ACL_SHARES.c.share_key, predicate
+                )
+            ],
+            limit=page_size,
         )
-        if after is not None:
-            keys_statement = keys_statement.where(current_smb_share_aces.c.share_key > after)
-
-        keys = [row[0] for row in (await self._session.execute(keys_statement)).all()]
-        has_more = len(keys) > page_size
-        visible = keys[:page_size]
+        has_more = fetched.has_more
+        visible = [row["share_key"] for row in fetched.rows]
         if not visible:
             return Page(items=(), has_more=False, next_key=None)
 
         ace_rows = (
             (
                 await self._session.execute(
-                    select(current_smb_share_aces)
-                    .where(current_smb_share_aces.c.share_key.in_(visible), predicate)
-                    .order_by(
+                    _ace_base(
+                        current_smb_share_aces,
+                        sa.and_(current_smb_share_aces.c.share_key.in_(visible), predicate),
+                    ).order_by(
                         current_smb_share_aces.c.share_key,
-                        current_smb_share_aces.c.order_index.nulls_last(),
-                        current_smb_share_aces.c.ace_key,
+                        *order_by(ace_request or ListRequest.first_page(SHARE_ACL)),
                     )
                 )
             )
@@ -933,9 +1769,7 @@ class ResourceRepository:
             ShareReferenceRecord(share_key=key, share=shares.get(key), aces=tuple(grouped[key]))
             for key in visible
         )
-        return Page(
-            items=items, has_more=has_more, next_key=items[-1].share_key if has_more else None
-        )
+        return Page(items=items, has_more=has_more, next_key=fetched.next_key)
 
     async def count_shares_referencing(
         self, *, trustee_key: str | None = None, trustee_sid: Sid | None = None
@@ -1058,6 +1892,7 @@ class ResourceRepository:
         *,
         limit: int = DEFAULT_PAGE_SIZE,
         after: str | None = None,
+        scope: CandidateScope | None = None,
     ) -> Page[str]:
         """Paths whose evaluation could possibly involve one of these principals.
 
@@ -1083,15 +1918,7 @@ class ResourceRepository:
         if not principal_keys:
             return Page(items=(), has_more=False, next_key=None)
 
-        named = select(principal_references.c.reference_key.label("candidate_key")).where(
-            principal_references.c.principal_key.in_(sorted(set(principal_keys))),
-            principal_references.c.reference_kind == ReferenceKind.NTFS_ACE.value,
-            _still_named(current_ntfs_aces, "resource_key"),
-        )
-        unrestricted = select(current_ntfs_resources.c.resource_key.label("candidate_key")).where(
-            ~current_ntfs_resources.c.dacl_present
-        )
-        return await self._candidate_page(named.union(unrestricted), page_size, after)
+        return await self._candidate_page(_resource_source(principal_keys, scope), page_size, after)
 
     async def shares_named_by(
         self,
@@ -1099,6 +1926,7 @@ class ResourceRepository:
         *,
         limit: int = DEFAULT_PAGE_SIZE,
         after: str | None = None,
+        scope: CandidateScope | None = None,
     ) -> Page[str]:
         """Shares whose ACL names one of these principals.
 
@@ -1110,12 +1938,59 @@ class ResourceRepository:
         if not principal_keys:
             return Page(items=(), has_more=False, next_key=None)
 
-        named = select(principal_references.c.reference_key.label("candidate_key")).where(
-            principal_references.c.principal_key.in_(sorted(set(principal_keys))),
-            principal_references.c.reference_kind == ReferenceKind.SMB_ACE.value,
-            _still_named(current_smb_share_aces, "share_key"),
+        return await self._candidate_page(_share_source(principal_keys, scope), page_size, after)
+
+    async def named_by_page(
+        self,
+        principal_keys: Sequence[str],
+        *,
+        shares: bool,
+        request: ListRequest,
+        limit: int,
+        scope: CandidateScope | None = None,
+    ) -> tuple[Page[str], int]:
+        """One page of the same candidates, ordered by a name key, and the candidate count.
+
+        SQL keyset like every other list: no evaluation happens before the order is known, so
+        this order has no cap. The count is of candidates, which is not a count of grants.
+        """
+        if not principal_keys:
+            return Page(items=(), has_more=False, next_key=None), 0
+        combined = (_share_source if shares else _resource_source)(principal_keys, scope).subquery()
+        base = select(combined.c.candidate_key).select_from(
+            combined.outerjoin(
+                current_smb_shares, current_smb_shares.c.share_key == combined.c.candidate_key
+            )
+            if shares
+            else combined
         )
-        return await self._candidate_page(named, page_size, after)
+        fetched = await fetch_page(
+            self._session, request, base, filters=[], limit=_page_size(limit)
+        )
+        total = await count_rows(self._session, base, [])
+        return (
+            Page(
+                items=tuple(row["candidate_key"] for row in fetched.rows),
+                has_more=fetched.has_more,
+                next_key=fetched.next_key,
+            ),
+            total,
+        )
+
+    async def count_named_by(
+        self,
+        principal_keys: Sequence[str],
+        *,
+        shares: bool,
+        scope: CandidateScope | None = None,
+    ) -> int:
+        """How many candidates there are, for an evaluate-all cap decided before reading any."""
+        if not principal_keys:
+            return 0
+        source = (_share_source if shares else _resource_source)(principal_keys, scope).subquery()
+        return int(
+            (await self._session.execute(select(sa.func.count()).select_from(source))).scalar_one()
+        )
 
     async def _candidate_page(
         self, source: Select[Any] | CompoundSelect[Any], page_size: int, after: str | None
@@ -1191,6 +2066,86 @@ def _still_named(aces: Any, container_column: str) -> Any:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class CandidateScope:
+    r"""Narrowing of the candidate set, applied in the candidate SQL (before counting/evaluating).
+
+    Both fields are already normalised by the caller (case-folded, validated). For directories
+    ``prefix`` is the comparison key of a directory: it selects that directory and everything
+    beneath it. For shares it is the start of the share name. ``server`` is a case-folded server
+    name. A key is matched with ``starts_with`` and an equality, never ``LIKE``: the backslash of
+    a UNC path is ``LIKE``'s escape character and ``_`` is one of its wildcards.
+    """
+
+    server: str | None = None
+    prefix: str | None = None
+
+
+def _resource_scope(column: Any, scope: CandidateScope | None) -> list[Any]:
+    """Predicates on a directory key (``\\\\server\\share\\...``, case-folded)."""
+    if scope is None:
+        return []
+    clauses: list[Any] = []
+    if scope.server is not None:
+        clauses.append(func.starts_with(column, f"\\\\{scope.server}\\"))
+    if scope.prefix is not None:
+        clauses.append(
+            sa.or_(column == scope.prefix, func.starts_with(column, f"{scope.prefix}\\"))
+        )
+    return clauses
+
+
+def _share_scope(column: Any, scope: CandidateScope | None) -> list[Any]:
+    """Predicates on a share key (``server|name``, case-folded)."""
+    if scope is None:
+        return []
+    clauses: list[Any] = []
+    if scope.server is not None:
+        clauses.append(func.starts_with(column, f"{scope.server}|"))
+    if scope.prefix is not None:
+        clauses.append(func.starts_with(func.split_part(column, "|", 2), scope.prefix))
+    return clauses
+
+
+def _resource_source(
+    principal_keys: Sequence[str], scope: CandidateScope | None = None
+) -> CompoundSelect[Any]:
+    """Directory candidates: the paths whose ACL names one of the keys, plus every NULL DACL."""
+    named = select(principal_references.c.reference_key.label("candidate_key")).where(
+        principal_references.c.principal_key.in_(sorted(set(principal_keys))),
+        principal_references.c.reference_kind == ReferenceKind.NTFS_ACE.value,
+        _still_named(current_ntfs_aces, "resource_key"),
+        *_resource_scope(principal_references.c.reference_key, scope),
+    )
+    unrestricted = select(current_ntfs_resources.c.resource_key.label("candidate_key")).where(
+        ~current_ntfs_resources.c.dacl_present,
+        *_resource_scope(current_ntfs_resources.c.resource_key, scope),
+    )
+    return named.union(unrestricted)
+
+
+def _share_source(
+    principal_keys: Sequence[str], scope: CandidateScope | None = None
+) -> Select[Any]:
+    """Share candidates: the shares whose ACL names one of the keys, each share once.
+
+    ``DISTINCT``: a reference row exists per (trustee, share), so a principal whose token holds
+    two groups named on one share would otherwise get that share as two candidates (a repeated
+    row, and a ``total`` that counts candidates). The directory source needs none: it is a
+    ``UNION``.
+    """
+    return (
+        select(principal_references.c.reference_key.label("candidate_key"))
+        .where(
+            principal_references.c.principal_key.in_(sorted(set(principal_keys))),
+            principal_references.c.reference_kind == ReferenceKind.SMB_ACE.value,
+            _still_named(current_smb_share_aces, "share_key"),
+            *_share_scope(principal_references.c.reference_key, scope),
+        )
+        .distinct()
+    )
+
+
 def _trustee_predicate(trustee_key: str | None, trustee_sid: Sid | None) -> Any:
     if trustee_key is not None:
         return current_smb_share_aces.c.trustee_key == trustee_key
@@ -1200,35 +2155,41 @@ def _trustee_predicate(trustee_key: str | None, trustee_sid: Sid | None) -> Any:
 
 
 def _share_count_column() -> Any:
-    """Shares per server, as a correlated count.
+    """Shares per server, as a correlated count (see :data:`_SHARE_COUNT`).
 
     A scalar subquery rather than a join with ``GROUP BY``: the page is at most a few
     hundred servers and the count is an index-only scan on ``ix_smb_shares_server``, while
     the join would have to be an outer one to keep a server that publishes nothing.
     """
-    return (
-        select(func.count())
-        .select_from(current_smb_shares)
-        .where(current_smb_shares.c.server_key == current_servers.c.server_key)
-        .scalar_subquery()
-        .label("share_count")
-    )
+    return _SHARE_COUNT.label("share_count")
+
+
+def _all_share_filters(
+    match: tuple[str | None, str | None, bool] | None, searched: bool, server_key: str | None
+) -> list[Any]:
+    """``q`` (the shared /search predicate; nothing at all when the term names no share) and
+    the exact ``server`` filter."""
+    clauses: list[Any] = []
+    if searched:
+        if match is None:
+            clauses.append(sa.false())
+        else:
+            term, server, anywhere = match
+            clauses += share_match_predicates(term, server_key=server, anywhere=anywhere)
+    if server_key is not None:
+        clauses.append(current_smb_shares.c.server_key == server_key)
+    return clauses
 
 
 def _page_size(limit: int) -> int:
     return max(1, min(limit, MAX_PAGE_SIZE))
 
 
-def _page(
-    rows: Sequence[RowMapping],
-    page_size: int,
-    build: Callable[[RowMapping], ItemT],
-    key_of: Callable[[ItemT], str],
-) -> Page[ItemT]:
-    has_more = len(rows) > page_size
-    items = tuple(build(row) for row in rows[:page_size])
+def _fetched_page(fetched: Any, build: Callable[[RowMapping], ItemT]) -> Page[ItemT]:
     return Page(
-        items=items, has_more=has_more, next_key=key_of(items[-1]) if has_more and items else None
+        items=tuple(build(row) for row in fetched.rows),
+        has_more=fetched.has_more,
+        next_key=fetched.next_key,
     )
 
 

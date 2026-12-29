@@ -522,8 +522,32 @@
             }
           ],
           "default": null,
-          "description": "Exact number of items across all pages, when the endpoint can count them cheaply. Null means not counted, never zero.",
+          "description": "Number of items across all pages, when the endpoint can count them cheaply; total_kind says how far to trust it. Null means not counted, never zero.",
           "title": "Total"
+        },
+        "total_kind": {
+          "default": "none",
+          "description": "exact: total is the whole size of the set. lower_bound: a bounded traversal or enumeration stopped at a limit (truncation names it); there may be more, so no page count may be shown. none: not counted. Defaults to exact when a total is given and none otherwise.",
+          "enum": [
+            "exact",
+            "lower_bound",
+            "none"
+          ],
+          "title": "Total Kind",
+          "type": "string"
+        },
+        "truncation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What stopped a lower_bound count, when total_kind says so.",
+          "title": "Truncation"
         }
       },
       "required": [

@@ -121,7 +121,8 @@ describe("severity is ordered by rank", () => {
   it("gives critical and high the same tone as each other and not as low", () => {
     expect(severityTone("critical")).toBe("bad");
     expect(severityTone("high")).toBe("bad");
-    expect(severityTone("low")).toBe("ok");
+    // Low is neutral, not "ok": success is only for a verified state (status dictionary).
+    expect(severityTone("low")).toBe("neutral");
   });
 });
 

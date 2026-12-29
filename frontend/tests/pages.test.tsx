@@ -84,12 +84,17 @@ vi.mock("@/lib/api/adg", () => ({
 
 import * as adg from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
+import DirectoriesPage from "@/app/resources/directories/page";
 import DirectoryPage from "@/app/resources/directory/page";
 import LegacyPrincipalPage from "@/app/identities/principal/page";
 import { notFound, redirect } from "next/navigation";
 import PrincipalLayout from "@/app/identities/principal/[key]/layout";
 import PrincipalViewPage from "@/app/identities/principal/[key]/[[...view]]/page";
 import SharePage from "@/app/resources/share/page";
+import SharesPage from "@/app/resources/shares/page";
+import { rememberFragment } from "@/lib/list-return";
+import { serverHref } from "@/lib/resources";
+import { mockApi } from "./list-support";
 
 const ok = <T,>(data: T): ApiResult<T> => ({ ok: true, data });
 
@@ -188,8 +193,7 @@ describe("a user's page", () => {
 
   it("leads from the user to every share they reach", async () => {
     // The first half of the acceptance criterion: user -> shares.
-    vi.mocked(adg.fetchAccessibleShares).mockResolvedValue(
-      ok({
+    const api = mockApi(() => ({
         subject: principal({ key: ADA.key, display_name: "Ada Lovelace" }),
         access_path: "remote_smb",
         token: {
@@ -213,6 +217,7 @@ describe("a user's page", () => {
             },
             share: { key: "fs01|finance", name: "Finance", server_key: "fs01", observed: true },
             access: true,
+            outcome: "granted",
             rights: rights({ label: "Modify", primary: "modify" }),
             certainty: "certain",
             limiting_layer: "ntfs",
@@ -220,19 +225,20 @@ describe("a user's page", () => {
           },
         ],
         page: page({ total: 1 }),
-      }),
-    );
+    }));
 
     render(await principalPage(ADA.key, "shares"));
 
-    const link = screen.getByRole("link", { name: "Finance" });
+    const link = await screen.findByRole("link", { name: "Finance" });
     expect(link).toHaveAttribute("href", "/resources/share?key=fs01%7Cfinance");
     expect(screen.getByText("Effective access — computed answer")).toBeInTheDocument();
+    // The list reads the engine's answer through the proxy, ordered by the server (never by the browser).
+    expect(api.calls[0]?.path).toBe(`/api/v1/access/principals/${ADA.key}/shares`);
+    expect(api.calls[0]?.params.get("sort")).toBe("share");
   });
 
   it("summarizes the rights on the page as the page, not as the estate", async () => {
-    vi.mocked(adg.fetchAccessibleResources).mockResolvedValue(
-      ok({
+    mockApi(() => ({
         subject: principal({ key: ADA.key }),
         access_path: "remote_smb",
         token: {
@@ -256,6 +262,7 @@ describe("a user's page", () => {
             },
             share: null,
             access: true,
+            outcome: "granted",
             rights: rights({ label: "Read", primary: "read" }),
             certainty: "certain",
             limiting_layer: "none",
@@ -263,41 +270,39 @@ describe("a user's page", () => {
           },
         ],
         page: page({ has_more: true, next_cursor: "eyJvIjoxMDAsInQiOiJvIn0" }),
-      }),
-    );
+    }));
 
     render(await principalPage(ADA.key, "directories"));
 
-    expect(screen.getByText(/directories on this page/)).toBeInTheDocument();
+    expect(await screen.findByText(/directories on this page/)).toBeInTheDocument();
     expect(screen.getByText(/not a total for the estate/)).toBeInTheDocument();
   });
 
-  it("pages a long list server-side, carrying the position in the link", async () => {
-    vi.mocked(adg.fetchDirectGroups).mockResolvedValue(
-      ok({
-        principal: ADA,
-        items: [
-          {
-            principal: principal({ key: "S-1-5-21-1-2-3-1200", display_name: "Finance" }),
-            edge_kind: "member",
-            edge_key: "e1",
-            host_key: null,
-            is_foreign_security_principal: false,
-            first_observed_at: "2026-09-01T10:00:00Z",
-            last_observed_at: "2026-09-12T10:00:00Z",
-            last_observed_run_id: provenance.last_observed_run_id,
-          },
-        ],
-        page: page({ has_more: true, next_cursor: "eyJrIjoiZmluYW5jZSIsInQiOiJrIn0" }),
-      }),
-    );
+  it("pages a long list on the server, by cursor, in the key order the API defaults to", async () => {
+    const api = mockApi(() => ({
+      principal: ADA,
+      items: [
+        {
+          principal: principal({ key: "S-1-5-21-1-2-3-1200", display_name: "Finance" }),
+          edge_kind: "member",
+          edge_key: "e1",
+          host_key: null,
+          is_foreign_security_principal: false,
+          first_observed_at: "2026-09-01T10:00:00Z",
+          last_observed_at: "2026-09-12T10:00:00Z",
+          last_observed_run_id: provenance.last_observed_run_id,
+        },
+      ],
+      page: page({ has_more: true, next_cursor: "eyJrIjoiZmluYW5jZSIsInQiOiJrIn0" }),
+    }));
 
     render(await principalPage(ADA.key, "groups"));
 
-    expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute(
-      "href",
-      expect.stringContaining("p=eyJrIjoiZmluYW5jZSIsInQiOiJrIn0"),
-    );
+    const next = await screen.findByRole("button", { name: "Next page" });
+    expect(next).toBeEnabled();
+    expect(api.calls[0]?.path).toBe(`/api/v1/principals/${ADA.key}/groups`);
+    expect(api.calls[0]?.params.get("scope")).toBe("direct");
+    expect(api.calls[0]?.params.get("sort")).toBe("counterpart_key");
   });
 
   it("attributes an empty section to collection state rather than to absence", async () => {
@@ -309,13 +314,13 @@ describe("a user's page", () => {
         collectors: [],
       }),
     );
-    vi.mocked(adg.fetchDirectGroups).mockResolvedValue(
-      ok({ principal: ADA, items: [], page: page() }),
-    );
+    mockApi(() => ({ principal: ADA, items: [], page: page() }));
 
     render(await principalPage(ADA.key, "groups"));
 
-    expect(screen.getByText(/but a collector failed/)).toBeInTheDocument();
+    // The identity's layout says so above whichever list follows, so an empty list is read beside it.
+    expect(await screen.findByText("No groups match")).toBeInTheDocument();
+    expect(screen.getAllByText(/Part of the estate is unobserved/).length).toBeGreaterThan(0);
   });
 });
 
@@ -366,26 +371,25 @@ describe("a group's page", () => {
       via_foreign_security_principal: false,
     });
 
-    vi.mocked(adg.fetchEffectiveGroups).mockResolvedValue(
-      ok({
-        principal: FINANCE,
-        items: [admins("fs01"), admins("fs02")],
-        page: page(),
-        traversal: {
-          complete: true,
-          limits: { max_depth: 10, max_nodes: 100, max_edges: 100, max_paths: 100 },
-          depth_reached: 1,
-          nodes_visited: 2,
-          edges_read: 2,
-          truncation: [],
-        },
-        cycles: [],
-      }),
-    );
+    mockApi(() => ({
+      principal: FINANCE,
+      items: [admins("fs01"), admins("fs02")],
+      page: page(),
+      traversal: {
+        complete: true,
+        limits: { max_depth: 10, max_nodes: 100, max_edges: 100, max_paths: 100 },
+        depth_reached: 1,
+        nodes_visited: 2,
+        edges_read: 2,
+        truncation: [],
+      },
+      cycles: [],
+    }));
 
     const { container } = render(
       await principalPage(FINANCE.key, "effective-groups"),
     );
+    await screen.findAllByRole("link", { name: "Administrators" });
 
     expect(container.textContent).toContain("(on fs01)");
     expect(container.textContent).toContain("(on fs02)");
@@ -398,53 +402,49 @@ describe("a group's page", () => {
   });
 
   it("warns that an incomplete traversal is a lower bound, not a list", async () => {
-    vi.mocked(adg.fetchEffectiveMembers).mockResolvedValue(
-      ok({
-        group: FINANCE,
-        include: "non_groups",
-        items: [],
-        page: page(),
-        traversal: {
-          complete: false,
-          limits: { max_depth: 2, max_nodes: 10, max_edges: 10, max_paths: 10 },
-          depth_reached: 2,
-          nodes_visited: 10,
-          edges_read: 10,
-          truncation: ["max_nodes"],
-        },
-        cycles: [],
-      }),
-    );
+    mockApi(() => ({
+      group: FINANCE,
+      include: "non_groups",
+      items: [],
+      page: page(),
+      traversal: {
+        complete: false,
+        limits: { max_depth: 2, max_nodes: 10, max_edges: 10, max_paths: 10 },
+        depth_reached: 2,
+        nodes_visited: 10,
+        edges_read: 10,
+        truncation: ["max_nodes"],
+      },
+      cycles: [],
+    }));
 
     render(
       await principalPage(FINANCE.key, "effective-members"),
     );
 
-    // Empty page, so the traversal notice is not rendered; the empty state must still not
-    // claim there are none.
-    expect(screen.queryByText(/This is the whole list/)).not.toBeInTheDocument();
+    expect(await screen.findByText("This is not the whole list")).toBeInTheDocument();
+    expect(screen.getByText(/read this as a lower bound rather than as a list/)).toBeInTheDocument();
   });
 
   it("shows share entries naming the group as raw entries, not as access", async () => {
-    vi.mocked(adg.fetchTrusteeShares).mockResolvedValue(
-      ok({
-        kind: "raw_smb_acl",
-        trustee: principal({ key: FINANCE.key, display_name: "Finance" }),
-        scope: "sid",
-        items: [
-          {
-            share_key: "fs01|finance",
-            share: null,
-            aces: [shareAce({ trustee: principal({ key: FINANCE.key, display_name: "Finance" }) })],
-          },
-        ],
-        page: page(),
-      }),
-    );
+    mockApi(() => ({
+      kind: "raw_smb_acl",
+      trustee: principal({ key: FINANCE.key, display_name: "Finance" }),
+      scope: "sid",
+      items: [
+        {
+          share_key: "fs01|finance",
+          share: null,
+          aces: [shareAce({ trustee: principal({ key: FINANCE.key, display_name: "Finance" }) })],
+        },
+      ],
+      page: page(),
+    }));
 
     render(
       await principalPage(FINANCE.key, "acl-references"),
     );
+    await screen.findByText(/collected for a share no run has described/);
 
     expect(screen.getByText("Raw SMB share ACL — as collected")).toBeInTheDocument();
     expect(screen.getByText(/An entry here is not access/)).toBeInTheDocument();
@@ -483,8 +483,7 @@ describe("a share's page", () => {
 
   it("leads from the share to the people who effectively reach it", async () => {
     // The second half of the acceptance criterion: share -> effective users.
-    vi.mocked(adg.fetchResourcePrincipals).mockResolvedValue(
-      ok({
+    const api = mockApi(() => ({
         resource: {
           key: "\\\\fs01\\finance",
           path: "\\\\FS01\\Finance",
@@ -503,6 +502,7 @@ describe("a share's page", () => {
           {
             principal: principal({ key: "S-1-5-21-1-2-3-1104", display_name: "Ada Lovelace" }),
             access: true,
+            outcome: "granted",
             rights: rights({ label: "Modify", primary: "modify" }),
             certainty: "certain",
             limiting_layer: "smb_share",
@@ -511,25 +511,36 @@ describe("a share's page", () => {
           },
         ],
         page: page({ total: 1 }),
-      }),
-    );
+    }));
 
     render(await SharePage({ searchParams: params({ key: SHARE.key, tab: "effective" }) }));
 
-    expect(screen.getByRole("link", { name: "Ada Lovelace" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Ada Lovelace" })).toHaveAttribute(
       "href",
       "/identities/principal/S-1-5-21-1-2-3-1104",
     );
     expect(screen.getByText("Effective access — computed answer")).toBeInTheDocument();
+    expect(api.calls[0]?.path).toBe(`/api/v1/access/resources/${SHARE.root_resource?.key ?? ""}/principals`);
+    expect(api.calls[0]?.params.get("sort")).toBe("key");
+  });
+
+  it("returns to the share's server list as that server's list was left (R-2)", async () => {
+    sessionStorage.clear();
+    rememberFragment(serverHref(SHARE.server_key), "#sort=-name&page=2");
+    rememberFragment(serverHref("another-server"), "#page=9");
+    render(await SharePage({ searchParams: params({ key: SHARE.key }) }));
+    const crumb = within(screen.getByRole("navigation", { name: "Location" })).getAllByRole("link")[3] as HTMLElement;
+    expect(crumb).toHaveAttribute("href", `${serverHref(SHARE.server_key)}#sort=-name&page=2`);
   });
 
   it("refuses to answer effective access when the directory beneath was never read", async () => {
     vi.mocked(adg.fetchShare).mockResolvedValue(ok(shareDetail({ root_resource: null })));
+    const api = mockApi(() => ({}));
 
     render(await SharePage({ searchParams: params({ key: SHARE.key, tab: "effective" }) }));
 
     expect(screen.getByText("ADG cannot answer this yet")).toBeInTheDocument();
-    expect(adg.fetchResourcePrincipals).not.toHaveBeenCalled();
+    expect(api.calls).toEqual([]);
   });
 });
 
@@ -638,6 +649,48 @@ describe("a directory's page", () => {
   });
 });
 
+describe("the Directories list page and the way back to it (A-4)", () => {
+  it("shows the list under a Directories heading, signed in", async () => {
+    mockApi(() => ({ items: [], page: { limit: 25, has_more: false, next_cursor: null, total: 0, total_kind: "exact", truncation: null } }));
+    render(await DirectoriesPage());
+    expect(screen.getByRole("heading", { level: 1, name: "Directories" })).toBeInTheDocument();
+  });
+
+  it("returns from a directory to the Directories list as it was left, like a share's server list (R-2)", async () => {
+    sessionStorage.clear();
+    rememberFragment("/resources/directories", "#q=fin&sort=-declared_ace_count&page=2");
+    vi.mocked(adg.fetchResource).mockResolvedValue(ok(resourceDetail()));
+    vi.mocked(adg.fetchResourceAcl).mockResolvedValue(
+      ok({ kind: "raw_ntfs_acl", resource_key: "\\\\fs01\\finance", resource: null, acl_hash: null, entries: [], page: page() }),
+    );
+    render(await DirectoryPage({ searchParams: params({ key: "\\\\FS01\\Finance" }) }));
+    const location = screen.getByRole("navigation", { name: "Location" });
+    expect(within(location).getByRole("link", { name: "Directories" })).toHaveAttribute(
+      "href",
+      "/resources/directories#q=fin&sort=-declared_ace_count&page=2",
+    );
+  });
+});
+
+describe("the Shares list page and the way back to it (A-R4)", () => {
+  it("shows the list under a Shares heading, signed in", async () => {
+    mockApi(() => ({ items: [], page: { limit: 25, has_more: false, next_cursor: null, total: 0, total_kind: "exact", truncation: null } }));
+    render(await SharesPage());
+    expect(screen.getByRole("heading", { level: 1, name: "Shares" })).toBeInTheDocument();
+  });
+
+  it("returns from a share to the Shares list as it was left (R-2), nested under Resources", async () => {
+    sessionStorage.clear();
+    rememberFragment("/resources/shares", "#q=fin&sort=-server_key&page=2");
+    const share = shareDetail();
+    vi.mocked(adg.fetchShare).mockResolvedValue(ok(share));
+    render(await SharePage({ searchParams: params({ key: share.key }) }));
+    const labels = within(screen.getByRole("navigation", { name: "Location" })).getAllByRole("link");
+    expect(labels.map((a) => a.textContent).slice(0, 3)).toEqual(["Overview", "Resources", "Shares"]);
+    expect(labels[2]).toHaveAttribute("href", "/resources/shares#q=fin&sort=-server_key&page=2");
+  });
+});
+
 /* ------------------------------------------------- moving through a principal */
 
 describe("a principal's shortest chains", () => {
@@ -656,8 +709,7 @@ describe("a principal's shortest chains", () => {
 
   beforeEach(() => {
     vi.mocked(adg.fetchPrincipalDetail).mockResolvedValue(ok(principalDetail({ ...ADA, kind: "user" })));
-    vi.mocked(adg.fetchEffectiveGroups).mockResolvedValue(
-      ok({
+    mockApi(() => ({
         principal: principalDetail(ADA),
         items: [
           {
@@ -680,12 +732,18 @@ describe("a principal's shortest chains", () => {
         page: page(),
         traversal: TRAVERSAL,
         cycles: [],
-      }),
-    );
+    }));
   });
+
+  /** The chains once the list has read its page. */
+  const chainsOf = async (container: HTMLElement) => {
+    await vi.waitFor(() => expect(container.querySelector(".principal-chain")).not.toBeNull());
+    return container;
+  };
 
   it("shows names, in order, where the API sent SIDs", async () => {
     const { container } = render(await principalPage(ADA.key, "effective-groups"));
+    await chainsOf(container);
 
     const chains = [...container.querySelectorAll(".principal-chain")].map((chain) => chain.textContent);
     expect(chains).toEqual([
@@ -696,6 +754,7 @@ describe("a principal's shortest chains", () => {
 
   it("links every described hop to its principal by key, and leaves an undescribed one as text", async () => {
     const { container } = render(await principalPage(ADA.key, "effective-groups"));
+    await chainsOf(container);
 
     const chain = container.querySelectorAll(".principal-chain")[1] as HTMLElement;
     const links = within(chain).getAllByRole("link");
@@ -731,30 +790,30 @@ describe("a principal's shortest chains", () => {
       unresolved_reason: "deleted",
     });
     const PC = principal({ key: "S-1-5-21-1-2-3-3001", display_name: "WS-0042$", kind: "computer", is_group: false });
-    vi.mocked(adg.fetchEffectiveGroups).mockResolvedValue(
-      ok({
-        principal: principalDetail(ADA),
-        items: [
-          {
-            principal: RW,
-            depth: 3,
-            path: [ADA.key, RECORDED.key, PC.key, RW.key],
-            path_principals: [ADA, RECORDED, PC, RW],
-            edge_kinds: ["member", "member", "member"],
-            via_foreign_security_principal: false,
-          },
-        ],
-        page: page(),
-        traversal: TRAVERSAL,
-        cycles: [],
-      }),
-    );
+    mockApi(() => ({
+      principal: principalDetail(ADA),
+      items: [
+        {
+          principal: RW,
+          depth: 3,
+          path: [ADA.key, RECORDED.key, PC.key, RW.key],
+          path_principals: [ADA, RECORDED, PC, RW],
+          edge_kinds: ["member", "member", "member"],
+          via_foreign_security_principal: false,
+        },
+      ],
+      page: page(),
+      traversal: TRAVERSAL,
+      cycles: [],
+    }));
     const { container } = render(await principalPage(ADA.key, "effective-groups"));
+    await chainsOf(container);
 
     const chain = container.querySelector(".principal-chain") as HTMLElement;
     expect(chain.textContent).toBe("Ada Lovelace → CORP\\lhansen → WS-0042$ → Finance-RW");
     const recorded = within(chain).getByText("CORP\\lhansen");
-    expect(recorded.tagName).toBe("CODE");
+    // Rule h: a recorded account name is a name, in the normal font (only a SID is a technical identifier).
+    expect(recorded.tagName).toBe("SPAN");
     expect(recorded.closest("a")).toBeNull();
     expect(recorded.getAttribute("title")).toBe(`${RECORDED.key}: a run recorded this SID as unresolved`);
     // A computer account is a principal like any other: it opens its own page.
@@ -792,28 +851,15 @@ describe("a principal's identity information", () => {
   it("is in the layout, so moving to another view reads neither the identity nor renders it", async () => {
     // A view change renders the view page alone; the layout above it, with the disclosure
     // as the reader left it, is not rendered again.
-    vi.mocked(adg.fetchEffectiveGroups).mockResolvedValue(
-      ok({
-        principal: ADA,
-        items: [],
-        page: page(),
-        traversal: {
-          complete: true,
-          limits: { max_depth: 1, max_nodes: 1, max_edges: 1, max_paths: 1 },
-          depth_reached: 0,
-          nodes_visited: 0,
-          edges_read: 0,
-          truncation: [],
-        },
-        cycles: [],
-      }),
-    );
+    const api = mockApi(() => ({ principal: ADA, items: [], page: page(), traversal: { complete: true, limits: {}, depth_reached: 0, nodes_visited: 0, edges_read: 0, truncation: [] }, cycles: [] }));
     const route = Promise.resolve({ key: ADA.key, view: ["effective-groups"] });
 
     render(await PrincipalViewPage({ params: route, searchParams: params({}) }));
 
+    await vi.waitFor(() => expect(api.calls.length).toBeGreaterThan(0));
     expect(adg.fetchPrincipalDetail).not.toHaveBeenCalled();
-    expect(adg.fetchEffectiveGroups).toHaveBeenCalledTimes(1);
+    // The list reads its own page through the proxy; the server read only the coverage.
+    expect(api.calls.filter((call) => call.path.endsWith("/groups"))).toHaveLength(1);
     expect(screen.queryByRole("heading", { name: "Identity information" })).not.toBeInTheDocument();
   });
 
@@ -901,11 +947,10 @@ describe("identity terminology on an identity's page", () => {
 
   it("names a user's groups as a Group column under identity copy", async () => {
     vi.mocked(adg.fetchPrincipalDetail).mockResolvedValue(ok(LIN));
-    vi.mocked(adg.fetchDirectGroups).mockResolvedValue(
-      ok({ principal: LIN, items: [edge(principal({ key: TEAM.key, display_name: "Payroll-Team" }))], page: page() }),
-    );
+    mockApi(() => ({ principal: LIN, items: [edge(principal({ key: TEAM.key, display_name: "Payroll-Team" }))], page: page() }));
 
     const { container } = render(await principalPage(LIN.key, "groups"));
+    await screen.findByRole("link", { name: "Payroll-Team" });
 
     expect(screen.getByRole("heading", { name: "Groups this identity is directly inside" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: /^Group/ })).toBeInTheDocument();
@@ -915,11 +960,10 @@ describe("identity terminology on an identity's page", () => {
 
   it("names a group's members as a Member column, keeping 'foreign security principal' exact", async () => {
     vi.mocked(adg.fetchPrincipalDetail).mockResolvedValue(ok(TEAM));
-    vi.mocked(adg.fetchDirectMembers).mockResolvedValue(
-      ok({ group: TEAM, items: [edge(principal({ key: LIN.key, display_name: "Lin Park" }), true)], page: page() }),
-    );
+    mockApi(() => ({ group: TEAM, items: [edge(principal({ key: LIN.key, display_name: "Lin Park" }), true)], page: page() }));
 
     const { container } = render(await principalPage(TEAM.key, "members"));
+    await screen.findByRole("link", { name: "Lin Park" });
 
     expect(screen.getByRole("columnheader", { name: /^Member/ })).toBeInTheDocument();
     expect(screen.getByText(/through a foreign security principal/)).toBeInTheDocument();

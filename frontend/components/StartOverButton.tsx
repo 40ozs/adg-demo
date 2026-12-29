@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import type { JSX } from "react";
+import { announceNavigation } from "@/components/PageFrame";
 import { useState } from "react";
 
 import { signInAs } from "@/lib/auth/sign-in";
@@ -34,6 +35,7 @@ export function StartOverButton({ account }: { account: string }): JSX.Element {
               setError(refusal);
               return;
             }
+            announceNavigation("/");
             router.push("/");
             router.refresh();
           } catch (cause) {

@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 /**
- * The Users and Groups directories: a server-paged listing with a server-side search, whose
- * rows open the principal they name, and whose columns sort the page in hand.
+ * The Users and Groups directories: a server-paged listing the server searches, filters and sorts over the whole
+ * directory, whose rows open the principal they name.
  */
 
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ApiResult } from "@/lib/api/client";
 import type { ListedPrincipalView } from "@/lib/contracts";
-import { page, principal } from "./factories";
+import { principal } from "./factories";
+import { envelope, mockApi, pageOf } from "./list-support";
 
 vi.mock("next/link", () => ({
   default: ({
@@ -29,23 +29,11 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
-vi.mock("next/form", () => ({
-  default: ({ children, action, ...rest }: { children: React.ReactNode; action: string }) => (
-    <form action={action} {...rest}>
-      {children}
-    </form>
-  ),
-}));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
-vi.mock("@/lib/api/adg", () => ({ fetchCollectionStatus: vi.fn(), fetchPrincipals: vi.fn() }));
 
-import * as adg from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import GroupsDirectoryPage from "@/app/identities/groups/page";
 import UsersDirectoryPage from "@/app/identities/users/page";
-
-const ok = <T,>(data: T): ApiResult<T> => ({ ok: true, data });
-const params = (values: Record<string, string>) => Promise.resolve(values);
 
 const listed = (over: Partial<ListedPrincipalView>): ListedPrincipalView => ({
   ...principal(over),
@@ -74,309 +62,233 @@ const BOB = listed({
   enabled: false,
   direct_group_count: 9,
 });
+const FINANCE = listed({
+  key: "S-1-5-21-1-2-3-1200",
+  sid: "S-1-5-21-1-2-3-1200",
+  kind: "domain_group",
+  is_group: true,
+  display_name: "Finance",
+  group_scope: "global",
+  direct_member_count: 3,
+});
+const ADMINS = listed({
+  key: "fs01|S-1-5-32-544",
+  sid: "S-1-5-32-544",
+  host_key: "fs01",
+  kind: "local_group",
+  is_group: true,
+  display_name: "Administrators",
+  direct_member_count: 20,
+});
+
+let answer: (params: URLSearchParams) => unknown;
+let api: ReturnType<typeof mockApi>;
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  answer = () => pageOf([ADA, BOB]);
+  api = mockApi((call) => answer(call.params));
   vi.mocked(currentViewer).mockResolvedValue({
     status: "signed-in",
     session: { accessToken: "token", expiresAt: "2099-01-01T00:00:00Z" },
     principal: { capabilities: ["identities:read"] },
   } as never);
-  vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(
-    ok({ health: "healthy", summary: "", concerns: [], collectors: [] }),
-  );
 });
 
+/** The request that carries the list's own query (the first may be the unfiltered one that gives "of M"). */
+const querying = (name: string, value?: string) =>
+  api.calls.find((call) => call.params.has(name) && (value === undefined || call.params.get(name) === value));
+const headerButton = (name: RegExp) => within(screen.getByRole("columnheader", { name })).getByRole("button");
 const bodyRows = () => screen.getAllByRole("row").slice(1);
+const firstName = () => within(bodyRows()[0] as HTMLElement).getByRole("rowheader").textContent;
 
 describe("the users directory", () => {
-  beforeEach(() => {
-    vi.mocked(adg.fetchPrincipals).mockResolvedValue(
-      ok({ kind: "users", query: null, items: [ADA, BOB], page: page({ total: 2 }) }),
-    );
-  });
+  it("asks the server for one page of users in key order, not the whole domain", async () => {
+    render(await UsersDirectoryPage());
+    await screen.findAllByRole("row");
 
-  it("asks the server for one page of users, not the whole domain", async () => {
-    render(await UsersDirectoryPage({ searchParams: params({}) }));
-
-    expect(adg.fetchPrincipals).toHaveBeenCalledWith("token", "users", {
-      q: undefined,
-      limit: 50,
-      cursor: undefined,
-    });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Users");
+    const call = api.calls[0];
+    expect(call?.path).toBe("/api/v1/principals");
+    expect(call?.params.get("kind")).toBe("users");
+    expect(call?.params.get("sort")).toBe("principal_key");
+    expect(call?.params.get("limit")).toBe("25");
     expect(bodyRows()).toHaveLength(2);
   });
 
   it("passes a name or a SID to the server as the search", async () => {
-    render(await UsersDirectoryPage({ searchParams: params({ q: " S-1-5-21-1-2-3-1104 " }) }));
+    window.history.replaceState(null, "", "/identities/users#q=S-1-5-21-1-2-3-1104");
+    render(await UsersDirectoryPage());
+    await screen.findAllByRole("row");
 
-    expect(adg.fetchPrincipals).toHaveBeenCalledWith("token", "users", {
-      q: "S-1-5-21-1-2-3-1104",
-      limit: 50,
-      cursor: undefined,
-    });
+    expect(querying("q")?.params.get("q")).toBe("S-1-5-21-1-2-3-1104");
     expect(screen.getByRole("searchbox")).toHaveValue("S-1-5-21-1-2-3-1104");
-    expect(screen.getByRole("search")).toHaveAttribute("action", "/identities/users");
+  });
+
+  it("does not send a one-character search (B3: the API takes 2 to 256 characters) and says why", async () => {
+    window.history.replaceState(null, "", "/identities/users#q=a");
+    render(await UsersDirectoryPage());
+
+    expect(await screen.findByText(/Search needs at least 2 characters/)).toBeInTheDocument();
+    expect(api.calls.some((c) => c.params.has("q"))).toBe(false);
   });
 
   it("opens a user by storage key", async () => {
-    render(await UsersDirectoryPage({ searchParams: params({}) }));
+    render(await UsersDirectoryPage());
 
-    expect(screen.getByRole("link", { name: "Ada Lovelace" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Ada Lovelace" })).toHaveAttribute(
       "href",
       "/identities/principal/S-1-5-21-1-2-3-1104",
     );
   });
 
   it("names a user alone, and gives the SID a column of its own, one line and whole", async () => {
-    render(await UsersDirectoryPage({ searchParams: params({}) }));
+    render(await UsersDirectoryPage());
+    await screen.findAllByRole("row");
 
-    const row = bodyRows()[0];
+    const row = bodyRows()[0] as HTMLElement;
     expect(within(row).getByRole("rowheader").textContent).toBe("Ada Lovelace");
     const sid = within(row).getByText("S-1-5-21-1-2-3-1104");
     // Cut at its start, so the RID that tells it from its neighbours stays on screen.
     expect(sid).toHaveClass("identifier", "sid");
     expect(sid).toHaveAttribute("title", "S-1-5-21-1-2-3-1104");
-    expect(within(row).getAllByRole("cell")[2]).toBe(sid.closest("td"));
   });
 
-  it("sorts the page by name and by a count, numerically", async () => {
-    render(await UsersDirectoryPage({ searchParams: params({}) }));
+  it("sorts on the server, by the column's key, and shows the rows in the order it answers", async () => {
+    answer = (params) => (params.get("sort") === "-direct_group_count" ? pageOf([BOB, ADA]) : pageOf([ADA, BOB]));
+    render(await UsersDirectoryPage());
+    await screen.findAllByRole("row");
     const user = userEvent.setup();
-    const first = () => within(bodyRows()[0]).getByRole("rowheader").textContent;
+    expect(firstName()).toBe("Ada Lovelace");
 
-    await user.click(screen.getByRole("button", { name: /Name/ }));
-    await user.click(screen.getByRole("button", { name: /Name/ }));
-    expect(first()).toContain("bob");
+    await user.click(headerButton(/^Direct groups/));
 
-    await user.click(screen.getByRole("button", { name: /Direct groups/ }));
-    expect(first()).toContain("bob");
-    expect(screen.getByRole("columnheader", { name: /Direct groups/ })).toHaveAttribute(
-      "aria-sort",
-      "ascending",
-    );
+    await vi.waitFor(() => expect(firstName()).toContain("bob"));
+    // The first click on a count is most first: the key goes to the server in that direction.
+    expect(api.last().params.get("sort")).toBe("-direct_group_count");
+    expect(screen.getByRole("columnheader", { name: /Direct groups/ })).toHaveAttribute("aria-sort", "descending");
   });
 
-  it("links the three directories to each other", async () => {
-    render(await UsersDirectoryPage({ searchParams: params({}) }));
+  it("sorts every data column it shows", async () => {
+    render(await UsersDirectoryPage());
+    await screen.findAllByRole("row");
 
-    const tabs = screen.getByRole("navigation", { name: "Directories" });
-    expect(within(tabs).getByRole("link", { name: "Servers" })).toHaveAttribute("href", "/resources");
-    expect(within(tabs).getByRole("link", { name: "Users" })).toHaveAttribute("aria-current", "page");
-    expect(within(tabs).getByRole("link", { name: "Groups" })).toHaveAttribute(
-      "href",
-      "/identities/groups",
-    );
+    for (const name of [/^Name/, /^Account name/, /^User principal name/, /^SID/, /^Enabled/, /^Direct groups/]) {
+      expect(within(screen.getByRole("columnheader", { name })).getByRole("button")).toBeInTheDocument();
+    }
   });
 });
 
 describe("the groups directory", () => {
-  const FINANCE = listed({
-    key: "S-1-5-21-1-2-3-1200",
-    sid: "S-1-5-21-1-2-3-1200",
-    kind: "domain_group",
-    is_group: true,
-    display_name: "Finance",
-    group_scope: "global",
-    direct_member_count: 3,
-  });
-  const ADMINS = listed({
-    key: "fs01|S-1-5-32-544",
-    sid: "S-1-5-32-544",
-    host_key: "fs01",
-    kind: "local_group",
-    is_group: true,
-    display_name: "Administrators",
-    direct_member_count: 20,
-  });
-
   beforeEach(() => {
-    vi.mocked(adg.fetchPrincipals).mockResolvedValue(
-      ok({ kind: "groups", query: "fin", items: [FINANCE, ADMINS], page: page({ total: 2 }) }),
-    );
+    answer = () => pageOf([FINANCE, ADMINS]);
   });
 
   it("searches groups on the server and opens one by its key", async () => {
-    render(await GroupsDirectoryPage({ searchParams: params({ q: "fin" }) }));
+    window.history.replaceState(null, "", "/identities/groups#q=fin");
+    render(await GroupsDirectoryPage());
 
-    expect(adg.fetchPrincipals).toHaveBeenCalledWith("token", "groups", {
-      q: "fin",
-      limit: 50,
-      cursor: undefined,
-    });
-    expect(screen.getByRole("link", { name: "Administrators" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Administrators" })).toHaveAttribute(
       "href",
       "/identities/principal/fs01%7CS-1-5-32-544",
     );
+    expect(api.calls[0]?.params.get("kind")).toBe("groups");
+    expect(querying("q")?.params.get("q")).toBe("fin");
   });
 
   it("shows a group's scope in the Scope column, not under its name", async () => {
-    render(await GroupsDirectoryPage({ searchParams: params({ q: "fin" }) }));
+    render(await GroupsDirectoryPage());
+    await screen.findAllByRole("row");
 
-    const row = bodyRows()[0];
+    const row = bodyRows()[0] as HTMLElement;
     expect(within(row).getByRole("rowheader").textContent).toBe("Finance");
     expect(within(row).getAllByRole("cell")[2]).toHaveTextContent("global");
   });
 
-  it("sorts members numerically, most first on the second activation", async () => {
-    render(await GroupsDirectoryPage({ searchParams: params({ q: "fin" }) }));
-    const user = userEvent.setup();
+  it("says what was searched for, and offers to clear it, when nothing matched", async () => {
+    window.history.replaceState(null, "", "/identities/groups#q=zzz");
+    answer = () => pageOf([]);
+    render(await GroupsDirectoryPage());
 
-    await user.click(screen.getByRole("button", { name: /Direct members/ }));
-    await user.click(screen.getByRole("button", { name: /Direct members/ }));
-    expect(within(bodyRows()[0]).getByRole("rowheader").textContent).toContain("Administrators");
-  });
-
-  it("says what was searched for when nothing matched", async () => {
-    vi.mocked(adg.fetchPrincipals).mockResolvedValue(
-      ok({ kind: "groups", query: "zzz", items: [], page: page({ total: 0 }) }),
-    );
-    render(await GroupsDirectoryPage({ searchParams: params({ q: "zzz" }) }));
-
-    expect(document.body.textContent).toContain('groups matching "zzz"');
+    expect(await screen.findByText("No groups match")).toBeInTheDocument();
+    expect(screen.getByText("Search:").closest(".chip")).toHaveTextContent("zzz");
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
   });
 
   describe("Exclude local groups", () => {
-    // A Domain Local group: an Active Directory group, whatever its scope says.
-    const FINANCE_RW = listed({
-      key: "S-1-5-21-1-2-3-1202",
-      sid: "S-1-5-21-1-2-3-1202",
-      kind: "domain_group",
-      is_group: true,
-      display_name: "Finance-RW",
-      group_scope: "domain_local",
-      direct_member_count: 7,
-    });
-    const toggle = () => screen.getByRole("checkbox", { name: "Exclude local groups" });
-    // What next/form turns into a client-side navigation: the submit event and its fields.
-    const submissions = (): Record<string, string>[] => {
-      const seen: Record<string, string>[] = [];
-      screen.getByRole("search").addEventListener("submit", (event) => {
-        event.preventDefault();
-        const form = event.target as HTMLFormElement;
-        seen.push(Object.fromEntries(new FormData(form)) as Record<string, string>);
-      });
-      return seen;
-    };
+    const filter = () => screen.getByRole("combobox", { name: "Local groups" });
 
     it("is off by default, and the server is asked for every group", async () => {
-      render(await GroupsDirectoryPage({ searchParams: params({ q: "fin" }) }));
+      render(await GroupsDirectoryPage());
+      await screen.findAllByRole("row");
 
-      expect(toggle()).not.toBeChecked();
-      expect(adg.fetchPrincipals).toHaveBeenCalledWith("token", "groups", {
-        q: "fin",
-        exclude_local: undefined,
-        limit: 50,
-        cursor: undefined,
-      });
+      expect(filter()).toHaveValue("");
+      expect(api.calls[0]?.params.get("exclude_local")).toBeNull();
     });
 
-    it("when on, has the server filter by kind, with the search kept", async () => {
-      render(
-        await GroupsDirectoryPage({ searchParams: params({ q: "fin", exclude_local: "1" }) }),
-      );
+    it("when chosen, has the server filter by kind, with the search kept and the page dropped", async () => {
+      window.history.replaceState(null, "", "/identities/groups#q=fin&page=2");
+      answer = (params) => (params.get("cursor") === null ? { ...pageOf([FINANCE], { next_cursor: "c2", total: 60 }) } : pageOf([ADMINS], { total: 60 }));
+      render(await GroupsDirectoryPage());
+      await screen.findAllByRole("row");
 
-      expect(toggle()).toBeChecked();
-      expect(adg.fetchPrincipals).toHaveBeenCalledWith("token", "groups", {
-        q: "fin",
-        exclude_local: "true",
-        limit: 50,
-        cursor: undefined,
-      });
-      expect(screen.getByRole("searchbox")).toHaveValue("fin");
+      await userEvent.setup().selectOptions(filter(), "1");
+
+      await vi.waitFor(() => expect(api.last().params.get("exclude_local")).toBe("true"));
+      expect(api.last().params.get("q")).toBe("fin");
+      expect(window.location.hash).toContain("exclude_local=1");
+      expect(window.location.hash).not.toContain("page=");
     });
 
-    it("applies on change through the search form, keeping the search and dropping the page", async () => {
-      render(
-        await GroupsDirectoryPage({
-          searchParams: params({ q: "fin", p: "c1", exclude_local: "1" }),
-        }),
-      );
-      const seen = submissions();
-      const href = window.location.href;
+    it("is not offered for users", async () => {
+      render(await UsersDirectoryPage());
+      await screen.findAllByRole("row");
 
-      await userEvent.setup().click(toggle());
-      expect(seen).toEqual([{ q: "fin" }]);
-      await userEvent.setup().click(toggle());
-      expect(seen[1]).toEqual({ q: "fin", exclude_local: "1" });
-      expect(window.location.href).toBe(href);
-    });
-
-    it("is a labelled checkbox that Space toggles", async () => {
-      render(await GroupsDirectoryPage({ searchParams: params({}) }));
-      const seen = submissions();
-      const user = userEvent.setup();
-
-      toggle().focus();
-      await user.keyboard(" ");
-      expect(seen).toEqual([{ q: "", exclude_local: "1" }]);
-      expect(toggle()).toHaveAttribute("form", "directory-search-form");
-      expect(screen.getByRole("search")).toHaveAttribute("id", "directory-search-form");
-    });
-
-    it("keeps the filter on the next page", async () => {
-      vi.mocked(adg.fetchPrincipals).mockResolvedValue(
-        ok({
-          kind: "groups",
-          query: "fin",
-          items: [FINANCE, FINANCE_RW],
-          page: page({ total: 120, has_more: true, next_cursor: "c2" }),
-        }),
-      );
-      render(
-        await GroupsDirectoryPage({ searchParams: params({ q: "fin", exclude_local: "1" }) }),
-      );
-
-      const next = new URL(screen.getByRole("link", { name: /Next/ }).getAttribute("href")!, "http://x");
-      expect(next.searchParams.get("q")).toBe("fin");
-      expect(next.searchParams.get("exclude_local")).toBe("1");
-      expect(next.searchParams.get("p")).toBeTruthy();
+      expect(screen.queryByRole("combobox", { name: "Local groups" })).toBeNull();
+      expect(api.calls[0]?.params.get("exclude_local")).toBeNull();
     });
 
     it("keeps the reader's sort when the filter changes the rows", async () => {
-      const { rerender } = render(await GroupsDirectoryPage({ searchParams: params({}) }));
+      answer = (params) => {
+        const rows = params.get("exclude_local") === "true" ? [FINANCE] : [FINANCE, ADMINS];
+        return pageOf(params.get("sort") === "-direct_member_count" ? [...rows].reverse() : rows);
+      };
+      render(await GroupsDirectoryPage());
+      await screen.findAllByRole("row");
       const user = userEvent.setup();
-      const first = () => within(bodyRows()[0]).getByRole("rowheader").textContent;
-      await user.click(screen.getByRole("button", { name: /Direct members/ }));
-      await user.click(screen.getByRole("button", { name: /Direct members/ }));
-      expect(first()).toContain("Administrators");
 
-      vi.mocked(adg.fetchPrincipals).mockResolvedValue(
-        ok({ kind: "groups", query: null, items: [FINANCE, FINANCE_RW], page: page({ total: 2 }) }),
-      );
-      rerender(await GroupsDirectoryPage({ searchParams: params({ exclude_local: "1" }) }));
+      await user.click(headerButton(/^Direct members/));
+      await vi.waitFor(() => expect(firstName()).toBe("Administrators"));
+      await user.selectOptions(filter(), "1");
 
-      expect(first()).toBe("Finance-RW");
-      expect(screen.getByRole("columnheader", { name: /Direct members/ })).toHaveAttribute(
-        "aria-sort",
-        "descending",
-      );
+      await vi.waitFor(() => expect(bodyRows()).toHaveLength(1));
+      expect(api.last().params.get("sort")).toBe("-direct_member_count");
+      expect(screen.getByRole("columnheader", { name: /Direct members/ })).toHaveAttribute("aria-sort", "descending");
     });
 
-    it("follows Back and Forward: the box shows the filter the page was rendered with", async () => {
-      const { rerender } = render(
-        await GroupsDirectoryPage({ searchParams: params({ exclude_local: "1" }) }),
-      );
-      expect(toggle()).toBeChecked();
+    it("carries an old ?q=&exclude_local=1&p= link into the fragment and asks for it", async () => {
+      window.history.replaceState(null, "", "/identities/groups?q=fin&exclude_local=1");
+      render(await GroupsDirectoryPage());
+      await screen.findAllByRole("row");
 
-      rerender(await GroupsDirectoryPage({ searchParams: params({}) }));
-      expect(toggle()).not.toBeChecked();
+      expect(window.location.search).toBe("");
+      expect(querying("exclude_local", "true")?.params.get("q")).toBe("fin");
+      expect(filter()).toHaveValue("1");
     });
+  });
 
-    it("is not offered for users, and is not passed for them", async () => {
-      vi.mocked(adg.fetchPrincipals).mockResolvedValue(
-        ok({ kind: "users", query: null, items: [ADA], page: page({ total: 1 }) }),
-      );
-      render(await UsersDirectoryPage({ searchParams: params({ exclude_local: "1" }) }));
+  it("restarts at page 1 and says so when the server refuses the cursor as stale", async () => {
+    window.history.replaceState(null, "", "/identities/groups#page=2");
+    let calls = 0;
+    answer = (params) => {
+      calls += 1;
+      if (params.get("cursor") === "c2") return envelope("invalid_cursor", 422, [{ field: "cursor", issue: "stale" }]);
+      return pageOf([FINANCE], { next_cursor: "c2", total: 60 });
+    };
+    render(await GroupsDirectoryPage());
 
-      expect(screen.queryByRole("checkbox")).toBeNull();
-      expect(adg.fetchPrincipals).toHaveBeenCalledWith("token", "users", {
-        q: undefined,
-        exclude_local: undefined,
-        limit: 50,
-        cursor: undefined,
-      });
-    });
+    expect(await screen.findByText("Link corrected.")).toBeInTheDocument();
+    await vi.waitFor(() => expect(window.location.hash).not.toContain("page="));
+    expect(calls).toBeGreaterThanOrEqual(3);
+    expect(await screen.findByRole("link", { name: "Finance" })).toBeInTheDocument();
   });
 });

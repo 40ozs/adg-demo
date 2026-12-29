@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import type { JSX } from "react";
+import { announceNavigation } from "@/components/PageFrame";
 import { useEffect, useRef, useState } from "react";
 
 /**
@@ -50,7 +51,9 @@ export function GlobalSearch({ initialQuery = "" }: { initialQuery?: string }): 
         event.preventDefault();
         const term = value.trim();
         if (term.length > 0) {
-          router.push(`/search?q=${encodeURIComponent(term)}`);
+          const target = `/search?q=${encodeURIComponent(term)}`;
+          announceNavigation(target);
+          router.push(target);
         }
       }}
     >
@@ -64,8 +67,8 @@ export function GlobalSearch({ initialQuery = "" }: { initialQuery?: string }): 
         name="q"
         value={value}
         autoComplete="off"
-        placeholder="SID, name, or \\server\share"
-        aria-describedby="global-search-hint"
+        placeholder="Search"
+        aria-describedby="global-search-examples global-search-hint"
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           // Escape clears rather than closing anything: there is nothing to close, and a
@@ -79,6 +82,10 @@ export function GlobalSearch({ initialQuery = "" }: { initialQuery?: string }): 
         Press the slash key from anywhere to focus this field.
       </span>
       <button type="submit">Search</button>
+      {/* The whole hint, in the sidebar's narrow column under the button; the placeholder is its start. */}
+      <span id="global-search-examples" className="search-hint">
+        SID, name, or \\server\share
+      </span>
     </form>
   );
 }

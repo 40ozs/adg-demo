@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
+import { Breadcrumbs } from "@/components/Breadcrumbs";
 import type { JSX } from "react";
-import Link from "next/link";
 
 import { fetchReviewContext, fetchReviewItem } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
@@ -63,10 +63,17 @@ export default async function ReviewItemPage({
     fetchReviewContext(token, itemId),
   ]);
 
-  const detailState = classify(detail, { isEmpty: () => false, subject: "this review item" });
+  const detailState = classify(detail, { isEmpty: () => false, subject: "this review item", object: itemId });
   if (detailState.kind !== "ready") {
     return (
-      <div className="shell-body">
+      <div className="page-body">
+        <Breadcrumbs
+          crumbs={[
+            { label: "Overview", href: "/" },
+            { label: "Reviews", href: "/governance", list: true },
+            { label: "Review item", href: null },
+          ]}
+        />
         <h1>Review item</h1>
         <StateMessage state={detailState} />
       </div>
@@ -77,12 +84,15 @@ export default async function ReviewItemPage({
   const canDecide = viewer.principal.capabilities.includes("governance:review");
 
   return (
-    <div className="shell-body">
-      <p className="breadcrumb">
-        <Link href="/governance">Access reviews</Link>
-        {" / "}
-        <Link href={`/governance/campaigns/${item.campaign_id}`}>this campaign</Link>
-      </p>
+    <div className="page-body">
+      <Breadcrumbs
+        crumbs={[
+          { label: "Overview", href: "/" },
+          { label: "Reviews", href: "/governance", list: true },
+          { label: "Campaign", href: `/governance/campaigns/${item.campaign_id}`, list: true },
+          { label: "Review item", href: null },
+        ]}
+      />
       <h1>
         {principalLabel(item)} on {targetLabel(item)}
       </h1>

@@ -91,9 +91,9 @@ class TestNames:
     def test_surrounding_whitespace_is_trimmed(self) -> None:
         assert interpret_query("  Finance  ").text == "Finance"
 
-    def test_the_explanation_admits_that_matching_is_by_prefix(self) -> None:
-        """The user has to be told, or 'finance' not matching 'Corp-Finance' looks broken."""
-        assert "prefix" in interpret_query("Finance").explanation
+    def test_the_explanation_says_that_matching_is_a_substring(self) -> None:
+        """B3 (S-R6): a name is found anywhere in the text, and the explanation says so."""
+        assert "substring" in interpret_query("Finance").explanation
 
 
 class TestRefusals:

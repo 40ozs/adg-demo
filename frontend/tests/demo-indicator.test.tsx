@@ -8,7 +8,7 @@
  * and nothing that could be mistaken for a switch.
  */
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppShell } from "@/components/AppShell";
@@ -39,7 +39,12 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
-vi.mock("@/lib/api/adg", () => ({ fetchAuthConfig: vi.fn(), fetchRuntime: vi.fn() }));
+vi.mock("@/lib/api/adg", () => ({
+  fetchAuthConfig: vi.fn(),
+  fetchRuntime: vi.fn(),
+  // The shell states the data clock; no declared dataset clock here.
+  fetchDemoInfo: vi.fn(() => Promise.resolve({ ok: false, failure: { kind: "unreachable", status: null, message: "" } })),
+}));
 
 const demo: RuntimeInfo = {
   runtime_mode: "demo",
@@ -96,7 +101,7 @@ describe("the demo environment indicator", () => {
   it("names the environment and the fictional organization", () => {
     render(<DemoEnvironmentIndicator runtime={demo} />);
 
-    expect(screen.getByText("Demo environment")).toBeInTheDocument();
+    expect(screen.getByText("DEMO ENVIRONMENT")).toBeInTheDocument();
     expect(screen.getByText(/Synthetic enterprise data · Genesee Press/)).toBeInTheDocument();
   });
 
@@ -141,20 +146,24 @@ describe("the shell", () => {
   it("shows the indicator to a signed-out visitor of a demo deployment", async () => {
     await renderShell(demo);
 
-    expect(screen.getByText("Demo environment")).toBeInTheDocument();
+    // The header's label, and (R1) the same label and words at the top of the Menu panel, before Suite and Theme.
+    expect(within(screen.getByRole("banner")).getByText("DEMO ENVIRONMENT")).toBeInTheDocument();
+    const extras = document.querySelector(".nav-extras") as HTMLElement;
+    expect(within(extras).getByText("DEMO ENVIRONMENT")).toBeInTheDocument();
+    expect(extras.firstElementChild).toHaveClass("nav-env");
     expect(screen.getByRole("contentinfo")).toHaveTextContent(/organization and its data are fictional/);
   });
 
   it("shows no demo indicator in production", async () => {
     await renderShell(production);
 
-    expect(screen.queryByText("Demo environment")).toBeNull();
+    expect(screen.queryByText("DEMO ENVIRONMENT")).toBeNull();
     expect(screen.getByRole("contentinfo")).not.toHaveTextContent(/fictional/);
   });
 
   it("shows no demo indicator when the runtime cannot be read", async () => {
     await renderShell(null);
 
-    expect(screen.queryByText("Demo environment")).toBeNull();
+    expect(screen.queryByText("DEMO ENVIRONMENT")).toBeNull();
   });
 });

@@ -42,7 +42,7 @@ export async function GET(incoming: Request): Promise<NextResponse> {
     return refusal(
       409,
       "conflict",
-      "This deployment uses development authentication. Sign in at /login; there is no " +
+      "This deployment uses development authentication. Choose a persona in the header; there is no " +
         "identity provider to redirect to.",
       requestId,
     );

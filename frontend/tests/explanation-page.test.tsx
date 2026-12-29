@@ -45,13 +45,18 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
-vi.mock("@/lib/api/adg", () => ({ fetchCollectionStatus: vi.fn() }));
+vi.mock("@/lib/api/adg", () => ({
+  fetchCollectionStatus: vi.fn(),
+  fetchCollectionCoverage: vi.fn(),
+  fetchRuntime: vi.fn(),
+}));
 vi.mock("@/lib/api/explain", () => ({ fetchAccessExplanation: vi.fn() }));
 
 import * as adg from "@/lib/api/adg";
 import * as explain from "@/lib/api/explain";
 import { currentViewer } from "@/lib/auth/current";
 import AccessExplanationPage from "@/app/access/explain/page";
+import { apolloCoverage } from "./coverage-factories";
 
 // `import.meta.url` is an http URL under jsdom, so the path is resolved from the Vitest
 // root — which is this package — rather than from the module.
@@ -104,6 +109,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(currentViewer).mockResolvedValue(VIEWER);
   vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(HEALTHY));
+  vi.mocked(adg.fetchCollectionCoverage).mockResolvedValue(ok(apolloCoverage()));
   vi.mocked(explain.fetchAccessExplanation).mockResolvedValue(ok(CAPTURED));
 });
 
@@ -130,7 +136,7 @@ describe("the explanation screen against a captured response", () => {
   it("shows why, without anybody traversing AD by hand", async () => {
     // The acceptance criterion, as one assertion: the chain from the user to the entry is
     // on the screen, named, in order.
-    render(await AccessExplanationPage({ searchParams: params(ASKED) }));
+    render(await AccessExplanationPage({ searchParams: params({ ...ASKED, view: "paths" }) }));
 
     const routes = screen.getByRole("table", { name: /Select a route/ });
     expect(routes.querySelector(".principal-chain")?.textContent).toBe(
@@ -143,15 +149,22 @@ describe("the explanation screen against a captured response", () => {
   });
 
   it("shows both layers, so the fix goes to the right ACL", async () => {
-    render(await AccessExplanationPage({ searchParams: params(ASKED) }));
+    render(await AccessExplanationPage({ searchParams: params({ ...ASKED, view: "paths" }) }));
 
     expect(screen.getByRole("heading", { name: "The share ACL" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "The NTFS ACL" })).toBeInTheDocument();
+  });
+
+  it("says which layer narrowed the answer in the Answer view, where the verdict is", async () => {
+    render(await AccessExplanationPage({ searchParams: params(ASKED) }));
+
     expect(screen.getByText(/the NTFS ACL is the narrower one/)).toBeInTheDocument();
+    // The layers themselves belong to the Paths view.
+    expect(screen.queryByRole("heading", { name: "The share ACL" })).not.toBeInTheDocument();
   });
 
   it("names the trustee each entry actually matched", async () => {
-    render(await AccessExplanationPage({ searchParams: params(ASKED) }));
+    render(await AccessExplanationPage({ searchParams: params({ ...ASKED, view: "paths" }) }));
 
     const ntfs = screen.getAllByRole("table", { name: /granted/i });
     expect(ntfs.length).toBeGreaterThan(0);
@@ -161,7 +174,7 @@ describe("the explanation screen against a captured response", () => {
   it("draws the same relationships it lists", async () => {
     // The acceptance criterion that the graph and the table represent the same API facts,
     // asserted on the rendered page rather than on the layout function alone.
-    render(await AccessExplanationPage({ searchParams: params(ASKED) }));
+    render(await AccessExplanationPage({ searchParams: params({ ...ASKED, view: "paths" }) }));
 
     const drawn = document.querySelectorAll("[data-edge]");
     const listed = within(screen.getByRole("table", { name: /Every node and relationship/ }))
@@ -173,7 +186,7 @@ describe("the explanation screen against a captured response", () => {
   });
 
   it("reports what a removal would measurably do", async () => {
-    render(await AccessExplanationPage({ searchParams: params(ASKED) }));
+    render(await AccessExplanationPage({ searchParams: params({ ...ASKED, view: "paths" }) }));
 
     expect(screen.getByRole("heading", { name: "What a removal would do" })).toBeInTheDocument();
     expect(screen.getAllByText("Removes all access").length).toBeGreaterThan(0);
@@ -233,7 +246,7 @@ describe("when the API cannot answer", () => {
 
     render(await AccessExplanationPage({ searchParams: params(ASKED) }));
 
-    expect(screen.getByText("Your account cannot see this")).toBeInTheDocument();
+    expect(screen.getByText("Your account cannot see this access explanation")).toBeInTheDocument();
     expect(screen.getByLabelText("Identity")).toBeInTheDocument();
   });
 

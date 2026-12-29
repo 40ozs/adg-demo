@@ -85,12 +85,14 @@ from app.governance.model import (
     validate_transition,
 )
 from app.governance.repository import (
+    CampaignPage,
     GovernanceRepository,
     ItemPage,
     ScopeTooLarge,
     StatusCounts,
 )
 from app.governance.review import MAX_DRIFT_ITEMS, ReviewContext, ReviewContextService
+from app.listing import ListRequest
 
 __all__ = [
     "MAX_BULK_ITEMS",
@@ -512,10 +514,10 @@ class GovernanceService:
         status: CampaignStatus | None = None,
         reviewer_subject: str | None = None,
         limit: int = 100,
-        offset: int = 0,
-    ) -> tuple[tuple[ReviewCampaign, ...], bool]:
+        request: ListRequest | None = None,
+    ) -> CampaignPage:
         return await self._repository.list_campaigns(
-            status=status, reviewer_subject=reviewer_subject, limit=limit, offset=offset
+            status=status, reviewer_subject=reviewer_subject, limit=limit, request=request
         )
 
     async def generate(self, actor: Actor, campaign_id: UUID) -> GenerationOutcome:
@@ -781,6 +783,7 @@ class GovernanceService:
         target_key: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        request: ListRequest | None = None,
     ) -> ItemPage:
         """One page of a campaign's items.
 
@@ -804,6 +807,7 @@ class GovernanceService:
             target_key=target_key,
             limit=limit,
             offset=offset,
+            request=request,
         )
 
     async def get_item(self, item_id: UUID) -> ReviewItem:

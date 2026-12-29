@@ -32,16 +32,15 @@ from app.api.ebm_views import scan_run_operation
 from app.api.pagination import (
     MAX_LIMIT,
     PageInfo,
-    decode_offset_cursor,
-    encode_offset_cursor,
     normalize_limit,
 )
-from app.auth.dependencies import IngestPrincipal, ingest_principal, requires
+from app.auth.dependencies import CurrentPrincipal, IngestPrincipal, ingest_principal, requires
 from app.auth.roles import Capability
 from app.contracts.v1 import ObservationBatch, ScanRunCompletion, ScanRunStart
 from app.domain import Checkpoint, CollectorKind, ReconciliationDrift, ScanStatus
 from app.ingestion.checkpoints import CheckpointAdvance
-from app.ingestion.service import IngestionService, RunSummary
+from app.ingestion.service import SCAN_RUNS, IngestionService, RunSummary
+from app.listing import ListRequest, SortQuery
 from app.services.alerts import PostRunOutcome, evaluate_run_after_commit, failure_code
 
 logger = logging.getLogger("adg.api.ingestion")
@@ -549,6 +548,7 @@ class ScanRunListResponse(BaseModel):
 )
 async def list_scan_runs(
     session: Session,
+    caller: CurrentPrincipal,
     collector: Annotated[
         CollectorKind | None,
         Query(description="Restrict to one collector kind."),
@@ -560,14 +560,26 @@ async def list_scan_runs(
             description="Restrict to runs in one lifecycle state.",
         ),
     ] = None,
+    sort: SortQuery = None,
     limit: Annotated[int | None, Query(ge=1, le=MAX_LIMIT)] = None,
-    cursor: Annotated[str | None, Query(description="Opaque cursor from a previous page.")] = None,
+    cursor: Annotated[
+        str | None, Query(max_length=2048, description="Opaque cursor from a previous page.")
+    ] = None,
 ) -> ScanRunListResponse:
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
+    request = ListRequest.build(
+        SCAN_RUNS,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        filters={
+            "collector": collector.value if collector is not None else None,
+            "status": run_status.value if run_status is not None else None,
+        },
+    )
     page = await IngestionService(session).list_runs(
         limit=page_size,
-        offset=offset,
+        request=request,
         collector=collector.value if collector is not None else None,
         status=run_status,
     )
@@ -576,7 +588,7 @@ async def list_scan_runs(
         page=PageInfo(
             limit=page_size,
             has_more=page.has_more,
-            next_cursor=(encode_offset_cursor(offset + page_size) if page.has_more else None),
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
             total=page.total,
         ),
     )

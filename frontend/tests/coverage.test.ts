@@ -46,7 +46,7 @@ describe("every state is a word and a symbol, not a color", () => {
       const words = scopeStateWords(state);
       expect(words.word).not.toBe("");
       expect(words.symbol).not.toBe("");
-      expect(["ok", "warn", "bad"]).toContain(words.tone);
+      expect(["ok", "warn", "bad", "neutral"]).toContain(words.tone);
     },
   );
 
@@ -60,7 +60,8 @@ describe("every state is a word and a symbol, not a color", () => {
   it("words the verdicts", () => {
     expect(verdictWords("complete").word).toBe("Complete");
     expect(verdictWords("incomplete").word).toBe("Incomplete");
-    expect(verdictWords("incomplete").tone).toBe("bad");
+    // Incomplete is a warning in the status dictionary (success is only for a verified complete state).
+    expect(verdictWords("incomplete").tone).toBe("warn");
   });
 });
 
@@ -177,6 +178,11 @@ describe("how a comparison ended", () => {
     }
   });
 
+  it("tones a cancelled comparison neutral (finished, nobody needs to act) and a timed-out one as a problem", () => {
+    expect(outcomeWords("cancelled").tone).toBe("neutral");
+    expect(outcomeWords("timed_out").tone).not.toBe("neutral");
+  });
+
   it("lists the diagnostics: the attempt, the window, what was read", () => {
     expect(comparisonDiagnostics(incomplete())).toEqual([
       "Comparison aaaaaaaa-0000-4000-8000-000000000002",
@@ -221,6 +227,8 @@ describe("the client's own deadline", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.failure.kind).toBe("unreachable");
+      // A-7: the words reach signed-out visitors, so they carry no address of the deployment.
+      expect(result.failure.message).toBe("The ADG API did not respond.");
     }
   });
 });

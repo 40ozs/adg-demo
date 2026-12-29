@@ -134,7 +134,14 @@ function ScopeItem({ scope }: { scope: ScopeCoverage }): JSX.Element {
  * incomplete, and the estate around it. Context beside the answer -- it does not change the
  * answer's own certainty, which section 3 states.
  */
-export function AnswerCoveragePanel({ coverage }: { coverage: CollectionCoverage }): JSX.Element | null {
+export function AnswerCoveragePanel({
+  coverage,
+  numbered = true,
+}: {
+  coverage: CollectionCoverage;
+  /** The investigation numbers its sections; the Answer view does not, and points at the verdict above instead. */
+  numbered?: boolean;
+}): JSX.Element | null {
   const relevant = coverage.relevant;
   if (relevant === null) {
     return null;
@@ -144,7 +151,9 @@ export function AnswerCoveragePanel({ coverage }: { coverage: CollectionCoverage
   );
   return (
     <section className="card" id="collection-coverage" aria-labelledby="collection-coverage-heading">
-      <h2 id="collection-coverage-heading">6. How complete is the evidence behind this answer?</h2>
+      <h2 id="collection-coverage-heading">
+        {numbered ? "6. " : ""}How complete is the evidence behind this answer?
+      </h2>
       <p>
         <StateBadge words={verdictWords(relevant.verdict)} />{" "}
         <strong>
@@ -177,11 +186,14 @@ export function AnswerCoveragePanel({ coverage }: { coverage: CollectionCoverage
         </details>
       )}
       <p className="muted">
-        Context beside the answer, not part of it: the answer&apos;s own certainty and open
-        questions are in sections 1 and 3. {snapshotWords(coverage.snapshot)}
+        Context beside the answer, not part of it:{" "}
+        {numbered
+          ? "the answer's own certainty and open questions are in sections 1 and 3."
+          : "the answer's own certainty is stated with the verdict."}{" "}
+        {snapshotWords(coverage.snapshot)}
       </p>
       <p>
-        <Link href="/risks#risk-coverage">Finding totals and their data coverage</Link> ·{" "}
+        <Link href="/risks">Finding totals and their data coverage</Link> ·{" "}
         <Link href="/collectors">Every scope, on the collector status page</Link>
       </p>
     </section>

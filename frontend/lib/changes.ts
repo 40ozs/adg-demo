@@ -23,6 +23,7 @@
  *    watched it being deleted.
  */
 
+import { LEGACY_TONE, statusOf, type LegacyTone } from "@/lib/status";
 import type {
   AceEditView,
   ChangeAction,
@@ -50,15 +51,9 @@ export function severityRank(severity: ChangeSeverity): number {
   return index === -1 ? 0 : index;
 }
 
-/** A CSS status class for a severity. Visual only; the value is what a reader branches on. */
-export function severityTone(severity: ChangeSeverity): "bad" | "warn" | "ok" {
-  if (severity === "critical" || severity === "high") {
-    return "bad";
-  }
-  if (severity === "medium") {
-    return "warn";
-  }
-  return "ok";
+/** A CSS status class for a severity, from the one status dictionary (low and info are neutral, never "ok"). */
+export function severityTone(severity: ChangeSeverity): LegacyTone {
+  return LEGACY_TONE[statusOf("severity", severity).tone];
 }
 
 /**

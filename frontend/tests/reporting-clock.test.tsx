@@ -9,7 +9,7 @@
  * and in production, so nothing depends on the day the suite runs.
  */
 
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ApiResult } from "@/lib/api/client";
@@ -47,6 +47,7 @@ import { fetchReportingClock, reportingClock, windowEnding } from "@/lib/reporti
 import ChangesPage from "@/app/changes/page";
 import ComparePage from "@/app/changes/compare/page";
 import OverviewPage from "@/app/page";
+import { mockApi } from "./list-support";
 
 const ok = <T,>(data: T): ApiResult<T> => ({ ok: true, data });
 const unreachable = <T,>(): ApiResult<T> => ({
@@ -151,10 +152,6 @@ function requested(fn: typeof adg.fetchChanges | typeof adg.fetchChangeSummary) 
   return { from: query.from, to: query.to };
 }
 
-async function openChanges(params: Record<string, string> = {}) {
-  render(await ChangesPage({ searchParams: Promise.resolve(params) }));
-}
-
 function daysBefore(iso: string, days: number): string {
   return new Date(Date.parse(iso) - days * 86_400_000).toISOString();
 }
@@ -199,7 +196,7 @@ describe("reportingClock: what C3 declares", () => {
     ["no document at all", null],
   ])("keeps real time for %s", (_, info) => {
     const clock = reportingClock(info, new Date(AFTER));
-    expect(clock).toEqual({ now: new Date(AFTER), reference: null });
+    expect(clock).toEqual({ now: new Date(AFTER), reference: null, basis: "none" });
   });
 });
 
@@ -207,7 +204,7 @@ describe("fetchReportingClock: production keeps real time", () => {
   it.each([BEFORE, AT, AFTER])("production on %s: real time, and no C3 read", async (today) => {
     vi.mocked(adg.fetchDemoInfo).mockResolvedValue(GENESEE);
     const clock = await fetchReportingClock(Promise.resolve(ok(PRODUCTION)), new Date(today));
-    expect(clock).toEqual({ now: new Date(today), reference: null });
+    expect(clock).toEqual({ now: new Date(today), reference: null, basis: "none" });
     expect(adg.fetchDemoInfo).not.toHaveBeenCalled();
   });
 
@@ -225,13 +222,34 @@ describe("fetchReportingClock: production keeps real time", () => {
 });
 
 describe("Changes page default windows", () => {
+  // The page renders the frame; the list asks the API from the browser, through the proxy, so the window it asks for is
+  // read from those requests (the list's filters echo back as the server's `filters`, which is what the counts strip uses).
+  const CHANGES = "/api/v1/changes";
+  const SUMMARY_PATH = "/api/v1/changes/summary";
+  const asked = (api: { calls: { path: string; params: URLSearchParams }[] }, path: string) => {
+    const call = api.calls.filter((c) => c.path === path).at(-1);
+    return { from: call?.params.get("from"), to: call?.params.get("to") };
+  };
+
+  async function openChanges(days: string | null = null) {
+    window.history.replaceState(null, "", days === null ? "/changes" : `/changes#days=${days}`);
+    const api = mockApi((call) => {
+      if (call.path === SUMMARY_PATH) return { ...SUMMARY, window_from: call.params.get("from"), window_to: call.params.get("to") };
+      return { ...EMPTY_FEED, filters: { ...EMPTY_FEED.filters, window_from: call.params.get("from"), window_to: call.params.get("to") } };
+    });
+    render(await ChangesPage({ searchParams: Promise.resolve({}) }));
+    await screen.findByText(/No changes match/);
+    await waitFor(() => expect(api.calls.some((c) => c.path === SUMMARY_PATH)).toBe(true));
+    return api;
+  }
+
   it.each([BEFORE, AT, AFTER])("demo on %s: every window ends at the reference time and says so", async (today) => {
     vi.setSystemTime(new Date(today));
     stub(DEMO);
-    await openChanges({ days: "90" });
-    expect(requested(adg.fetchChanges)).toEqual({ from: daysBefore(AS_OF, 90), to: AS_OF });
-    expect(requested(adg.fetchChangeSummary)).toEqual({ from: daysBefore(AS_OF, 90), to: AS_OF });
-    expect(screen.getByRole("navigation", { name: "Filters" })).toHaveTextContent(
+    const api = await openChanges("90");
+    expect(asked(api, CHANGES)).toEqual({ from: daysBefore(AS_OF, 90), to: AS_OF });
+    expect(asked(api, SUMMARY_PATH)).toEqual({ from: daysBefore(AS_OF, 90), to: AS_OF });
+    expect(screen.getByText(/Demo data: windows end at the synthetic dataset/)).toHaveTextContent(
       `Demo data: windows end at the synthetic dataset’s reference time, ${WORDED}, not today.`,
     );
   });
@@ -239,15 +257,15 @@ describe("Changes page default windows", () => {
   it("demo: the 7-day default ends at the reference time too", async () => {
     vi.setSystemTime(new Date(AFTER));
     stub(DEMO);
-    await openChanges();
-    expect(requested(adg.fetchChanges)).toEqual({ from: daysBefore(AS_OF, 7), to: AS_OF });
+    const api = await openChanges();
+    expect(asked(api, CHANGES)).toEqual({ from: daysBefore(AS_OF, 7), to: AS_OF });
   });
 
   it.each([BEFORE, AT, AFTER])("production on %s: the window ends now, with no notice", async (today) => {
     vi.setSystemTime(new Date(today));
     stub(PRODUCTION);
-    await openChanges({ days: "90" });
-    expect(requested(adg.fetchChanges)).toEqual({ from: daysBefore(today, 90), to: today });
+    const api = await openChanges("90");
+    expect(asked(api, CHANGES)).toEqual({ from: daysBefore(today, 90), to: today });
     expect(screen.queryByText(/reference time/)).not.toBeInTheDocument();
     expect(adg.fetchDemoInfo).not.toHaveBeenCalled();
   });
@@ -255,23 +273,23 @@ describe("Changes page default windows", () => {
   it("a demo without a declared clock keeps real time and claims no reference time", async () => {
     vi.setSystemTime(new Date(AFTER));
     stub(DEMO, c3(null));
-    await openChanges({ days: "90" });
-    expect(requested(adg.fetchChanges)).toEqual({ from: daysBefore(AFTER, 90), to: AFTER });
+    const api = await openChanges("90");
+    expect(asked(api, CHANGES)).toEqual({ from: daysBefore(AFTER, 90), to: AFTER });
     expect(screen.queryByText(/reference time/)).not.toBeInTheDocument();
   });
 
   it("an empty answer in the anchored window is still shown as empty, not filled or hidden", async () => {
     vi.setSystemTime(new Date(AFTER));
     stub(DEMO);
-    await openChanges({ days: "90" });
-    expect(screen.getByRole("heading", { name: "No changes to show" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Summary" })).toHaveTextContent("0 changes recorded, 0 shown.");
+    await openChanges("90");
+    expect(screen.getByText(/No changes match/)).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Summary" })).toHaveTextContent("0 changes recorded, 0 shown.");
   });
 });
 
 describe("Overview recent changes", () => {
   async function openOverview() {
-    const page = await OverviewPage();
+    const page = await OverviewPage({ searchParams: Promise.resolve({}) });
     await act(async () => {
       render(page);
     });

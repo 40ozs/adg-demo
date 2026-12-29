@@ -19,24 +19,236 @@
  * [data-eui-theme="light"|"dark"] on <html>; the default below (no attribute yet) matches
  * ADG's original fixed-dark look until the pre-hydration no-flash script runs.
  */
+/*
+ * COLOURS. One token set for CSW, ADG and OGWA: tests/fixtures/ebm-design-tokens.json (amendment-03, the owner-supplied
+ * brand identity guidebook p.10 plus the owner role table). These are the ONLY literal colours in this app's CSS;
+ * tests/colours-static.test.ts fails on any other, and tests/browser/colours-rendered.mjs reads the rendered values.
+ * enterprise-ui's own palette (--eui-color-*) is replaced here; its styles.css loads after this file, so each block
+ * has the higher specificity of :root[data-eui-theme] / :root:not([data-eui-theme]).
+ * Light is the default with no attribute; the prefers-color-scheme block serves System when JavaScript has not set it.
+ */
+:root[data-eui-theme="light"] {
+  --eui-color-canvas: #F7F6F8;
+  --eui-color-surface: #FFFFFF;
+  --eui-color-surface-raised: #FFFFFF;
+  --eui-color-sidebar: #FFFFFF;
+  --eui-color-text: #373A36;
+  --eui-color-text-secondary: #5B646A;
+  --eui-color-text-muted: #5B646A;
+  --eui-color-border: #E6E2E7;
+  --eui-color-control-border: #7C868D;
+  --eui-color-header: #00426B;
+  --eui-color-header-text: #FFFFFF;
+  --eui-color-primary: #0076A9;
+  --eui-color-on-primary: #FFFFFF;
+  --eui-color-link: #0076A9;
+  --eui-color-selected: #F0F7FA;
+  --eui-color-selected-text: #0076A9;
+  --eui-color-focus: #0076A9;
+  --eui-color-success: #1E7B4A;
+  --eui-color-success-bg: #E8F4EC;
+  --eui-color-warning: #A8480F;
+  --eui-color-warning-bg: #FFF4DB;
+  --eui-color-danger: #B3261E;
+  --eui-color-danger-bg: #FBEAEC;
+  --eui-color-info: #0076A9;
+  --eui-color-info-bg: #F0F7FA;
+  --c-surface-subtle: #E6E2E7;
+  --c-row-hover: #F4F2F4;
+  --c-interaction-hover: #00426B;
+  --c-link-on-raised: #00426B;
+  --c-selected-marker: #0076A9;
+  --c-primary-hover: #00426B;
+  --c-header-focus: #FFFFFF;
+  --c-chart-accent: #009BDF;
+  --c-warning-marker: #DC6016;
+  --c-unknown: #5B646A;
+  --c-ok-border: #93C6A8;
+  --c-warn-border: #DC6016;
+  --c-bad-border: #E3A1AA;
+  --c-info-border: #93BED8;
+  --c-neutral: #5B646A;
+  --c-neutral-bg: #E6E2E7;
+  --c-neutral-border: #7C868D;
+  --eui-color-overlay: color-mix(in srgb, var(--eui-color-text) 50%, transparent);
+}
+
+:root[data-eui-theme="dark"] {
+  --eui-color-canvas: #14191D;
+  --eui-color-surface: #1D2429;
+  --eui-color-surface-raised: #1D2429;
+  --eui-color-sidebar: #1D2429;
+  --eui-color-text: #E6E2E7;
+  --eui-color-text-secondary: #A9B1B7;
+  --eui-color-text-muted: #A9B1B7;
+  --eui-color-border: #263038;
+  --eui-color-control-border: #7C868D;
+  --eui-color-header: #00426B;
+  --eui-color-header-text: #FFFFFF;
+  --eui-color-primary: #0076A9;
+  --eui-color-on-primary: #FFFFFF;
+  --eui-color-link: #4DB9E9;
+  --eui-color-selected: #1A303B;
+  --eui-color-selected-text: #4DB9E9;
+  --eui-color-focus: #009BDF;
+  --eui-color-success: #5CC48D;
+  --eui-color-success-bg: #132C20;
+  --eui-color-warning: #F6A800;
+  --eui-color-warning-bg: #33280F;
+  --eui-color-danger: #FF8A80;
+  --eui-color-danger-bg: #3A1A20;
+  --eui-color-info: #4DB9E9;
+  --eui-color-info-bg: #112838;
+  --c-surface-subtle: #263038;
+  --c-row-hover: #263038;
+  --c-interaction-hover: #4DB9E9;
+  --c-link-on-raised: #4DB9E9;
+  --c-selected-marker: #009BDF;
+  --c-primary-hover: #00426B;
+  --c-header-focus: #FFFFFF;
+  --c-chart-accent: #009BDF;
+  --c-warning-marker: #F6A800;
+  --c-unknown: #A9B1B7;
+  --c-ok-border: #2F6348;
+  --c-warn-border: #F6A800;
+  --c-bad-border: #7A3440;
+  --c-info-border: #2D5B78;
+  --c-neutral: #A9B1B7;
+  --c-neutral-bg: #263038;
+  --c-neutral-border: #7C868D;
+  --eui-color-overlay: color-mix(in srgb, var(--eui-color-text) 50%, transparent);
+}
+
+:root:not([data-eui-theme]) {
+  --eui-color-canvas: #F7F6F8;
+  --eui-color-surface: #FFFFFF;
+  --eui-color-surface-raised: #FFFFFF;
+  --eui-color-sidebar: #FFFFFF;
+  --eui-color-text: #373A36;
+  --eui-color-text-secondary: #5B646A;
+  --eui-color-text-muted: #5B646A;
+  --eui-color-border: #E6E2E7;
+  --eui-color-control-border: #7C868D;
+  --eui-color-header: #00426B;
+  --eui-color-header-text: #FFFFFF;
+  --eui-color-primary: #0076A9;
+  --eui-color-on-primary: #FFFFFF;
+  --eui-color-link: #0076A9;
+  --eui-color-selected: #F0F7FA;
+  --eui-color-selected-text: #0076A9;
+  --eui-color-focus: #0076A9;
+  --eui-color-success: #1E7B4A;
+  --eui-color-success-bg: #E8F4EC;
+  --eui-color-warning: #A8480F;
+  --eui-color-warning-bg: #FFF4DB;
+  --eui-color-danger: #B3261E;
+  --eui-color-danger-bg: #FBEAEC;
+  --eui-color-info: #0076A9;
+  --eui-color-info-bg: #F0F7FA;
+  --c-surface-subtle: #E6E2E7;
+  --c-row-hover: #F4F2F4;
+  --c-interaction-hover: #00426B;
+  --c-link-on-raised: #00426B;
+  --c-selected-marker: #0076A9;
+  --c-primary-hover: #00426B;
+  --c-header-focus: #FFFFFF;
+  --c-chart-accent: #009BDF;
+  --c-warning-marker: #DC6016;
+  --c-unknown: #5B646A;
+  --c-ok-border: #93C6A8;
+  --c-warn-border: #DC6016;
+  --c-bad-border: #E3A1AA;
+  --c-info-border: #93BED8;
+  --c-neutral: #5B646A;
+  --c-neutral-bg: #E6E2E7;
+  --c-neutral-border: #7C868D;
+  --eui-color-overlay: color-mix(in srgb, var(--eui-color-text) 50%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-eui-theme]) {
+    --eui-color-canvas: #14191D;
+    --eui-color-surface: #1D2429;
+    --eui-color-surface-raised: #1D2429;
+    --eui-color-sidebar: #1D2429;
+    --eui-color-text: #E6E2E7;
+    --eui-color-text-secondary: #A9B1B7;
+    --eui-color-text-muted: #A9B1B7;
+    --eui-color-border: #263038;
+    --eui-color-control-border: #7C868D;
+    --eui-color-header: #00426B;
+    --eui-color-header-text: #FFFFFF;
+    --eui-color-primary: #0076A9;
+    --eui-color-on-primary: #FFFFFF;
+    --eui-color-link: #4DB9E9;
+    --eui-color-selected: #1A303B;
+    --eui-color-selected-text: #4DB9E9;
+    --eui-color-focus: #009BDF;
+    --eui-color-success: #5CC48D;
+    --eui-color-success-bg: #132C20;
+    --eui-color-warning: #F6A800;
+    --eui-color-warning-bg: #33280F;
+    --eui-color-danger: #FF8A80;
+    --eui-color-danger-bg: #3A1A20;
+    --eui-color-info: #4DB9E9;
+    --eui-color-info-bg: #112838;
+    --c-surface-subtle: #263038;
+    --c-row-hover: #263038;
+    --c-interaction-hover: #4DB9E9;
+    --c-link-on-raised: #4DB9E9;
+    --c-selected-marker: #009BDF;
+    --c-primary-hover: #00426B;
+    --c-header-focus: #FFFFFF;
+    --c-chart-accent: #009BDF;
+    --c-warning-marker: #F6A800;
+    --c-unknown: #A9B1B7;
+    --c-ok-border: #2F6348;
+    --c-warn-border: #F6A800;
+    --c-bad-border: #7A3440;
+    --c-info-border: #2D5B78;
+    --c-neutral: #A9B1B7;
+    --c-neutral-bg: #263038;
+    --c-neutral-border: #7C868D;
+    --eui-color-overlay: color-mix(in srgb, var(--eui-color-text) 50%, transparent);
+  }
+}
+
+:root {
+  --shadow-overlay: 0 4px 16px rgba(55,58,54,.16);
+}
+
+:root[data-eui-theme="dark"] {
+  --shadow-overlay: 0 4px 16px rgba(0,0,0,.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-eui-theme]) {
+    --shadow-overlay: 0 4px 16px rgba(0,0,0,.45);
+  }
+}
+
+/* ADG's own names, resolving to the roles above. */
 :root {
   --background: var(--eui-color-canvas);
   --surface: var(--eui-color-surface);
-  --surface-raised: var(--eui-color-surface-raised);
+  --surface-raised: var(--c-surface-subtle);
   --border: var(--eui-color-border);
   --border-strong: var(--eui-color-control-border);
   --text: var(--eui-color-text);
   --muted: var(--eui-color-text-muted);
-  --accent: var(--eui-color-primary);
+  --accent: var(--eui-color-link);
   --ok: var(--eui-color-success);
   --warn: var(--eui-color-warning);
   --bad: var(--eui-color-danger);
+  --ok-surface: var(--eui-color-success-bg);
   --warn-surface: var(--eui-color-warning-bg);
   --bad-surface: var(--eui-color-danger-bg);
   --info-surface: var(--eui-color-info-bg);
   --focus: var(--eui-color-focus);
+  --header-bg: var(--eui-color-header);
+  --header-text: var(--eui-color-header-text);
   --mono: var(--eui-font-family-mono);
-  color-scheme: dark;
+  color-scheme: light dark;
 }
 
 [data-eui-theme="light"] {
@@ -85,7 +297,7 @@ body {
   color: var(--text);
   font-family: var(--eui-font-family, Arial, "Segoe UI", system-ui, -apple-system, sans-serif);
   font-size: 0.875rem;
-  line-height: 1.5;
+  line-height: 22px;
 }
 
 a {
@@ -100,7 +312,7 @@ a:hover {
 
 /* One rule, everywhere. Nothing below is allowed to remove it. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 3px solid var(--focus);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: 3px;
 }
@@ -109,103 +321,6 @@ a:hover {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-}
-
-.shell-header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--border);
-  min-height: 3.5rem;
-  padding: 0.5rem 1rem;
-}
-
-.brand {
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-decoration: none;
-  color: var(--text);
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.6rem;
-}
-
-.brand small {
-  display: none;
-  font-weight: 400;
-  letter-spacing: 0;
-  color: var(--muted);
-  font-size: 0.72rem;
-}
-
-.shell-body {
-  display: grid;
-  grid-template-columns: 15rem minmax(0, 1fr);
-  flex: 1;
-  align-items: start;
-}
-
-/* No navigation to place: signed-out and error views are one column at every width. */
-.shell-body-plain {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.shell-nav {
-  border-right: 1px solid var(--border);
-  padding: 1rem 0.75rem;
-  position: sticky;
-  top: 0;
-  max-height: 100vh;
-  overflow-y: auto;
-}
-
-/* The Menu button only exists below 64rem; see the media query at the end of the shell rules. */
-.nav-toggle {
-  display: none;
-}
-
-.shell-nav ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.shell-nav .nav-group + .nav-group {
-  margin-top: 0.85rem;
-}
-
-.nav-group-label {
-  display: block;
-  padding: 0 0.75rem 0.2rem;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.shell-nav a {
-  display: block;
-  padding: 0.375rem 0.75rem;
-  border-radius: var(--eui-radius-small, 4px);
-  text-decoration: none;
-  color: var(--text);
-  border-left: 3px solid transparent;
-}
-
-.shell-nav a:hover {
-  background: var(--surface);
-}
-
-.shell-nav a[aria-current="page"] {
-  background: var(--eui-color-selected, var(--surface-raised));
-  border-left-color: var(--accent);
-  font-weight: 600;
 }
 
 .nav-badge {
@@ -217,38 +332,29 @@ a:hover {
   padding: 0 0.4rem;
 }
 
-.shell-main {
-  padding: 1.5rem 2rem 3rem;
-  max-width: 90rem;
-  width: 100%;
-  min-width: 0;
-}
-
-/*
- * D-10: a signed-out page (sign-in, an "API unavailable" state) has no nav column and no
- * reason to claim the same 64rem measure as a data-heavy authenticated page -- at that width
- * its banners and short cards stretch edge to edge, with the unused space landing unevenly
- * to one side instead of framing the content. Contained and centred to a readable measure;
- * a table inside still scrolls in its own .table-scroll container rather than widening this.
- */
-.shell-body-plain .shell-main {
-  max-width: 42rem;
-  margin: 0 auto;
-}
-
-.shell-footer {
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 0.75rem;
-  padding: 0.75rem 1.5rem;
-  margin-top: auto;
-}
-
 .search-form {
   display: flex;
   gap: 0.4rem;
   flex: 1 1 12rem;
   max-width: 20rem;
+}
+
+/* In a page (Search, a record that was not found) the field keeps its width and the examples sit under it. */
+main .search-form {
+  flex-wrap: wrap;
+  max-width: 28rem;
+}
+
+main .search-form input {
+  flex: 1 1 14rem;
+}
+
+main .search-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
 }
 
 .walkthrough-controls {
@@ -275,9 +381,19 @@ input[type="text"] {
   font: inherit;
 }
 
+/* A select on a form page looks like the text fields beside it. */
+main select {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 0.45rem 0.7rem;
+  font: inherit;
+}
+
 button,
 .button {
-  background: var(--surface-raised);
+  background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   color: var(--text);
@@ -294,7 +410,7 @@ button:hover,
 }
 
 button[disabled] {
-  opacity: 0.55;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
@@ -329,6 +445,17 @@ button[disabled] {
   font-weight: 600;
 }
 
+/* Neutral: a state that is neither good nor bad news (low severity, a verdict, a running scope). */
+.status-neutral {
+  color: var(--c-neutral);
+  font-weight: 600;
+}
+
+.status-info {
+  color: var(--eui-color-info, inherit);
+  font-weight: 600;
+}
+
 /* Banners. The ARIA role is assigned in the markup, never inferred from the class. */
 .banner {
   border: 1px solid var(--border-strong);
@@ -352,9 +479,21 @@ button[disabled] {
   background: var(--warn-surface);
 }
 
+/* One frame for every error, refusal and not-found box (all three apps): danger fill, a 4px danger bar on the left,
+   no other edge, square corners, 6px 12px padding, 12px above and below. */
 .banner-error {
+  border-width: 0 0 0 4px;
   border-left-color: var(--bad);
+  border-radius: 0;
+  padding: 6px 12px;
+  margin: 12px 0;
   background: var(--bad-surface);
+  color: var(--bad);
+}
+
+/* A refusal is one danger set: its muted lines (the request id) take the banner's colour too. */
+.banner-error .muted {
+  color: inherit;
 }
 
 .banner-info {
@@ -391,6 +530,7 @@ table {
   border-collapse: collapse;
   width: 100%;
   min-width: 34rem;
+  background: var(--surface);
 }
 
 caption {
@@ -403,6 +543,8 @@ caption {
 th,
 td {
   text-align: left;
+  overflow-wrap: normal;
+  word-break: normal;
   /* Vertical padding sized so the row clears the design system's compact 40px minimum
      (TYPOGRAPHY.md table row: 13/20) with this cell's own border-bottom. */
   padding: 0.375rem 0.625rem;
@@ -420,11 +562,17 @@ th {
 
 thead th {
   font-size: 0.75rem;
-  background: var(--surface);
+  background: var(--surface-raised);
 }
 
 tbody tr:hover > * {
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  background: var(--c-row-hover);
+}
+
+/* Link text on a hovered (raised) row, and in the grey header row, is linkOnRaised (owner role table). */
+tbody tr:hover a,
+thead th a {
+  color: var(--c-link-on-raised);
 }
 
 @media (min-width: 64rem) {
@@ -451,7 +599,8 @@ code {
   padding: 0.05rem 0.3rem;
   font-size: 0.88em;
   word-break: normal;
-  overflow-wrap: break-word;
+  /* `anywhere` (not `break-word`) so a long identifier also stops sizing its box: it wraps inside it at 390 px. */
+  overflow-wrap: anywhere;
 }
 
 dl.facts {
@@ -471,18 +620,10 @@ dl.facts dd {
   word-break: break-word;
 }
 
-.account {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  font-size: 0.88rem;
-  flex-wrap: wrap;
-}
-
 /* Theme toggle (light/dark/system), from enterprise-ui's ThemeProvider -- styled to match the
    surrounding button/pill chrome rather than the browser's default select. */
 .theme-toggle select {
-  background: var(--surface-raised);
+  background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   color: var(--text);
@@ -502,19 +643,28 @@ dl.facts dd {
  */
 .demo-indicator {
   position: relative;
-  font-size: 0.82rem;
+  flex-shrink: 0;
 }
 
-.demo-indicator summary {
+/* The one environment label, identical in CSW, ADG and OGWA (CSW's computed style): outlined on the header blue.
+   The Menu panel's full wording (.nav-env) is the same label. */
+.demo-indicator summary,
+.nav-extras .nav-env {
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  align-items: baseline;
-  cursor: pointer;
-  border: 1px solid var(--accent);
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  padding: 2px 10px;
+  border: 0;
   border-radius: 999px;
-  background: var(--info-surface);
-  padding: 0.1rem 0.7rem;
+  background: var(--header-bg);
+  color: var(--header-text);
+  box-shadow: inset 0 0 0 1px currentcolor;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
   list-style: none;
 }
 
@@ -523,13 +673,12 @@ dl.facts dd {
 }
 
 .demo-indicator strong {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--accent);
+  font-weight: 700;
+  color: inherit;
 }
 
 .demo-indicator-detail {
-  color: var(--muted);
+  color: inherit;
 }
 
 .demo-indicator-panel {
@@ -623,83 +772,6 @@ dl.facts dd {
   border: 0;
 }
 
-@media (max-width: 63.99rem) {
-  .shell-header {
-    padding: 0.5rem 0.75rem;
-    gap: 0.4rem 0.75rem;
-  }
-
-  .shell-main {
-    padding: 1rem;
-  }
-
-  .shell-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* Search: one compact row under brand + account. */
-  .search-form {
-    order: 5;
-    flex: 1 1 100%;
-    max-width: none;
-  }
-
-  .search-form input[type="search"],
-  .search-form button,
-  .account button,
-  .account .button,
-  .theme-toggle select {
-    padding-top: 0.25rem;
-    padding-bottom: 0.25rem;
-  }
-
-  /* The summary's aria-label still names the synthetic dataset; the development-authentication warning is never hidden. */
-  .demo-indicator-detail {
-    display: none;
-  }
-
-  /* Who is signed in stays available to assistive technology; the sighted header condenses. */
-  .account-name,
-  .account-role {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .shell-nav {
-    position: static;
-    max-height: none;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    padding: 0.4rem 0.75rem;
-  }
-
-  .nav-toggle {
-    display: inline-block;
-  }
-
-  .shell-nav[data-open="false"] > ul {
-    display: none;
-  }
-
-  .shell-nav[data-open="true"] > ul {
-    margin-top: 0.5rem;
-  }
-}
-
-/* Tagline only where the header has room for it beside the demo indicator and search. */
-@media (min-width: 93.75rem) {
-  .brand small {
-    display: inline;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -746,25 +818,14 @@ dl.facts dd {
 }
 
 /*
- * A SID, key or path in a table: one line, a bounded width, never what sizes the table.
- * The whole value is in the text and the `title`, and on screen while the row has focus.
+ * A SID, key or path in a table: bounded to its cell and never what sizes the table. The whole value is shown: it wraps
+ * inside the cell rather than being cut by an ellipsis (nothing in a table is clipped), and `title` repeats it.
  */
 .identifier {
   display: inline-block;
-  max-width: 16rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   vertical-align: bottom;
-}
-
-/*
- * A SID loses its start, not its distinguishing end: right-to-left puts the ellipsis on the
- * left. Only for SIDs — all left-to-right characters, so they still read in order; a UNC
- * path's leading backslashes would not.
- */
-.identifier.sid {
-  direction: rtl;
 }
 
 /* A code value in a table (an access mask, a SID) is one token: it never breaks mid-value. */
@@ -772,12 +833,6 @@ td code,
 th code,
 .nowrap {
   white-space: nowrap;
-}
-
-tr:focus-within .identifier {
-  direction: ltr;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 /* An unresolved principal's SID under its last known name: its own short line (Identity.tsx). */
@@ -797,37 +852,65 @@ tr:focus-within .identifier {
 
 .badge {
   display: inline-block;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--c-neutral-border);
   border-radius: var(--eui-radius-small, 4px);
+  background: var(--c-neutral-bg);
+  color: var(--c-neutral);
   padding: 0.125rem 0.375rem;
   font-size: 0.75rem;
   text-transform: lowercase;
   white-space: nowrap;
 }
 
-.badge-allow {
-  border-color: var(--border-strong);
-  color: var(--text);
+/* A chip's text, background and border all come from one status set (token status.<tone> fg / bg / border). */
+.badge.status-ok {
+  background: var(--ok-surface);
+  border-color: var(--c-ok-border);
+  color: var(--ok);
+}
+
+.badge.status-warn {
+  background: var(--warn-surface);
+  border-color: var(--c-warn-border);
+  color: var(--warn);
+}
+
+.badge.status-bad,
+.badge-deny {
+  background: var(--bad-surface);
+  border-color: var(--c-bad-border);
+  color: var(--bad);
+}
+
+.badge.status-info,
+.badge-explicit {
+  background: var(--info-surface);
+  border-color: var(--c-info-border);
+  color: var(--eui-color-info);
+}
+
+.badge.status-neutral,
+.badge-allow,
+.badge-inherited {
+  background: var(--c-neutral-bg);
+  border-color: var(--c-neutral-border);
+  color: var(--c-neutral);
 }
 
 .badge-deny {
-  border-color: var(--bad);
-  color: var(--bad);
   font-weight: 600;
 }
 
-.badge-explicit {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.badge-inherited {
-  color: var(--muted);
+/* enterprise-ui draws a neutral Badge as ink on white; the token's neutral set is text, fill and edge together. */
+.eui-badge.eui-badge--neutral {
+  color: var(--c-neutral);
+  background: var(--c-neutral-bg);
+  border-color: var(--c-neutral-border);
 }
 
 .ace-deny > * {
   /* A Deny is load-bearing and is never left to the badge alone to convey. */
-  background: color-mix(in srgb, var(--bad-surface) 60%, transparent);
+  background: var(--bad-surface);
 }
 
 .ace-notes {
@@ -853,7 +936,7 @@ tr:focus-within .identifier {
 
 .layer-effective {
   border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--info-surface) 45%, var(--surface));
+  background: var(--info-surface);
 }
 
 .layer-header {
@@ -917,7 +1000,7 @@ tr:focus-within .identifier {
 .verdict {
   display: block;
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .verdict-ok {
@@ -1037,7 +1120,7 @@ ul.filter-strip {
   list-style: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 8px;
   margin: 0 0 0.75rem;
   padding: 0;
   font-size: 0.88rem;
@@ -1046,11 +1129,11 @@ ul.filter-strip {
 .breadcrumb li + li::before {
   content: "›";
   color: var(--muted);
-  margin-right: 0.35rem;
+  margin-right: 8px;
 }
 
 .breadcrumb [aria-current="page"] {
-  color: var(--muted);
+  color: var(--text);
 }
 
 /* A sortable column header: the header's own text, made a button. */
@@ -1075,6 +1158,7 @@ ul.filter-strip {
 .sort-indicator {
   font-size: 0.75em;
   opacity: 0.7;
+  color: var(--c-link-on-raised);
 }
 
 th[aria-sort] .sort-button {
@@ -1175,19 +1259,1144 @@ th[aria-sort] .sort-indicator {
     white-space: normal;
     overflow-wrap: anywhere;
   }
-
-  .identifier {
-    max-width: 9rem;
-  }
-}
-
-@media (min-width: 80rem) {
-  .identifier {
-    max-width: 14rem;
-  }
 }
 
 /* "for <principal>" under a resource: short enough that the label and the id share one line. */
 .for-principal .identifier {
-  max-width: 9rem;
+  max-width: 100%;
+}
+
+/* Suite switcher (copied from CSW, mapped onto ADG's tokens). */
+.suite {
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* The one Suite button, identical in all three apps (CSW's computed style): no disclosure marker. */
+.suite summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 2px 8px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.suite summary::-webkit-details-marker {
+  display: none;
+}
+
+.suite .suite-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  min-width: 18rem;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 0.25rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.suite .suite-menu p {
+  margin: 0;
+}
+
+
+/* ------------------------------------------------------------- shared table module
+   Copied behaviour (components/table, from CSW 0663c96); the rules below are CSW's, mapped onto ADG's tokens.
+   Toolbar, result bar with chips, sortable and resizable headers, Columns menu, pager. */
+.dt .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.dt .fl {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.dt .fl input,
+.dt .fl select {
+  font: inherit;
+  padding: 0.25rem 0.5rem;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.dt .fl input[type="search"] {
+  width: 24rem;
+  max-width: 100%;
+}
+
+/* A narrowing box (server, share key) is wide enough for its whole example placeholder. */
+.dt .fl input[type="text"] {
+  width: 16rem;
+  max-width: 100%;
+}
+
+.dt .resultbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  padding: 0.6rem 0;
+}
+
+.dt .count {
+  font-weight: 600;
+}
+
+.dt .chip {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  border: 1px solid var(--c-neutral-border);
+  background: var(--c-neutral-bg);
+  color: var(--c-neutral);
+  padding: 0.1rem 0.5rem;
+  font-size: 0.8125rem;
+  border-radius: 3px;
+}
+
+.dt .chip .x {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 0.15rem;
+}
+
+.dt .linkbtn {
+  font: inherit;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.dt .computed {
+  font-size: 0.8125rem;
+  margin: 0.5rem 0;
+  padding: 0.25rem 0.5rem;
+  border-left: 3px solid var(--accent);
+  background: var(--info-surface);
+  max-width: 72ch;
+}
+
+.dt .notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  align-items: baseline;
+  border: 1px solid var(--warn);
+  background: var(--warn-surface);
+  padding: 0.4rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.dt .state {
+  margin-top: 0.75rem;
+  padding: 0.75rem;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+}
+
+.dt .state-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.dt .state-detail {
+  margin: 0.25rem 0 0;
+}
+
+.dt-table th {
+  position: relative;
+}
+
+.th-sort {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+/* The sort indicator is drawn from aria-sort, so the header's text stays its label. */
+.th-sort::after {
+  content: "↕";
+  color: var(--border-strong);
+}
+
+th[aria-sort="ascending"] .th-sort::after {
+  content: "▲";
+  color: var(--c-link-on-raised);
+}
+
+th[aria-sort="descending"] .th-sort::after {
+  content: "▼";
+  color: var(--c-link-on-raised);
+}
+
+.rz {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.rz:hover,
+.rz:focus-visible {
+  border-right: 2px solid var(--accent);
+  outline: none;
+}
+
+.colmenu {
+  position: relative;
+}
+
+.colmenu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.colmenu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.colmenu .pop {
+  position: absolute;
+  right: 0;
+  z-index: 10;
+  width: 320px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  padding: 0.75rem;
+  box-shadow: var(--shadow-overlay);
+}
+
+.colmenu ul {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+
+.colmenu li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.2rem 0;
+}
+
+.colmenu .mv {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.button-sm {
+  padding: 0.1rem 0.5rem;
+}
+
+.dt .pager {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+}
+
+.pager-in {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+/* A list table wider than its column scrolls inside its own box (DataTable sets data-overflow), never the page. */
+.dt-scroll {
+  position: relative;
+}
+
+.dt-scroll[data-overflow] {
+  overflow-x: auto;
+}
+
+.dt-scroll[data-overflow] .dt-table thead th {
+  position: static;
+}
+
+/* A fixed set of attributes of one record at two moments (components/Comparison.tsx): terms with their two readings,
+   never a table to sort. */
+.comparison-rows {
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.comparison-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+}
+
+.comparison-row dt {
+  color: var(--muted);
+}
+
+.comparison-row dd {
+  margin: 0;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.comparison-side {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85em;
+}
+
+@media (max-width: 40rem) {
+  .comparison-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Suggestions under a text field (components/Typeahead.tsx): in the flow, so nothing is clipped or hidden behind. */
+.typeahead {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--background);
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.typeahead[hidden] {
+  display: none;
+}
+
+.typeahead-option {
+  padding: 0.35rem 0.6rem;
+  cursor: pointer;
+}
+
+.typeahead-option[aria-selected="true"],
+.typeahead-option:hover {
+  background: var(--surface-raised);
+  /* A bar as well as a tint: the highlighted suggestion is not told by colour alone. */
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* ------------------------------------------------------------------ shell
+   CSW's shell (measured at 0663c96, tokens layout.*): header 56 px in one row, a 240 px sidebar with 34 px items,
+   16/32/24 page padding. Below 1024 px the sidebar hides behind the header's Menu button. */
+
+.shell-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 56px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--header-bg);
+  color: var(--header-text);
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  color: var(--header-text);
+}
+
+.brand small {
+  display: none;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--header-text);
+}
+
+.nav-toggle {
+  display: inline-block;
+}
+
+.header-controls {
+  margin-left: auto;
+  flex: 1 1 20rem;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+
+/* The persona control: CSW's pattern, in the header. */
+.persona {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+
+.persona p {
+  margin: 0;
+}
+
+.persona-active {
+  font-size: 13px;
+}
+
+/* A failed sign-out says so next to the control (polite live region); nothing shows while it is empty. */
+.sign-out {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.shell-header .button {
+  white-space: nowrap;
+}
+
+/* The span only groups the button and its notice: the notice is a flex item of the persona row, so it can take a row. */
+.sign-out {
+  display: contents;
+}
+
+.sign-out-status:empty {
+  display: none;
+}
+
+.sign-out-status:not(:empty) {
+  padding: 2px 8px 2px 12px;
+  border-left: 4px solid var(--bad);
+  border-radius: 0;
+  background: var(--bad-surface);
+  color: var(--bad);
+  font-size: 13px;
+}
+
+.persona select {
+  max-width: 14rem;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+/* A header failure notice (sign-out failed, sign-in refused) takes its own full-width row at the bottom of the header:
+   wrapped text, inside the viewport, never over the page. */
+.sign-out-status:not(:empty),
+.persona-error {
+  order: 99;
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* From 768 px the header is one nowrap row: while a notice shows it may take a second row, and the controls join the
+   header's own row (the persona line stays at the right). Transient: gone on the next successful action. */
+@media (min-width: 48rem) {
+  .shell-header:has(.sign-out-status:not(:empty), .persona-error) {
+    flex-wrap: wrap;
+  }
+
+  .shell-header:has(.sign-out-status:not(:empty), .persona-error) :is(.header-controls, .persona) {
+    display: contents;
+  }
+
+  .shell-header:has(.sign-out-status:not(:empty), .persona-error) .persona-active {
+    margin-left: auto;
+  }
+}
+
+.persona-error {
+  padding: 2px 8px 2px 12px;
+  border-left: 4px solid var(--bad);
+  border-radius: 0;
+  background: var(--bad-surface);
+  color: var(--bad);
+}
+
+.shell-header .button,
+.shell-header .theme-toggle select {
+  padding: 4px 12px;
+  border-radius: 4px;
+}
+
+.shell-header .theme-toggle select {
+  padding: 4px 8px;
+}
+
+.button-primary {
+  background: var(--eui-color-primary);
+  border-color: var(--eui-color-primary);
+  color: var(--eui-color-on-primary);
+}
+
+.button-primary:hover,
+.button-primary:focus-visible {
+  background: var(--c-primary-hover);
+  border-color: var(--c-primary-hover);
+}
+
+.shell-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.shell-nav {
+  display: none;
+  padding: 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.shell-nav[data-open="true"] {
+  display: block;
+}
+
+.shell-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-group-label {
+  display: block;
+  margin: 12px 12px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.shell-nav a {
+  display: block;
+  padding: 6px 12px;
+  border-left: 3px solid transparent;
+  border-radius: 0 4px 4px 0;
+  font-size: 14px;
+  line-height: 22px;
+  text-decoration: none;
+  color: var(--text);
+}
+
+.shell-nav a:hover {
+  background: var(--surface-raised);
+  color: var(--c-link-on-raised);
+}
+
+.shell-nav a[aria-current="page"] {
+  background: var(--eui-color-selected);
+  border-left-color: var(--c-selected-marker);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* The global search and the data clock: at the top of the sidebar, so the header stays one row. */
+.nav-tools {
+  padding: 4px 4px 8px;
+}
+
+.nav-tools .search-form {
+  flex-direction: column;
+  align-items: stretch;
+  flex: none;
+  width: 100%;
+  max-width: none;
+}
+
+.nav-tools .search-form input,
+.nav-tools .search-form button {
+  width: 100%;
+}
+
+/* The box says "Search"; this is the whole hint, never cut off. */
+.nav-tools .search-hint {
+  display: block;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+/* Suite, theme and the full environment wording live in the Menu panel below 768 px (the header keeps two rows). */
+.nav-extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 4px 4px 8px;
+}
+
+.nav-extras .suite summary,
+.nav-extras .suite {
+  color: var(--text);
+}
+
+/* The label's look is shared with the header's (above), radius included; in the panel it may wrap onto two lines. */
+.nav-extras .nav-env {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  max-width: 100%;
+  white-space: normal;
+  cursor: default;
+}
+
+@media (min-width: 48rem) {
+  .nav-extras {
+    display: none;
+  }
+}
+
+.nav-tools .data-clock {
+  margin: 8px 4px 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+
+.shell-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-main {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 16px;
+}
+
+.shell-main:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.shell-footer {
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  padding: 8px 16px;
+}
+
+@media (min-width: 48rem) {
+  .shell-main {
+    padding: 24px;
+  }
+}
+
+@media (min-width: 64rem) {
+  .shell-header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    flex-wrap: nowrap;
+  }
+
+  .brand small {
+    display: inline;
+  }
+
+  .nav-toggle {
+    display: none;
+  }
+
+  .shell-body {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  .shell-nav {
+    display: block;
+    flex: none;
+    width: 240px;
+    position: sticky;
+    top: 56px;
+    height: calc(100vh - 56px);
+    overflow-y: auto;
+    border-bottom: 0;
+    border-right: 1px solid var(--border);
+  }
+
+  .shell-content {
+    min-height: calc(100vh - 56px);
+  }
+
+  .shell-main {
+    padding: 16px 32px 24px;
+  }
+
+  .shell-footer {
+    padding: 8px 32px;
+  }
+}
+
+@media (max-width: 63.99rem) {
+  /* The summary's aria-label still names the synthetic dataset; the development-authentication warning is never hidden. */
+  .demo-indicator-detail {
+    display: none;
+  }
+}
+
+/* From 768 px up the persona and the theme share one row with the brand block: the persona statement wraps inside its own
+   box (two short lines still fit the 56 px header) rather than pushing the theme onto a new row. */
+@media (min-width: 48rem) {
+  .header-controls,
+  .persona {
+    flex-wrap: nowrap;
+  }
+
+  .persona p.persona-active {
+    flex: 0 1 auto;
+    min-width: 0;
+    line-height: 18px;
+  }
+
+  .persona select {
+    min-width: 0;
+  }
+}
+
+/* Mobile header, two rows at most: Menu, brand and the short environment label; then the persona and Sign in / Sign out.
+   Suite, theme and the full environment wording are at the top of the Menu panel (.nav-extras). */
+@media (max-width: 47.99rem) {
+  .shell-header > .suite,
+  .shell-header .theme-toggle {
+    display: none;
+  }
+
+  .header-controls {
+    flex: 1 1 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+
+  .header-controls .persona {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  /* "Not signed in" stays for screen readers; the row is the persona list and Sign in. */
+  .persona-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .persona select {
+    flex: 1 1 8rem;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .persona-error {
+    flex: 1 1 100%;
+  }
+
+  .persona p.persona-active {
+    flex: 1 1 10rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Below 600 px "Signed in as" is visually hidden (the name and roles remain, and screen readers still read it). */
+@media (max-width: 37.5rem) {
+  .persona-prefix {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* Page body: breadcrumb row, title, description. */
+.breadcrumb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.breadcrumb ol {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+
+.breadcrumb-back {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+/* Table density (CSW): 13/22 cells, 12/22 header, 6px 10px padding. */
+th,
+td {
+  padding-block: 11px;
+  line-height: 22px;
+}
+
+/* Filter bar controls (CSW): 4px 8px, radius 4px, the strong border; a label is 13px, muted, inline before its control. */
+.dt .toolbar input,
+.dt .toolbar select,
+.dt .toolbar button {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.dt .fl {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+/* A list search's whole hint, muted 12px under its box (the box itself only says "Search"); it never widens the label. */
+.dt .fl .search-hint {
+  flex: 0 0 100%;
+  width: 0;
+  min-width: 100%;
+}
+
+.dt .toolbar label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* The one coverage warning on the Overview (CSW's computed style). */
+.coverage-incomplete {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 4px solid var(--c-warning-marker);
+  background: var(--warn-surface);
+  color: var(--warn);
+}
+
+h1 + p.muted {
+  max-width: 35rem;
+  margin: 0 0 16px;
+}
+
+/* Sections are separated by a rule and whitespace, not boxed (tokens: border.rule). */
+.overview > .card,
+.overview > div:not(.card) > .card,
+:is(.page-frame, .page-body, .record) > .card:not(.signed-out) {
+  margin: 24px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.overview .card h2,
+:is(.page-frame, .page-body, .record) > .card:not(.signed-out) h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+/* A section heading outside a card (Findings' "History", Reviews' "Campaigns") takes the same rule and spacing. */
+:is(.page-frame, .page-body, .record) > h2 {
+  margin: 24px 0 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.record summary h2,
+.page-frame > details.card summary h2 {
+  display: inline;
+  margin: 0;
+}
+
+/* A rule's note under a record's verdict is a sentence in a section, not a 34-character table-cell note. */
+.record .verdict-note {
+  max-width: none;
+  font-size: 13px;
+}
+
+.record dl.facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 16px;
+  font-size: 13px;
+}
+
+@media (min-width: 48rem) {
+  .record dl.facts {
+    grid-template-columns: 224px minmax(0, 1fr);
+  }
+}
+
+.record dl.facts dt {
+  font-size: 13px;
+}
+
+/* enterprise-ui's DescriptionList (FactList): the same grid, no row rules, no box. Below 768 px a fact stacks. */
+.record .eui-description-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.record .eui-description-list__row {
+  flex-direction: column;
+  gap: 0 16px;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.record .eui-description-list__term {
+  flex: none;
+  font-size: 13px;
+}
+
+@media (min-width: 48rem) {
+  .record .eui-description-list__row {
+    flex-direction: row;
+  }
+
+  .record .eui-description-list__term {
+    flex: 0 0 224px;
+  }
+}
+
+/* Tabs on a record: text tabs, a 1px divider under the row, the open one in the link colour with a 3px marker. */
+.tabs nav ul {
+  gap: 0;
+}
+
+.tabs a {
+  padding: 8px 16px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  color: var(--text);
+}
+
+.tabs a:hover {
+  background: var(--surface-raised);
+  color: var(--c-link-on-raised);
+}
+
+.tabs a[aria-current="page"] {
+  background: transparent;
+  border-bottom-color: var(--c-selected-marker);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--c-selected-marker);
+}
+
+/* The signed-out card is CSW's empty state: a dashed 1px border, 12px padding, a 600 title, no fill. */
+main .card.signed-out {
+  margin: 12px 0 0;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: transparent;
+}
+
+main .card.signed-out h2 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+/* Below 768 px a list table stacks its rows as label/value cards (CSW): no header row, no sideways scroll.
+   DataTable puts the column name on each cell as data-label. */
+@media (max-width: 47.99rem) {
+  .dt-table {
+    min-width: 0;
+  }
+
+  .dt-table thead {
+    display: none;
+  }
+
+  .dt-table,
+  .dt-table tbody,
+  .dt-table tr,
+  .dt-table th,
+  .dt-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .dt-table tr {
+    border-bottom: 1px solid var(--border);
+    padding: 6px 0;
+  }
+
+  /* A row's name is a th, and th is nowrap: a long name or title would hold the card wider than the screen. */
+  .dt-table th,
+  .dt-table td {
+    border: 0;
+    padding: 2px 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* A stacked card is as wide as the screen: a code value wraps inside it instead of running past it. */
+  .dt-table td code,
+  .dt-table th code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .dt-table td[data-label]::before,
+  .dt-table th[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+}
+
+main .card.signed-out p {
+  margin: 4px 0 0;
+}
+
+/* Header colours (token header.bg / header.ink / header.focus: the same in Light and Dark). Text that sits directly on
+   the header takes the header ink; dropdowns opened from it are panels and keep the panel colours. */
+/* :is(), not :where(): enterprise-ui's own focus rule (:is(.eui-button, a, button...)) loads later at the same weight. */
+.shell-header :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline-color: var(--c-header-focus);
+}
+
+/* The primary button on the dark header keeps a white edge (primary on the header blue is 2.09:1) and keeps it on hover and focus. */
+.shell-header .button-primary,
+.shell-header .button-primary:hover,
+.shell-header .button-primary:focus-visible {
+  border-color: var(--header-text);
+}
+
+.shell-header .suite summary,
+.shell-header .role-pill {
+  color: var(--header-text);
+  border-color: var(--header-text);
+}
+
+.shell-header .demo-indicator-panel,
+.shell-header .suite .suite-menu {
+  color: var(--text);
+}
+
+.shell-header .demo-indicator-panel a,
+.shell-header .suite .suite-menu a {
+  color: var(--accent);
+}
+
+/* Moving to another page (PendingNav): the new title, then a spinner line and nothing of the old page (the frame is
+   hidden). A change inside the same list keeps its rows, dimmed, under a "Loading <page>…" line. */
+.loading-status:empty {
+  display: none;
+}
+
+.loading-status {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.loading-status[data-spinner] {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.loading-status[data-spinner]::before {
+  content: "";
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: adg-spin 0.8s linear infinite;
+}
+
+@keyframes adg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-status[data-spinner]::before {
+    animation: none;
+  }
+}
+
+.page-frame[aria-busy="true"] {
+  opacity: 0.6;
 }

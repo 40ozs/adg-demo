@@ -55,10 +55,18 @@ CURRENT_STATE_ONLY_RESOURCES = frozenset(
         "count_shares_referencing",
         "list_servers",
         "list_shares",
+        # The directory and share inventories (A-4, A-R4): paged current-state lists and counts.
+        "count_directories",
+        "count_all_shares",
+        "list_directories",
+        "list_all_shares",
         "ntfs_acl",
         "share_acl",
         "resources_named_by",
         "shares_named_by",
+        # The name-sorted candidate page and its count behind the current-state access lists.
+        "named_by_page",
+        "count_named_by",
         "shares_referencing",
         "reference_keys_for",
         # Lookups an access resolution does not make. ``get_share_root_resource`` is one a

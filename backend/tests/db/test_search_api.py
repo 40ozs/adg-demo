@@ -292,7 +292,7 @@ class TestWhatTheAnswerAdmits:
     async def test_it_states_how_the_term_was_read(self, client: AsyncClient, estate: None) -> None:
         body = (await client.get("/api/v1/search", params={"q": "Finance"})).json()
 
-        assert "prefix" in body["interpretation"]
+        assert "substring" in body["interpretation"]
 
     async def test_a_truncated_category_says_so(self, client: AsyncClient) -> None:
         """A search box that silently drops matches is how a share stops existing."""

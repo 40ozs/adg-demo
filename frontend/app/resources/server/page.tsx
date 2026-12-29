@@ -1,23 +1,19 @@
 import type { JSX } from "react";
+import { Breadcrumbs } from "@/components/Breadcrumbs";
 import Link from "next/link";
 
-import { fetchCollectionStatus, fetchServer, fetchServerShares } from "@/lib/api/adg";
+import { fetchCollectionStatus, fetchServer } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import { recentOwner } from "@/lib/recent-owner";
 import type { CollectionStatus, ServerDetail } from "@/lib/contracts";
-import { cursorFor, decodeTrail, hrefWith, pageNavigation } from "@/lib/paging";
-import { shareHref } from "@/lib/resources";
 import { classify, coverageCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
-import { FactList, Identifier, Maybe, NotReported, Provenance, TriState } from "@/components/Facts";
+import { FactList, Maybe, NotReported, Provenance, TriState } from "@/components/Facts";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { FactSection } from "@/components/Layer";
-import { PagePosition, Pager } from "@/components/Pager";
+import { ServerSharesList } from "@/components/lists/ResourceLists";
 import { ForgetRecentView, RecordRecentView } from "@/components/RecentlyViewed";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
-import { SortableTable } from "@/components/SortableTable";
-
-const PATH = "/resources/server";
 
 /**
  * One server: what ADG knows about the machine, and the shares it publishes.
@@ -43,11 +39,9 @@ export default async function ServerPage({
   }
 
   const token = viewer.session.accessToken;
-  const trail = decodeTrail(single(params.p));
-  const [coverage, detail, shares] = await Promise.all([
+  const [coverage, detail] = await Promise.all([
     fetchCollectionStatus(token),
     fetchServer(token, key),
-    fetchServerShares(token, key, { cursor: cursorFor(trail) }),
   ]);
   const coverageData = coverage.ok ? coverage.data : null;
 
@@ -57,6 +51,13 @@ export default async function ServerPage({
         {detail.failure.kind === "not_found" && (
           <ForgetRecentView owner={recentOwner(viewer.principal.subject)} kind="server" entityKey={key} />
         )}
+        <Breadcrumbs
+          crumbs={[
+            { label: "Overview", href: "/" },
+            { label: "Resources", href: "/resources", list: true },
+            { label: "Server", href: null },
+          ]}
+        />
         <h1>Server</h1>
         <p className="muted">
           <code>{key}</code>
@@ -65,7 +66,7 @@ export default async function ServerPage({
           state={classify(detail, {
             isEmpty: () => false,
             coverage: coverageData,
-            subject: "server",
+            subject: "this server",
           })}
         />
       </>
@@ -73,30 +74,22 @@ export default async function ServerPage({
   }
 
   const server = detail.data;
-  const shareState = classify(shares, {
-    isEmpty: (data) => data.items.length === 0,
-    coverage: coverageData,
-    subject: "shares",
-  });
 
   return (
-    <>
+    <div className="record">
       <RecordRecentView
         owner={recentOwner(viewer.principal.subject)}
         kind="server"
         entityKey={server.key}
         label={server.name}
       />
-      <nav className="breadcrumb" aria-label="Location">
-        <ol>
-          <li>
-            <Link href="/resources">Servers</Link>
-          </li>
-          <li>
-            <span aria-current="page">{server.name}</span>
-          </li>
-        </ol>
-      </nav>
+      <Breadcrumbs
+        crumbs={[
+          { label: "Overview", href: "/" },
+          { label: "Resources", href: "/resources", list: true },
+          { label: server.name, href: null },
+        ]}
+      />
 
       <h1>
         {server.name} <span className="title-kind">server</span>
@@ -111,59 +104,9 @@ export default async function ServerPage({
           A share is a publication of a directory, not the directory. The two carry separate
           permissions, and ADG keeps them apart.
         </p>
-        <PagePosition trail={trail} firstPageHref={hrefWith(PATH, { key })} />
-        <StateMessage state={shareState} />
-        {shareState.kind === "ready" && (
-          <>
-            <SortableTable
-              caption="Sorting orders the rows on this page."
-              columns={[
-                { label: "Share" },
-                { label: "UNC path" },
-                { label: "Type" },
-                { label: "Publishes", className: "muted" },
-                { label: "Notes", className: "muted" },
-              ]}
-              rows={shareState.data.items.map((share) => {
-                const notes = [
-                  share.is_administrative ? "administrative" : null,
-                  share.is_hidden ? "hidden" : null,
-                  share.carries_file_permissions ? null : "no NTFS layer beneath it",
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                return {
-                  key: share.key,
-                  sort: [share.name, share.unc_path, share.share_type, share.local_path, notes],
-                  cells: [
-                    <Link key="share" href={shareHref(share.key)}>{share.name}</Link>,
-                    <Identifier key="unc" value={share.unc_path} />,
-                    share.share_type,
-                    share.local_path ? (
-                      <Identifier key="publishes" value={share.local_path} />
-                    ) : (
-                      <NotReported key="publishes" />
-                    ),
-                    notes || "—",
-                  ],
-                };
-              })}
-            />
-            <Pager
-              navigation={pageNavigation({
-                basePath: PATH,
-                params: { key },
-                trailParam: "p",
-                trail,
-                nextCursor: shareState.data.page.next_cursor,
-              })}
-              page={shareState.data.page}
-              subject="shares"
-            />
-          </>
-        )}
+        <ServerSharesList serverKey={server.key} />
       </FactSection>
-    </>
+    </div>
   );
 }
 

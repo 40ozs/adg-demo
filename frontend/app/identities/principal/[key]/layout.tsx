@@ -1,3 +1,4 @@
+import { CrumbLeaf } from "@/components/Breadcrumbs";
 import type { JSX, ReactNode } from "react";
 
 import { currentViewer } from "@/lib/auth/current";
@@ -71,7 +72,7 @@ export default async function PrincipalLayout({
           state={classify(detail, {
             isEmpty: () => false,
             coverage: coverageData,
-            subject: "identity",
+            subject: "this identity",
           })}
         />
         <div className="card">
@@ -84,13 +85,19 @@ export default async function PrincipalLayout({
 
   const principal = detail.data;
   return (
-    <>
+    <div className="record">
       {/* In the layout, not the view page: moving between views is the same identity. */}
       <RecordRecentView
         owner={recentOwner(viewer.principal.subject)}
         kind="identity"
         entityKey={principal.key}
         label={identityLabel(principal)}
+      />
+      <CrumbLeaf
+        label={principalLabel(principal)}
+        {...(isGroup(principal) === null
+          ? {}
+          : { within: isGroup(principal) === true ? { label: "Groups", href: "/identities/groups" } : { label: "Users", href: "/identities/users" } })}
       />
       <h1>
         {principalLabel(principal)}{" "}
@@ -125,6 +132,7 @@ export default async function PrincipalLayout({
       )}
 
       <IdentityInformation principal={principal} />
+      <Aliases principal={principal} />
 
       <PrincipalViewTabs
         label="Identity sections"
@@ -135,7 +143,7 @@ export default async function PrincipalLayout({
       />
 
       {children}
-    </>
+    </div>
   );
 }
 
@@ -226,41 +234,48 @@ function IdentityInformation({ principal }: { principal: PrincipalDetail }): JSX
           },
         ]}
       />
-
-      {principal.aliases.length > 0 && (
-        <>
-          <h3>Names this SID has been seen under</h3>
-          <p className="muted">
-            A SID keeps its identity when its name changes. An ACE written under an old name
-            still names this identity.
-          </p>
-          <SortableTable
-            rowHeader={1}
-            columns={[
-              { label: "Kind" },
-              { label: "Value" },
-              { label: "First seen", type: "date", className: "muted" },
-              { label: "Last seen", type: "date", className: "muted" },
-            ]}
-            rows={principal.aliases.map((alias) => ({
-              key: `${alias.alias_kind}:${alias.value}`,
-              sort: [
-                alias.alias_kind,
-                alias.value,
-                alias.first_observed_at,
-                alias.last_observed_at,
-              ],
-              cells: [
-                alias.alias_kind,
-                alias.value,
-                alias.first_observed_at,
-                alias.last_observed_at,
-              ],
-            }))}
-          />
-        </>
-      )}
     </details>
+  );
+}
+
+/** The names a SID has been seen under: a record section of its own, with the section rule. */
+function Aliases({ principal }: { principal: PrincipalDetail }): JSX.Element | null {
+  if (principal.aliases.length === 0) {
+    return null;
+  }
+  return (
+    <section className="card" aria-labelledby="identity-aliases">
+      <h2 id="identity-aliases">Names this SID has been seen under</h2>
+      <p className="muted">
+        A SID keeps its identity when its name changes. An ACE written under an old name
+        still names this identity.
+      </p>
+      <SortableTable
+        id="principal-aliases"
+        rowHeader={1}
+        columns={[
+          { label: "Kind" },
+          { label: "Value" },
+          { label: "First seen", type: "date", className: "muted" },
+          { label: "Last seen", type: "date", className: "muted" },
+        ]}
+        rows={principal.aliases.map((alias) => ({
+          key: `${alias.alias_kind}:${alias.value}`,
+          sort: [
+            alias.alias_kind,
+            alias.value,
+            alias.first_observed_at,
+            alias.last_observed_at,
+          ],
+          cells: [
+            alias.alias_kind,
+            alias.value,
+            alias.first_observed_at,
+            alias.last_observed_at,
+          ],
+        }))}
+      />
+    </section>
   );
 }
 

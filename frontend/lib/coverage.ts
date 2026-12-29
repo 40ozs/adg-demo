@@ -28,8 +28,9 @@ import type {
 } from "@/lib/contracts";
 import type { BasisView } from "@/lib/derived";
 import { formatUtc } from "@/lib/operations";
+import { LEGACY_TONE, statusOf, type LegacyTone, type StatusDomain } from "@/lib/status";
 
-export type Tone = "ok" | "warn" | "bad" | "info";
+export type Tone = LegacyTone;
 
 /** A state as the page renders it: a word, a symbol, and the tone that colors it. */
 export interface StateWords {
@@ -38,27 +39,19 @@ export interface StateWords {
   tone: Tone;
 }
 
-const SCOPE_STATES: Record<ScopeState, StateWords> = {
-  collected: { word: "Collected", symbol: "✓", tone: "ok" },
-  partial: { word: "Partial", symbol: "◐", tone: "warn" },
-  unavailable: { word: "Unavailable", symbol: "⊘", tone: "bad" },
-  failed: { word: "Failed", symbol: "✕", tone: "bad" },
-  running: { word: "Running", symbol: "…", tone: "warn" },
-};
-
-export function scopeStateWords(state: ScopeState): StateWords {
-  return SCOPE_STATES[state] ?? { word: state, symbol: "?", tone: "warn" };
+function wordsOf(domain: StatusDomain, value: string): StateWords {
+  const status = statusOf(domain, value);
+  return { word: status.label, symbol: status.symbol ?? "", tone: LEGACY_TONE[status.tone] };
 }
 
-const VERDICTS: Record<CoverageVerdict, StateWords> = {
-  complete: { word: "Complete", symbol: "✓", tone: "ok" },
-  partial: { word: "Partial", symbol: "◐", tone: "warn" },
-  incomplete: { word: "Incomplete", symbol: "⚠", tone: "bad" },
-  none: { word: "Nothing collected", symbol: "∅", tone: "warn" },
-};
+/** A scope's latest attempt, from the status dictionary. */
+export function scopeStateWords(state: ScopeState): StateWords {
+  return wordsOf("scopeState", state);
+}
 
+/** The coverage verdict beside a count, from the status dictionary. */
 export function verdictWords(verdict: CoverageVerdict): StateWords {
-  return VERDICTS[verdict] ?? { word: verdict, symbol: "?", tone: "warn" };
+  return wordsOf("coverage", verdict);
 }
 
 /** What ADG holds for a scope, in words a reviewer can act on. */
@@ -156,7 +149,8 @@ const OUTCOMES: Record<ComparisonOutcome, StateWords> = {
   complete: { word: "Complete", symbol: "✓", tone: "ok" },
   incomplete: { word: "Incomplete", symbol: "◐", tone: "warn" },
   timed_out: { word: "Timed out", symbol: "⏱", tone: "bad" },
-  cancelled: { word: "Cancelled", symbol: "✕", tone: "bad" },
+  // Finished and nobody needs to act (owner rule f): neutral.
+  cancelled: { word: "Cancelled", symbol: "✕", tone: "neutral" },
 };
 
 export function outcomeWords(outcome: ComparisonOutcome): StateWords {

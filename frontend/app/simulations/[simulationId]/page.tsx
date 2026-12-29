@@ -1,3 +1,4 @@
+import { CrumbLeaf } from "@/components/Breadcrumbs";
 import type { Metadata } from "next";
 import type { JSX } from "react";
 import Link from "next/link";
@@ -46,16 +47,13 @@ export default async function SimulationDetailPage({
     fetchSimulationExport(token, simulationId),
     fetchDemoPolicy(token),
   ]);
-  const state = classify(detail, { isEmpty: () => false, subject: "this proposal" });
+  const state = classify(detail, { isEmpty: () => false, subject: "this proposal", object: simulationId });
 
   if (state.kind !== "ready") {
     return (
       <>
         <h1>What-if proposal</h1>
         <StateMessage state={state} />
-        <p>
-          <Link href="/simulations">Back to proposals</Link>
-        </p>
       </>
     );
   }
@@ -65,7 +63,8 @@ export default async function SimulationDetailPage({
   const stored = latest ? readStoredReport(latest.report) : null;
 
   return (
-    <>
+    <div className="record">
+      <CrumbLeaf label={simulation.name} />
       <h1>{simulation.name}</h1>
       {simulation.description && <p className="muted">{simulation.description}</p>}
 
@@ -136,6 +135,6 @@ export default async function SimulationDetailPage({
       <p>
         <Link href="/simulations">Back to proposals</Link>
       </p>
-    </>
+    </div>
   );
 }

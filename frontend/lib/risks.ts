@@ -23,6 +23,8 @@
  * teaches a reader to skip it.
  */
 
+import { LEGACY_TONE, statusOf, type LegacyTone } from "@/lib/status";
+import { formatDate, relativeAge, type ReportingClock } from "@/lib/clock";
 import type {
   FindingSummaryView,
   RiskConfigurationView,
@@ -35,15 +37,9 @@ export const SEVERITIES = ["critical", "high", "medium", "low", "informational"]
 
 export type Severity = (typeof SEVERITIES)[number];
 
-/** Which badge class a severity gets. Three tones, not five: a badge is a glance, not a scale. */
-export function severityTone(severity: string): "bad" | "warn" | "ok" {
-  if (severity === "critical" || severity === "high") {
-    return "bad";
-  }
-  if (severity === "medium") {
-    return "warn";
-  }
-  return "ok";
+/** Which badge class a severity gets: the status dictionary's tone (`lib/status.ts`), low and informational neutral. */
+export function severityTone(severity: string): LegacyTone {
+  return LEGACY_TONE[statusOf("severity", severity).tone];
 }
 
 /**
@@ -155,7 +151,7 @@ export function hiddenByStatus(
 export function severityTiles(counts: Record<string, number>): {
   severity: Severity;
   count: number;
-  tone: "bad" | "warn" | "ok";
+  tone: LegacyTone;
 }[] {
   return SEVERITIES.map((severity) => ({
     severity,
@@ -189,17 +185,14 @@ export function subjectLabel(finding: FindingSummaryView): string {
  * report that showed only the first would let a finding nothing has re-examined since the
  * spring read as current.
  */
-export function ageWording(finding: FindingSummaryView, now: Date): string {
-  const opened = days(new Date(finding.first_detected_at), now);
-  const confirmed = days(new Date(finding.last_evaluated_at), now);
-  const openedText = opened === 0 ? "first seen today" : `first seen ${opened} day(s) ago`;
-  const confirmedText =
-    confirmed === 0 ? "confirmed today" : `last confirmed ${confirmed} day(s) ago`;
-  return `${openedText}, ${confirmedText}`;
-}
-
-function days(from: Date, to: Date): number {
-  return Math.max(0, Math.floor((to.getTime() - from.getTime()) / 86_400_000));
+export function ageWording(finding: FindingSummaryView, clock: ReportingClock): string {
+  const opened = relativeAge(finding.first_detected_at, clock);
+  const confirmed = relativeAge(finding.last_evaluated_at, clock);
+  // Without a data clock there is no "how long ago": the absolute dates say what is known.
+  if (opened === null || confirmed === null) {
+    return `first seen ${formatDate(finding.first_detected_at)}, last confirmed ${formatDate(finding.last_evaluated_at)}`;
+  }
+  return `first seen ${opened}, last confirmed ${confirmed}`;
 }
 
 /**

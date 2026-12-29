@@ -59,7 +59,7 @@ from app.access_engine import AccessPath, CausalPath
 from app.api.access import RightsView, render_rights
 from app.api.deps import Session
 from app.api.graph import PrincipalSummary, principal_summary
-from app.api.pagination import InvalidCursor, PageInfo, normalize_limit
+from app.api.pagination import PageInfo, normalize_limit
 from app.auth.dependencies import CurrentPrincipal, requires
 from app.auth.principal import AuthenticatedPrincipal
 from app.auth.roles import Capability
@@ -71,6 +71,7 @@ from app.domain import (
     PrincipalKind,
     SharePermission,
 )
+from app.listing import ListRequest, SortQuery
 from app.repositories import MembershipRepository, ResourceRepository
 from app.repositories.alerts import WatchRepository
 from app.repositories.membership import PrincipalRecord
@@ -114,7 +115,7 @@ from app.simulation.describe import (
     TRUNCATION_DESCRIPTIONS,
     describe_change,
 )
-from app.simulation.store import MAX_NAME_LENGTH
+from app.simulation.store import MAX_NAME_LENGTH, SIMULATIONS
 
 router = APIRouter(prefix="/api/v1/simulations", tags=["simulations"])
 
@@ -871,21 +872,34 @@ async def store_simulation(
 )
 async def list_simulations(
     session: Session,
+    caller: CurrentPrincipal,
+    sort: SortQuery = None,
     limit: Annotated[int | None, Query(ge=1, le=200)] = None,
-    cursor: Annotated[str | None, Query(description="From a previous page's next_cursor.")] = None,
+    cursor: Annotated[
+        str | None, Query(max_length=2048, description="From a previous page's next_cursor.")
+    ] = None,
 ) -> StoredSimulationsResponse:
-    """Every proposal anybody has stored. Keyset-paged on ``(created_at, simulation_id)``."""
+    """Every proposal anybody has stored, newest first unless asked otherwise."""
     page_size = min(normalize_limit(limit), 200)
-    try:
-        page = await SimulationStore(session).list(limit=page_size, after=cursor)
-    except DomainValidationError as error:
-        # Only the cursor can be invalid here: same 422 and detail, code invalid_cursor (C7).
-        raise InvalidCursor(str(error)) from error
     current = await SimulationService(session).current_basis()
+    request = ListRequest.build(
+        SIMULATIONS,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        params={"current_token": current.token},
+    )
+    store = SimulationStore(session)
+    page = await store.list(limit=page_size, request=request)
     return StoredSimulationsResponse(
         notice=NON_DESTRUCTIVE_NOTICE,
         simulations=[await _stored_view(item, session, current.token) for item in page.items],
-        page=PageInfo(limit=page_size, has_more=page.has_more, next_cursor=page.next_key),
+        page=PageInfo(
+            limit=page_size,
+            has_more=page.has_more,
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
+            total=await store.count(),
+        ),
     )
 
 

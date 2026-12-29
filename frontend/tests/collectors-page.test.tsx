@@ -27,7 +27,6 @@ import type {
   CollectionOperations,
   ObjectCounts,
   RunOutcome,
-  ScanRunList,
   ScopeOperations,
 } from "@/lib/contracts";
 
@@ -54,9 +53,12 @@ vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
 vi.mock("@/lib/api/adg", () => ({
   fetchCollectionOperations: vi.fn(),
   fetchScanRuns: vi.fn(),
+  fetchRuntime: vi.fn(),
+  fetchDemoInfo: vi.fn(),
 }));
 
 import * as adg from "@/lib/api/adg";
+import { mockApi, pageOf } from "./list-support";
 import { currentViewer } from "@/lib/auth/current";
 import CollectorsPage from "@/app/collectors/page";
 
@@ -133,27 +135,27 @@ const COUNTS: ObjectCounts = {
 };
 
 function report(overrides: Partial<CollectionOperations> = {}): CollectionOperations {
+  const errors = overrides.errors ?? [];
   return {
     health: "healthy",
     summary: "Collection is current for: ntfs.",
     notes: [],
     scopes: [scope()],
     counts: COUNTS,
-    errors: [],
+    errors,
+    errors_page: { limit: 20, has_more: false, next_cursor: null, total: errors.length, total_kind: "exact", truncation: null },
     total_errors: 0,
     ...overrides,
   };
 }
 
-const NO_RUNS: ScanRunList = {
-  items: [],
-  page: { limit: 25, has_more: false, next_cursor: null, total: 0 },
-};
-
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(currentViewer).mockResolvedValue(SIGNED_IN as never);
-  vi.mocked(adg.fetchScanRuns).mockResolvedValue(ok(NO_RUNS));
+  // The run history reads its own pages through the proxy (tests/scan-runs-list.test.tsx covers the list itself).
+  mockApi(() => pageOf([]));
+  // A live API: its response time is the data clock (no demo clock is read).
+  vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "production" }, date: "Tue, 15 Sep 2026 00:00:00 GMT" } as never);
 });
 
 async function renderPage(data: CollectionOperations) {
@@ -330,7 +332,8 @@ describe("what is stored", () => {
 
     const table = screen.getByRole("table", { name: /What the collectors actually wrote/ });
 
-    expect(within(table).getByText(/grants nobody access/)).toBeTruthy();
+    // A-7: missing evidence is said to be missing evidence, never that nobody has access.
+    expect(within(table).getByText(/missing evidence, not a finding that nobody has access/)).toBeTruthy();
   });
 
   it("renders the panel even when the store is completely empty", async () => {
@@ -362,64 +365,63 @@ describe("what is stored", () => {
 });
 
 describe("the error summary", () => {
-  it("groups by code and puts the widespread one first", async () => {
-    await renderPage(
-      report({
-        total_errors: 92,
-        errors: [
-          {
-            code: "path_too_long",
-            count: 90,
-            collectors: ["ntfs"],
-            latest_occurred_at: "2026-09-14T08:00:00Z",
-            sample_targets: ["\\\\FS01\\a"],
-            is_widespread: false,
-          },
-          {
-            code: "access_denied",
-            count: 2,
-            collectors: ["ntfs", "smb"],
-            latest_occurred_at: "2026-09-14T08:00:00Z",
-            sample_targets: ["\\\\FS02\\b"],
-            is_widespread: true,
-          },
-        ],
-      }),
-    );
+  const group = (code: string, count: number, overrides: Partial<CollectionOperations["errors"][number]> = {}) => ({
+    code,
+    count,
+    collectors: ["ntfs"],
+    latest_occurred_at: "2026-09-14T08:00:00Z",
+    sample_targets: [],
+    is_widespread: false,
+    ...overrides,
+  });
+  const errorsAnswer = (errors: CollectionOperations["errors"], total = errors.length) => (call: { path: string }) =>
+    call.path === "/api/v1/collection/operations"
+      ? { ...report({ errors }), errors_page: { limit: 20, has_more: false, next_cursor: null, total, total_kind: "exact", truncation: null } }
+      : pageOf([]);
 
-    const table = screen.getByRole("table", { name: /grouped by code/ });
+  it("groups by code, in the order the server sends them, and marks the widespread one", async () => {
+    // The browser orders nothing: a widespread code that the server sent second stays second.
+    const errors = [
+      group("path_too_long", 90, { sample_targets: ["\\\\FS01\\a"] }),
+      group("access_denied", 2, { collectors: ["ntfs", "smb"], is_widespread: true, sample_targets: ["\\\\FS02\\b"] }),
+    ];
+    const api = mockApi(errorsAnswer(errors));
+    await renderPage(report({ total_errors: 92, errors }));
+
+    const table = await screen.findByRole("table", { name: /Collector failures, grouped by code/ });
     const rows = within(table).getAllByRole("row").slice(1);
 
-    expect(within(rows[0]).getByText("access_denied")).toBeTruthy();
-    expect(within(rows[0]).getByText("widespread")).toBeTruthy();
-    expect(within(rows[1]).getByText("path_too_long")).toBeTruthy();
+    expect(within(rows[0]).getByText("path_too_long")).toBeTruthy();
+    expect(within(rows[1]).getByText("access_denied")).toBeTruthy();
+    expect(within(rows[1]).getByText("widespread")).toBeTruthy();
+    const call = api.calls.find((c) => c.path === "/api/v1/collection/operations");
+    expect(call?.params.get("sort")).toBe("-count");
   });
 
-  it("sorts by count as a number, so 9 comes before 10", async () => {
-    const group = (code: string, count: number) => ({
-      code,
-      count,
-      collectors: ["ntfs"],
-      latest_occurred_at: "2026-09-14T08:00:00Z",
-      sample_targets: [],
-      is_widespread: false,
-    });
-    await renderPage(
-      report({ total_errors: 19, errors: [group("ten_of_them", 10), group("nine_of_them", 9)] }),
-    );
-    const table = screen.getByRole("table", { name: /grouped by code/ });
+  it("says a collector's access_denied is incomplete evidence, not a finding about anyone's access (A-7)", async () => {
+    const errors = [group("access_denied", 2, { collectors: ["ntfs"], sample_targets: ["\\\\FS02\\b"] })];
+    mockApi(errorsAnswer(errors));
+    await renderPage(report({ total_errors: 2, errors }));
+    expect(await screen.findByText(/is a collector that could not read something/)).toBeInTheDocument();
+    expect(screen.getByText(/it is not a finding about anyone.s access, and what it could not read is unknown, not empty/)).toBeInTheDocument();
+  });
+
+  it("sorts on the server, by the clicked column, and counts every code exactly", async () => {
+    const errors = [group("ten_of_them", 10), group("nine_of_them", 9)];
+    const api = mockApi(errorsAnswer(errors, 57));
+    await renderPage(report({ total_errors: 19, errors, errors_page: { limit: 20, has_more: true, next_cursor: "c2", total: 57, total_kind: "exact", truncation: null } }));
+    const table = await screen.findByRole("table", { name: /Collector failures, grouped by code/ });
     const codes = () =>
       within(table)
         .getAllByRole("rowheader")
         .map((cell) => cell.textContent);
 
     expect(codes()).toEqual(["ten_of_them", "nine_of_them"]);
-    await userEvent.setup().click(within(table).getByRole("button", { name: /Count/ }));
-    expect(codes()).toEqual(["nine_of_them", "ten_of_them"]);
-    expect(within(table).getByRole("columnheader", { name: /Count/ })).toHaveAttribute(
-      "aria-sort",
-      "ascending",
-    );
+    expect(await screen.findByText("57 error codes")).toBeTruthy();
+    await userEvent.setup().click(within(table).getByRole("button", { name: /^Code/ }));
+    await vi.waitFor(() => expect(api.calls.filter((c) => c.path === "/api/v1/collection/operations").at(-1)?.params.get("sort")).toBe("code"));
+    // The rows stay as the server sent them: the browser does not re-order a page.
+    expect(codes()).toEqual(["ten_of_them", "nine_of_them"]);
   });
 
   it("does not present an absence of errors as complete coverage", async () => {

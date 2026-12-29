@@ -1382,7 +1382,7 @@ def test_every_list_declaring_the_marker_documents_it() -> None:
         in item["get"].get("x-ebm-query", {}).get("incomplete_signals", [])
     ]
     with_marker = [path for path, _ in marked if path != "/api/v1/risks/findings"]
-    assert len(with_marker) == 10
+    assert len(with_marker) == 12  # 10, and /api/v1/directories (A-4), /api/v1/shares (A-R4)
     for path, operation in marked:
         ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
         member = schemas[ref.rsplit("/", 1)[-1]]["properties"]["coverage"]

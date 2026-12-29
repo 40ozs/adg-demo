@@ -14,13 +14,14 @@ authorization.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.roles import Capability
 from app.domain.search import QueryShape, SearchQuery
 from app.repositories.search import (
+    MATCH_COUNT_CAP,
     PrincipalHit,
     ResourceHit,
     SearchRepository,
@@ -28,9 +29,16 @@ from app.repositories.search import (
     ShareHit,
 )
 
-__all__ = ["SearchCategory", "SearchResults", "SearchService", "SkippedCategory"]
+__all__ = ["MatchCount", "SearchCategory", "SearchResults", "SearchService", "SkippedCategory"]
 
 HitT = TypeVar("HitT")
+
+
+@dataclass(frozen=True, slots=True)
+class MatchCount:
+    count: int
+    kind: str
+    """``exact``, or ``lower_bound`` once the count stopped at the cap."""
 
 
 class SearchCategory:
@@ -69,6 +77,9 @@ class SearchResults:
     directories: tuple[ResourceHit, ...] = ()
     truncated: set[str] = field(default_factory=set)
     skipped: tuple[SkippedCategory, ...] = ()
+    match_counts: dict[str, MatchCount] = field(default_factory=dict)
+    """Matches per **searched** category. A category not searched has no entry: it was neither
+    sorted nor counted, and a count of zero would read as "searched, nothing there"."""
 
     @property
     def total_shown(self) -> int:
@@ -78,8 +89,8 @@ class SearchResults:
 class SearchService:
     """Runs the lookups one interpretation calls for, within one session."""
 
-    def __init__(self, session: AsyncSession) -> None:
-        self._repository = SearchRepository(session)
+    def __init__(self, session: AsyncSession, *, sort: str | None = None) -> None:
+        self._repository = SearchRepository(session, sort=sort)
 
     async def search(self, query: SearchQuery, *, granted: frozenset[Capability]) -> SearchResults:
         limit = self._repository.limit
@@ -110,43 +121,42 @@ class SearchService:
                 # so it is not reported as a skipped category either.
                 identity_hits = ()
             results.identities = _trim(identity_hits, limit, SearchCategory.IDENTITIES, results)
+            _count(SearchCategory.IDENTITIES, len(results.identities), self._repository, results)
 
         if SearchCategory.SERVERS in may:
             term = query.server if query.server is not None else query.text
             server_hits: tuple[ServerHit, ...] = (
-                await self._repository.servers_by_name(term)
+                await self._repository.servers_by_name(
+                    term, anywhere=query.shape is QueryShape.NAME
+                )
                 if query.shape in (QueryShape.NAME, QueryShape.SERVER)
                 else ()
             )
             results.servers = _trim(server_hits, limit, SearchCategory.SERVERS, results)
+            _count(SearchCategory.SERVERS, len(results.servers), self._repository, results)
 
         if SearchCategory.SHARES in may:
             share_hits = await self._shares(query)
             results.shares = _trim(share_hits, limit, SearchCategory.SHARES, results)
+            _count(SearchCategory.SHARES, len(results.shares), self._repository, results)
 
         if SearchCategory.DIRECTORIES in may:
             directory_hits = await self._directories(query)
             results.directories = _trim(directory_hits, limit, SearchCategory.DIRECTORIES, results)
+            _count(SearchCategory.DIRECTORIES, len(results.directories), self._repository, results)
 
         return results
 
     async def _shares(self, query: SearchQuery) -> tuple[ShareHit, ...]:
-        if query.shape is QueryShape.NAME:
-            return await self._repository.shares_by_name(query.text)
-        if query.shape is QueryShape.SERVER and query.server is not None:
-            return await self._repository.shares_by_name(None, server_key=query.server)
-        if query.share is not None:
-            return await self._repository.shares_by_name(query.share, server_key=query.server)
-        return ()
+        match = query.share_match
+        if match is None:
+            return ()
+        term, server, anywhere = match
+        return await self._repository.shares_by_name(term, server_key=server, anywhere=anywhere)
 
     async def _directories(self, query: SearchQuery) -> tuple[ResourceHit, ...]:
-        if query.shape is QueryShape.SERVER and query.server is not None:
-            # Everything published from that machine, by path prefix.
-            return await self._repository.resources_by_path(f"\\\\{query.server}\\")
-        if query.unc_path is not None:
-            return await self._repository.resources_by_path(query.unc_path.value)
-        # A bare name cannot prefix-match a path, which always starts with two backslashes.
-        return ()
+        prefix = query.directory_prefix
+        return () if prefix is None else await self._repository.resources_by_path(prefix)
 
 
 def _trim(
@@ -161,3 +171,17 @@ def _trim(
         results.truncated.add(category)
         return hits[:limit]
     return hits
+
+
+def _count(category: str, shown: int, repository: Any, results: SearchResults) -> None:
+    """Record the category's match count: what was shown when nothing was cut, else the
+    repository's capped count of every match."""
+    if category not in results.truncated:
+        results.match_counts[category] = MatchCount(shown, "exact")
+        return
+    counted = repository.counts[category]
+    results.match_counts[category] = (
+        MatchCount(MATCH_COUNT_CAP, "lower_bound")
+        if counted > MATCH_COUNT_CAP
+        else MatchCount(counted, "exact")
+    )

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Breadcrumbs } from "@/components/Breadcrumbs";
 import type { JSX } from "react";
 import Link from "next/link";
 
@@ -7,7 +8,7 @@ import { currentViewer } from "@/lib/auth/current";
 import { itemNames } from "@/lib/governance";
 import { classify } from "@/lib/state";
 import { StateMessage } from "@/components/Banners";
-import { SelectableItems } from "@/components/DecisionForm";
+import { CampaignItemsList } from "@/components/lists/GovernanceLists";
 import {
   CampaignProgress,
   DriftNotice,
@@ -73,10 +74,17 @@ export default async function CampaignPage({
     fetchCampaignDrift(token, campaignId, { limit: 100 }),
   ]);
 
-  const statusState = classify(status, { isEmpty: () => false, subject: "this campaign" });
+  const statusState = classify(status, { isEmpty: () => false, subject: "this campaign", object: campaignId });
   if (statusState.kind !== "ready") {
     return (
-      <div className="shell-body">
+      <div className="page-body">
+        <Breadcrumbs
+          crumbs={[
+            { label: "Overview", href: "/" },
+            { label: "Reviews", href: "/governance", list: true },
+            { label: "Campaign", href: null },
+          ]}
+        />
         <h1>Campaign</h1>
         <StateMessage state={statusState} />
       </div>
@@ -94,10 +102,14 @@ export default async function CampaignPage({
   const names = itemNames(itemsState.kind === "ready" ? itemsState.data.items : []);
 
   return (
-    <div className="shell-body">
-      <p className="breadcrumb">
-        <Link href="/governance">Access reviews</Link>
-      </p>
+    <div className="page-body">
+      <Breadcrumbs
+        crumbs={[
+          { label: "Overview", href: "/" },
+          { label: "Reviews", href: "/governance", list: true },
+          { label: report.campaign.name, href: null },
+        ]}
+      />
       <h1>{report.campaign.name}</h1>
       <p className="muted">
         {report.campaign.status} · frozen against{" "}
@@ -119,13 +131,13 @@ export default async function CampaignPage({
         <StateMessage state={driftState} />
       )}
 
-      <section aria-labelledby="reviewers">
+      <section className="card" aria-labelledby="reviewers">
         <h2 id="reviewers">Reviewers</h2>
         <ReviewerProgressTable reviewers={report.reviewers} names={names} />
       </section>
 
       {driftView && driftState.kind === "ready" ? (
-        <section aria-labelledby="drifted">
+        <section className="card" aria-labelledby="drifted">
           <h2 id="drifted">Items that have moved</h2>
           <p className="muted">
             <Link href={`/governance/campaigns/${campaignId}`}>Back to all items</Link>
@@ -151,7 +163,7 @@ export default async function CampaignPage({
           )}
         </section>
       ) : (
-        <section aria-labelledby="items">
+        <section className="card" aria-labelledby="items">
           <h2 id="items">{itemsHeading({ mine, target, principal, itemStatus }, names)}</h2>
           <p className="filter-strip">
             {mine ? (
@@ -161,11 +173,7 @@ export default async function CampaignPage({
                 Show only items assigned to me
               </Link>
             )}
-            {" · "}
-            <Link href={`/governance/campaigns/${campaignId}?status=pending`}>Pending only</Link>
-            {" · "}
-            <Link href={`/governance/campaigns/${campaignId}?status=decided`}>Decided only</Link>
-            {target !== undefined || principal !== undefined || itemStatus !== undefined ? (
+            {target !== undefined || principal !== undefined ? (
               <>
                 {" · "}
                 <Link href={`/governance/campaigns/${campaignId}`}>Clear filters</Link>
@@ -177,22 +185,12 @@ export default async function CampaignPage({
             from the table below. A campaign&rsquo;s focus decides what it claims to be
             complete about; these filters narrow only what you are reading.
           </p>
-          {itemsState.kind === "ready" ? (
-            <SelectableItems
-              campaignId={campaignId}
-              items={itemsState.data.items}
-              commentRequirement={report.campaign.comment_requirement}
-              canDecide={canDecide && report.campaign.status === "active"}
-            />
-          ) : itemsState.kind === "empty" && mine ? (
-            <p className="muted">
-              None of this campaign&rsquo;s items are assigned to you. Holding the reviewer
-              role admits you to the page; the assignment is what makes an item yours to
-              answer.
-            </p>
-          ) : (
-            <StateMessage state={itemsState} />
-          )}
+          <CampaignItemsList
+            campaignId={campaignId}
+            commentRequirement={report.campaign.comment_requirement}
+            canDecide={canDecide && report.campaign.status === "active"}
+            fixed={{ mine: mine ? "true" : undefined, target_key: target, principal_key: principal }}
+          />
         </section>
       )}
     </div>

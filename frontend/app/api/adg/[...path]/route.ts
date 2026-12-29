@@ -17,6 +17,11 @@
  * answered) is an envelope with an id of its own. Repeated query values survive
  * (`?severity=high&severity=critical`), because they are how the API spells "any of".
  *
+ * Path rules (`lib/api/proxy.ts`): percent-encoded segments, UNC backslashes included, travel (each segment is
+ * encoded again on the way out); a malformed escape, a dot or empty segment, a separator inside a segment, or a
+ * path outside the allow-list is refused (400 or 404) before the session is read. Only the session's token is
+ * forwarded: nothing the browser sent (its cookie, an Authorization header) is passed on.
+ *
  * Only GET is proxied. Every write in ADG today is collector ingestion, which authenticates
  * with a collector key from a Windows host and has no business coming through a browser
  * session; forwarding POST here would make the browser a route into ingestion that the
@@ -26,7 +31,7 @@
 import type { NextResponse } from "next/server";
 
 import { apiRequest } from "@/lib/api/client";
-import { proxyTarget } from "@/lib/api/proxy";
+import { malformedEncoding, proxyTarget } from "@/lib/api/proxy";
 import { REQUEST_ID_HEADER, refusal, relayData, relayFailure, requestIdFor } from "@/lib/api/relay";
 import { currentSession } from "@/lib/auth/current";
 
@@ -36,6 +41,9 @@ export async function GET(
 ): Promise<NextResponse> {
   const requestId = requestIdFor(request);
   const { path } = await context.params;
+  if (malformedEncoding(new URL(request.url).pathname)) {
+    return refusal(400, "validation_failed", "The path has a malformed percent-encoding.", requestId);
+  }
   const joined = proxyTarget(path);
 
   if (joined === null) {

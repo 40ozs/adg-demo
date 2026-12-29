@@ -21,6 +21,7 @@ from app.repositories.membership import (
     PrincipalResolution,
 )
 from app.repositories.resources import (
+    CandidateScope,
     NtfsAceRecord,
     NtfsAclRecomputation,
     NtfsBoundaryVerification,
@@ -35,6 +36,7 @@ from app.repositories.resources import (
 __all__ = [
     "EDGE_FETCH_CEILING",
     "AliasRecord",
+    "CandidateScope",
     "CollectionBasisRepository",
     "DirectEdgeRecord",
     "ListedPrincipal",

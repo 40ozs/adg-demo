@@ -1,7 +1,6 @@
 import type { JSX } from "react";
 import Link from "next/link";
 
-import type { Crumb } from "@/lib/resources";
 
 export interface TabDefinition {
   id: string;
@@ -51,30 +50,9 @@ export function Tabs({
 }
 
 /**
- * Where a directory sits, derived from its own path.
- *
- * The share and the directory it publishes are separate crumbs going to separate pages,
- * because they carry separate ACLs. An ancestor crumb may be a directory no run has read;
- * it is still shown, and the page it leads to says so rather than this one hiding the
- * path.
+ * Where a directory sits, derived from its own path: the one breadcrumb component
+ * (`components/Breadcrumbs.tsx`) draws it. The share and the directory it publishes are separate crumbs going
+ * to separate pages, because they carry separate ACLs. An ancestor crumb may be a directory no run has read;
+ * it is still shown, and the page it leads to says so rather than this one hiding the path.
  */
-export function Breadcrumbs({ crumbs }: { crumbs: readonly Crumb[] }): JSX.Element | null {
-  if (crumbs.length === 0) {
-    return null;
-  }
-  return (
-    <nav className="breadcrumb" aria-label="Location">
-      <ol>
-        {crumbs.map((crumb, index) => (
-          <li key={`${crumb.kind}-${index}-${crumb.label}`}>
-            {crumb.href ? (
-              <Link href={crumb.href}>{crumb.label}</Link>
-            ) : (
-              <span aria-current="page">{crumb.label}</span>
-            )}
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
-}
+export { Breadcrumbs } from "@/components/Breadcrumbs";

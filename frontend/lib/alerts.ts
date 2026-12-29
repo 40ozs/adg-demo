@@ -18,6 +18,7 @@
  */
 
 import type { AlertQueueResponse, AlertView, WatchKindView } from "@/lib/contracts";
+import { LEGACY_TONE, statusOf, type LegacyTone } from "@/lib/status";
 
 /** What a trigger is called in a list. The API carries the long description. */
 export function triggerWording(trigger: string): string {
@@ -62,11 +63,10 @@ export function statusWording(alert: AlertView): string {
   return alert.status === "resolved" ? "Resolved" : "Open";
 }
 
-export function statusTone(alert: AlertView): "bad" | "warn" | "ok" {
-  if (alert.lifecycle === "transient") {
-    return "warn";
-  }
-  return alert.status === "resolved" ? "ok" : "bad";
+/** From the one status dictionary: open needs someone to act (warning), a notice needs nothing (info), resolved is finished (neutral). */
+export function statusTone(alert: AlertView): LegacyTone {
+  const state = alert.lifecycle === "transient" ? "notice" : alert.status === "resolved" ? "resolved" : "open";
+  return LEGACY_TONE[statusOf("alertState", state).tone];
 }
 
 /**

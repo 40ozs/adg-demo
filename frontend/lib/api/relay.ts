@@ -37,6 +37,9 @@ export function requestIdFor(request: Request | null): string {
 const MESSAGES: Record<ErrorCode, string> = {
   validation_failed: "The request is not valid; detail says what to correct.",
   invalid_cursor: "The cursor is not one this endpoint issued. Repeat the request without it.",
+  invalid_sort: "The sort is not one this list offers; detail names the keys it does.",
+  sort_not_available:
+    "This list cannot be completely ordered by that key here; the previous order stands.",
   demo_only: "This operation is not available in the demo environment.",
   query_timeout:
     "The request took too long and was stopped. A change it asked for may or may not " +

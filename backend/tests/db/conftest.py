@@ -196,10 +196,10 @@ def client_as(
     """A factory for clients holding exactly the roles named — including none."""
 
     @asynccontextmanager
-    async def build(*roles: Role) -> AsyncIterator[AsyncClient]:
+    async def build(*roles: Role, username: str = "custom") -> AsyncIterator[AsyncClient]:
         app = create_app(db_settings)
         app.state.database = database
-        token = token_for_roles(db_settings, *roles)
+        token = token_for_roles(db_settings, *roles, username=username)
         async with AsyncClient(
             transport=ASGITransport(app=app),
             base_url="http://testserver",

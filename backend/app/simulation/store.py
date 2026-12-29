@@ -29,10 +29,12 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import CursorResult, delete, insert, select, tuple_
+import sqlalchemy as sa
+from sqlalchemy import CursorResult, delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain import CollectionBasis, DomainValidationError
+from app.listing import Listing, ListRequest, count_rows, fetch_page, sort_key, text_ci, uuid_key
 from app.models.schema import simulation_evaluations, simulations
 from app.repositories.membership import Page
 from app.simulation.model import BaselineKind, ScopeKind, SimulationReport
@@ -40,10 +42,106 @@ from app.simulation.overlay import SimulationOverlay
 
 __all__ = [
     "MAX_NAME_LENGTH",
+    "SIMULATIONS",
     "SimulationStore",
     "StoredEvaluation",
     "StoredSimulation",
 ]
+
+_N = simulations.c
+_NEVER = "never missing (NOT NULL)"
+#: ``/api/v1/simulations``. ``baseline`` compares the stored token with the one the request
+#: passes as ``current_token``: fresh proposals first, stale ones last.
+SIMULATIONS: Final = Listing(
+    id="simulations.stored",
+    route="/api/v1/simulations",
+    key=_N.simulation_id,
+    key_name="simulation_id",
+    default="-created_at",
+    parse_key=uuid_key,
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "name", text_ci(_N.name), "text", column="name", missing=_NEVER, nullable=False
+            ),
+            sort_key(
+                "description",
+                text_ci(_N.description),
+                "text",
+                column="description",
+                missing="no description sorts last",
+            ),
+            sort_key(
+                "created_by",
+                text_ci(_N.created_by),
+                "text",
+                column="created_by",
+                missing="no author recorded sorts last",
+            ),
+            sort_key(
+                "created_at",
+                _N.created_at,
+                "timestamp",
+                column="created_at",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "updated_at",
+                _N.updated_at,
+                "timestamp",
+                column="updated_at",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "change_count",
+                _N.change_count,
+                "int",
+                column="change_count",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "baseline_kind",
+                text_ci(_N.baseline_kind),
+                "text",
+                column="baseline_kind",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "baseline_at",
+                _N.baseline_at,
+                "timestamp",
+                column="baseline_at",
+                missing="a baseline with no instant sorts last",
+            ),
+            sort_key(
+                "baseline_captured_at",
+                _N.baseline_captured_at,
+                "timestamp",
+                column="baseline_captured_at",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "baseline",
+                sa.case(
+                    (_N.baseline_token == sa.bindparam("current_token", type_=sa.Text()), 0),
+                    else_=1,
+                ),
+                "int",
+                column="baseline_token",
+                missing=_NEVER,
+                nullable=False,
+                order="fresh, stale (against the collection state now)",
+                sql="CASE WHEN baseline_token = :current_token THEN 0 ELSE 1 END",
+            ),
+        )
+    },
+)
 
 MAX_NAME_LENGTH: Final = 200
 """Characters in a proposal's name. Long enough for a change-ticket title, short enough that
@@ -254,41 +352,23 @@ class SimulationStore:
         return None if row is None else _stored(row)
 
     async def list(
-        self, *, limit: int = _DEFAULT_PAGE, after: str | None = None
+        self, *, limit: int = _DEFAULT_PAGE, request: ListRequest | None = None
     ) -> Page[StoredSimulation]:
-        """Proposals newest first, keyset-paged on ``(created_at, simulation_id)``.
-
-        The cursor is the composite rendered as one string, because two proposals saved in the
-        same millisecond would make a timestamp-only cursor skip one.
-        """
-        page_size = max(1, min(limit, _MAX_PAGE))
-        statement = (
-            select(simulations)
-            .order_by(simulations.c.created_at.desc(), simulations.c.simulation_id.desc())
-            .limit(page_size + 1)
+        """Proposals in the request's order (default newest first), keyset on the record key."""
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(SIMULATIONS),
+            select(simulations),
+            limit=max(1, min(limit, _MAX_PAGE)),
         )
-        if after is not None:
-            moment, _, identifier = after.partition("|")
-            try:
-                cursor = (dt.datetime.fromisoformat(moment), uuid.UUID(identifier))
-            except ValueError as exc:
-                raise DomainValidationError(
-                    "A simulation listing cursor is the one this endpoint issued; it cannot "
-                    "be constructed by hand.",
-                    value=after,
-                    field="after",
-                ) from exc
-            statement = statement.where(
-                tuple_(simulations.c.created_at, simulations.c.simulation_id) < cursor
-            )
-        rows = (await self._session.execute(statement)).mappings().all()
-        has_more = len(rows) > page_size
-        items = tuple(_stored(row) for row in rows[:page_size])
         return Page(
-            items=items,
-            has_more=has_more,
-            next_key=_cursor(items[-1]) if has_more and items else None,
+            items=tuple(_stored(row) for row in fetched.rows),
+            has_more=fetched.has_more,
+            next_key=fetched.next_key,
         )
+
+    async def count(self) -> int:
+        return await count_rows(self._session, select(simulations))
 
     async def evaluations(
         self, simulation_id: UUID, *, limit: int = _DEFAULT_PAGE
@@ -333,10 +413,6 @@ def _stored(row: Any) -> StoredSimulation:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
-
-
-def _cursor(stored: StoredSimulation) -> str:
-    return f"{stored.created_at.isoformat()}|{stored.simulation_id}"
 
 
 def _as_uuid(value: str | None) -> UUID | None:

@@ -1,0 +1,495 @@
+{
+  "name": "ebm-suite-tokens",
+  "version": "1.0.0-proposed.4",
+  "status": "PROPOSED (amendment-03) for the shell/sign-in/colour slice; not approved. Colour values from the the owner-supplied brand guidebook (sha256 ebeda69e6fdb791b5f04839982a2e8c80fbefecd4ac80872eb93ac7a35d73395, p.10) and the owner role table of 2026-12-26; layout from measured CSW 0663c96.",
+  "basis": "Owner decisions OWNER-COLOR-DECISION-B-VERBATIM.md (option B) and OWNER-SHELL-SIGNIN-COLORS-VERBATIM.md. One token set for CSW, ADG and OGWA; enterprise-ui 0.2.2 --eui-color-* redefined from this file in CSW and ADG; OGWA custom properties mapped from it.",
+  "adapters": {
+    "csw": "frontend/src/app/globals.css: redefine the --eui-color-* / font / space custom properties from this file under :root[data-eui-theme=light|dark]; components keep using --eui-*",
+    "adg": "frontend/app/globals.css: same adapter as CSW (same enterprise-ui 0.2.2)",
+    "ogwa": "app/ui/static/css/ogwa.css: map --bg --surface --text --muted --border --link --focus and the tone sets to these values; add :root[data-theme=light|dark] blocks and apply the prefers-color-scheme block only when the preference is System (contract UI-09). Persisting the choice needs scope decision S-07; without it OGWA offers the control per session only."
+  },
+  "font": {
+    "family": "Arial, \"Segoe UI\", system-ui, -apple-system, sans-serif",
+    "familyMono": "ui-monospace, SFMono-Regular, Consolas, monospace",
+    "numeric": "font-variant-numeric: tabular-nums on tables, KPIs, dates",
+    "note": "Locally available system faces only; no web font download."
+  },
+  "type": {
+    "pageTitle": {
+      "size": 24,
+      "lineHeight": 32,
+      "weight": 600
+    },
+    "sectionHeading": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 600
+    },
+    "subHeading": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 600
+    },
+    "body": {
+      "size": 15,
+      "lineHeight": 22,
+      "weight": 400
+    },
+    "table": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 400
+    },
+    "label": {
+      "size": 12,
+      "lineHeight": 16,
+      "weight": 600,
+      "letterSpacing": "0.04em",
+      "transform": "uppercase"
+    },
+    "caption": {
+      "size": 13,
+      "lineHeight": 18,
+      "weight": 400
+    },
+    "kpiValue": {
+      "size": 28,
+      "lineHeight": 32,
+      "weight": 600
+    },
+    "mono": {
+      "size": 13,
+      "lineHeight": 18
+    }
+  },
+  "space": {
+    "unit": 4,
+    "scale": [
+      4,
+      8,
+      12,
+      16,
+      24,
+      32,
+      48
+    ]
+  },
+  "radius": {
+    "control": 3,
+    "panel": 4,
+    "pill": "none (no pill shapes on data)"
+  },
+  "border": {
+    "width": 1,
+    "rule": "1px solid color.border; sections separated by rules and whitespace, not nested cards"
+  },
+  "shadow": "none (overlays only: 0 4px 16px rgba(55,58,54,.16); dark rgba(0,0,0,.45))",
+  "layout": {
+    "sidebarWidth": 240,
+    "headerHeight": 56,
+    "contentPadding": {
+      "desktop": "16px 32px 24px",
+      "mobile": 16
+    },
+    "grid": {
+      "columns": 12,
+      "gutter": 24
+    },
+    "proseMax": "72ch",
+    "breakpoints": {
+      "mobile": 390,
+      "tablet": 768,
+      "navCollapseBelow": 1024,
+      "desktop": 1366,
+      "wide": 1920
+    },
+    "rowHeight": {
+      "compact": 44,
+      "twoLine": 64,
+      "max": 88
+    },
+    "measuredOn": "CSW 0663c96 at 1366x768 (i-ogwa/SLICE/csw-shell-measure.json)",
+    "header": {
+      "padding": "8px 16px",
+      "gap": "8px 12px",
+      "order": [
+        "Menu (below 1024 px only)",
+        "brand",
+        "Suite",
+        "environment pill",
+        "persona/sign-in",
+        "theme"
+      ],
+      "bottomRule": "1px border"
+    },
+    "nav": {
+      "padding": 8,
+      "groupLabel": "11px/22px 600 uppercase, letter-spacing .06em, margin 12px 12px 4px, muted",
+      "item": {
+        "height": 34,
+        "padding": "6px 12px",
+        "font": "14px/22px 400",
+        "marker": "3px left",
+        "radius": "0 4px 4px 0"
+      },
+      "current": "600, selected bg, selectedMarker, interaction text",
+      "hover": "surfaceSubtle bg, linkOnRaised text",
+      "icons": "none",
+      "collapse": "none on desktop; Menu toggle below 1024 px"
+    },
+    "page": {
+      "breadcrumb": "13px above h1, links interaction, separator ›; record pages add a right-aligned \"Back to <list>\" link",
+      "h1": "24px/30px 600, margin 0 0 4px",
+      "description": "14px/22px muted, max-width 35rem (560px), margin 0 0 16px",
+      "section": "margin-top 24px, padding-top 12px, h2 16px 600 margin 0 0 8px",
+      "dl": "grid, dt 224px 13px muted, dd 13px, gap 4px 16px"
+    },
+    "filterBar": {
+      "padding": "12px 0",
+      "bottomRule": "1px border",
+      "gap": "8px 16px",
+      "label": "13px muted, inline before the control",
+      "control": "28-32px high, padding 4px 8px, radius 4px, borderStrong"
+    },
+    "table": {
+      "font": "13px/22px",
+      "th": "12px 600 muted, surfaceSubtle bg",
+      "cellPadding": "6px 10px",
+      "rowRule": "1px border"
+    }
+  },
+  "color": {
+    "light": {
+      "canvas": "#F7F6F8",
+      "surface": "#FFFFFF",
+      "surfaceSubtle": "#E6E2E7",
+      "ink": "#373A36",
+      "muted": "#5B646A",
+      "border": "#E6E2E7",
+      "borderStrong": "#7C868D",
+      "interaction": "#0076A9",
+      "interactionHover": "#00426B",
+      "linkOnRaised": "#00426B",
+      "selected": "#F0F7FA",
+      "selectedMarker": "#0076A9",
+      "focus": "#0076A9",
+      "primary": {
+        "bg": "#0076A9",
+        "fg": "#FFFFFF",
+        "hover": "#00426B"
+      },
+      "header": {
+        "bg": "#00426B",
+        "ink": "#FFFFFF",
+        "focus": "#FFFFFF"
+      },
+      "chartAccent": "#009BDF",
+      "warningMarker": "#DC6016",
+      "unknown": "#5B646A",
+      "status": {
+        "danger": {
+          "fg": "#B3261E",
+          "bg": "#FBEAEC",
+          "border": "#E3A1AA"
+        },
+        "warning": {
+          "fg": "#A8480F",
+          "bg": "#FFF4DB",
+          "border": "#DC6016"
+        },
+        "success": {
+          "fg": "#1E7B4A",
+          "bg": "#E8F4EC",
+          "border": "#93C6A8"
+        },
+        "info": {
+          "fg": "#0076A9",
+          "bg": "#F0F7FA",
+          "border": "#93BED8"
+        },
+        "neutral": {
+          "fg": "#5B646A",
+          "bg": "#E6E2E7",
+          "border": "#7C868D"
+        }
+      },
+      "rowHover": "#F4F2F4"
+    },
+    "dark": {
+      "canvas": "#14191D",
+      "surface": "#1D2429",
+      "surfaceSubtle": "#263038",
+      "ink": "#E6E2E7",
+      "muted": "#A9B1B7",
+      "border": "#263038",
+      "borderStrong": "#7C868D",
+      "interaction": "#4DB9E9",
+      "interactionHover": "#4DB9E9",
+      "linkOnRaised": "#4DB9E9",
+      "selected": "#1A303B",
+      "selectedMarker": "#009BDF",
+      "focus": "#009BDF",
+      "primary": {
+        "bg": "#0076A9",
+        "fg": "#FFFFFF",
+        "hover": "#00426B"
+      },
+      "header": {
+        "bg": "#00426B",
+        "ink": "#FFFFFF",
+        "focus": "#FFFFFF"
+      },
+      "chartAccent": "#009BDF",
+      "warningMarker": "#F6A800",
+      "unknown": "#A9B1B7",
+      "status": {
+        "danger": {
+          "fg": "#FF8A80",
+          "bg": "#3A1A20",
+          "border": "#7A3440"
+        },
+        "warning": {
+          "fg": "#F6A800",
+          "bg": "#33280F",
+          "border": "#F6A800"
+        },
+        "success": {
+          "fg": "#5CC48D",
+          "bg": "#132C20",
+          "border": "#2F6348"
+        },
+        "info": {
+          "fg": "#4DB9E9",
+          "bg": "#112838",
+          "border": "#2D5B78"
+        },
+        "neutral": {
+          "fg": "#A9B1B7",
+          "bg": "#263038",
+          "border": "#7C868D"
+        }
+      },
+      "rowHover": "#263038"
+    }
+  },
+  "statusRules": [
+    "Every status is text first; colour is redundant. A shape mark (■ ▲ ● ○ –) accompanies severity so red/green is never the only signal.",
+    "unknown, not evaluable, unsupported, not captured, not established, partial, stale: neutral or warning, never success.",
+    "success is used only for a positively verified state the backend asserts (e.g. 'complete, decision-grade check: none found'); never for presence or existence.",
+    "No composite or cross-app risk score. Each app keeps its own status dictionary (DESIGN-CONTRACT.md §6.1).",
+    "Hovered table rows use color.rowHover, never surfaceSubtle: in Light #E6E2E7 fails 4.5:1 for success (4.11) and info/link (3.94) text. Status and link text never sit on surfaceSubtle."
+  ],
+  "changes": [
+    "1.0.0-proposed.2: semantic roles (critical/blocking/high/warning/info/success/neutral/unavailable), controls, table, dialog, notification, icon, focus, z-index, date/time and preference tokens; OGWA adapter gains Light/Dark/System (subject to S-07). Colour values unchanged from proposed.1.",
+    "proposed.3: semanticRoles.warningUncertainty gains the non-colour cue 'dashed edge' for not-known states (tag.uncertain); preferences.storage clarified per app per origin; table state in URL fragment; prose max 72ch enforced (G-07)",
+    "proposed.4 (amendment-03): owner-supplied brand colours (guidebook p.10 + owner role table), header #00426B in both themes, selected/hover/primary/header/marker/accent/unknown tokens added, status fg per owner table; layout set to measured CSW 0663c96 (header 56, sidebar 240). Supersedes the proposed.3 palette. rowHover added (Light #F4F2F4 derived; Dark #263038) after the status-on-background check (i-ogwa/SLICE/STATUS-CONTRAST-CHECK.txt)."
+  ],
+  "semanticRoles": {
+    "rule": "Text first; colour is redundant; a shape mark distinguishes roles that share a colour. App status dictionaries map their own states onto these roles; they never merge meanings across apps.",
+    "critical": {
+      "tone": "danger",
+      "mark": "■",
+      "example": "Critical severity"
+    },
+    "blocking": {
+      "tone": "danger",
+      "mark": "⛔ none — text 'Blocked' + 3px danger left rule on the row/section",
+      "example": "OGWA dependency blocker; ADG review item blocked"
+    },
+    "high": {
+      "tone": "danger",
+      "mark": "▲",
+      "example": "High severity"
+    },
+    "warningUncertainty": {
+      "tone": "warning",
+      "mark": "● (medium) or none",
+      "example": "Medium severity; unknown; not evaluable; partial/failed source; expiring",
+      "pattern": "not-known states (unknown, not reported, not supported): warning tone with dashed edge on a surface background, so they read differently from a definite warning without relying on colour"
+    },
+    "info": {
+      "tone": "info",
+      "mark": "none",
+      "example": "Eligible for human approval (never success); staging environment"
+    },
+    "success": {
+      "tone": "success",
+      "mark": "none",
+      "example": "Only a positively verified state the backend asserts (e.g. complete, decision-grade check: none found)"
+    },
+    "neutral": {
+      "tone": "neutral",
+      "mark": "○ (low) – (info severity)",
+      "example": "Low/info severity; not applicable; retired; read-only refusal"
+    },
+    "unavailable": {
+      "tone": "neutral",
+      "text": "muted",
+      "example": "Not reported by source; not captured in this demo; withheld for your role — never zero, never success"
+    }
+  },
+  "controls": {
+    "height": {
+      "standard": 32,
+      "small": 28,
+      "touchBelow768": 40
+    },
+    "paddingX": {
+      "standard": 14,
+      "small": 10
+    },
+    "radius": 3,
+    "button": {
+      "primary": "fill color.interaction, text color.surface; one per view, last in the action row",
+      "secondary": "surface fill, borderStrong",
+      "danger": "surface fill, status.danger fg+border; destructive only, always confirmed",
+      "disabled": "surfaceSubtle fill, muted text, not-allowed cursor; must carry a visible reason (aria-describedby)"
+    },
+    "input": {
+      "border": "borderStrong",
+      "invalidBorder": "status.danger.fg",
+      "errorText": "13/18 status.danger.fg below the field"
+    },
+    "labelPlacement": "above the field in forms; inline (label + control) in table toolbars"
+  },
+  "table": {
+    "density": "standard only (no compact mode until requested)",
+    "headerText": "type.label",
+    "cellText": "type.table",
+    "cellPadding": {
+      "y": 10,
+      "x": 12
+    },
+    "rowHeight": {
+      "compact": 44,
+      "twoLine": 64,
+      "max": 88
+    },
+    "minColumnWidth": 72,
+    "resizeHandleWidth": 8,
+    "resizeKeyboardStep": 16,
+    "stickyHeader": "at >=1366 px when the table fits the page width (no inner horizontal scroller)",
+    "sortIndicator": {
+      "none": "↕ (borderStrong)",
+      "asc": "▲ (interaction)",
+      "desc": "▼ (interaction)"
+    },
+    "pageSizes": [
+      25,
+      50,
+      100
+    ],
+    "defaultPageSize": 25,
+    "emptyValue": "— (muted) only for a known-empty value; unknown/unsupported use their state label"
+  },
+  "dialog": {
+    "maxWidth": 560,
+    "padding": "16/20",
+    "shadow": "0 4px 16px rgba(23,33,43,.16)",
+    "actions": "right-aligned; Cancel then the primary/danger action"
+  },
+  "notification": {
+    "success": "polite status region, left rule status.success.fg, auto-hide after 8 s",
+    "error": "role=alert, left rule status.danger.fg, stays until dismissed",
+    "maxWidth": "72ch"
+  },
+  "icons": {
+    "rule": "No icon library and no new dependency. Text labels always; optional 16 px inline SVG from a shared set of at most 12 glyphs (menu, close, chevron, sort, external, info, warning, check, search, columns, filter, user), drawn at 1.5 px stroke in currentColor. Never icon-only for navigation or actions."
+  },
+  "focus": {
+    "ring": "2px solid color.focus, offset 2px",
+    "rule": "visible on every interactive element; never removed"
+  },
+  "zIndex": {
+    "header": 3,
+    "popover": 5,
+    "suiteMenu": 6,
+    "dialog": 10,
+    "toast": 20
+  },
+  "dateTime": {
+    "technicalDate": "YYYY-MM-DD",
+    "timestamp": "YYYY-MM-DD HH:mm 'UTC' (explicit zone; local zone only when the user selects it)",
+    "relative": "always states its basis: 'at the data clock' (demo/historical data) or server response time (live); never the browser clock for demo data"
+  },
+  "preferences": {
+    "storage": "browser localStorage only; never sent to a server; never part of authentication or authorization state",
+    "keys": {
+      "theme": "eui-theme-preference (existing enterprise-ui key in CSW and ADG; OGWA adopts the same key, subject to S-07)",
+      "table": "ebm.<app>.table.<tableId>.v<schema> = {order, hidden, widths}",
+      "scroll": "sessionStorage ebm.<app>.scroll.<path+query>"
+    },
+    "defaults": {
+      "initialPage": "populated overview",
+      "theme": "system",
+      "desktopNav": "expanded",
+      "mobileNav": "collapsed",
+      "tableDensity": "standard",
+      "pageSize": 25,
+      "technicalMetadata": "collapsed"
+    }
+  },
+  "colorSources": {
+    "light": {
+      "canvas": "owner table 2026-12-26 (ours)",
+      "surface": "owner table 2026-12-26 (brand value)",
+      "surfaceSubtle": "brand guidebook p.10 Light gray PMS 663 (owner role: raised/hover/table header)",
+      "ink": "brand guidebook p.10 Charcoal PMS 447 (default text)",
+      "muted": "owner table 2026-12-26 (ours)",
+      "border": "brand guidebook p.10 PMS 663 (owner role: dividers)",
+      "borderStrong": "brand guidebook p.10 Gray PMS 430 (owner role: input borders, idle icons)",
+      "interaction": "brand guidebook p.10 PMS 7690 (text on white)",
+      "interactionHover": "brand guidebook p.10 Dark blue PMS 7694 (owner: primary hover)",
+      "linkOnRaised": "brand guidebook p.10 PMS 7694 (owner role)",
+      "selected": "DERIVED, not from the package (coordinator): 6% #0076A9 over #FFFFFF; #0076A9 text on it 4.66:1",
+      "selectedMarker": "brand guidebook p.10 PMS 7690 (owner role)",
+      "focus": "brand guidebook p.10 PMS 7690 (owner role)",
+      "primary": "brand guidebook p.10 PMS 7690 / white / PMS 7694 (owner roles)",
+      "header": "brand guidebook p.10 PMS 7694 + white; white focus ring (owner rule)",
+      "chartAccent": "brand guidebook p.10 Blue PMS 2925 (owner role)",
+      "warningMarker": "brand guidebook p.10 Rust PMS 1595 (owner role)",
+      "unknown": "owner table 2026-12-26 (ours)",
+      "status.*.fg": "owner table (ours): success #1E7B4A, danger #B3261E, warning text #A8480F, unknown #5B646A; info = interaction (DERIVED)",
+      "status.*.bg": "token file proposed.3 values kept (decision B item 3), except info.bg = selected (DERIVED; proposed.3 #E6F1F8 gives 4.40:1) and neutral.bg = PMS 663",
+      "status.*.border": "proposed.3 kept; warning = warning marker, neutral = PMS 430",
+      "rowHover": "DERIVED, not from the package (owner decision 2026-12-26 item 2: adjust the background): PMS 663 #E6E2E7 mixed 46% with white, the closest value where every status/link/muted text passes 4.5:1 (success 4.73, info 4.53). #E6E2E7 stays for raised surfaces and table headers, which carry no status or link text."
+    },
+    "dark": {
+      "canvas": "owner table 2026-12-26 (ours)",
+      "surface": "owner table 2026-12-26 (ours)",
+      "surfaceSubtle": "owner table 2026-12-26 (ours)",
+      "ink": "brand guidebook p.10 PMS 663 (owner role)",
+      "muted": "owner table 2026-12-26 (ours)",
+      "border": "owner table 2026-12-26 (ours)",
+      "borderStrong": "brand guidebook p.10 PMS 430 (owner role)",
+      "interaction": "owner table 2026-12-26 (ours)",
+      "interactionHover": "DERIVED, not from the package (coordinator): same as interaction; hover shown by underline",
+      "linkOnRaised": "owner table 2026-12-26 (ours)",
+      "selected": "DERIVED, not from the package (coordinator): 10% #009BDF over #1D2429; #4DB9E9 text on it 6.17:1",
+      "selectedMarker": "brand guidebook p.10 PMS 2925 (owner role)",
+      "focus": "brand guidebook p.10 PMS 2925 (owner role)",
+      "primary": "as light (owner table)",
+      "header": "as light (owner table)",
+      "chartAccent": "brand guidebook p.10 PMS 2925",
+      "warningMarker": "brand guidebook p.10 Gold PMS 130 (owner role)",
+      "unknown": "owner table 2026-12-26 (ours)",
+      "status.*.fg": "owner table: success #5CC48D, danger #FF8A80 (ours), warning #F6A800 (PMS 130); info = interaction (DERIVED)",
+      "status.*.bg": "proposed.3 kept; neutral.bg = surfaceSubtle",
+      "status.*.border": "proposed.3 kept; warning = PMS 130, neutral = PMS 430",
+      "rowHover": "owner table (ours) #263038 (raised/hover); all status text passes on it"
+    }
+  },
+  "forbidden": {
+    "colors": [
+      "#00152E (recruiting only, guidebook p.11)",
+      "#E95FBE (recruiting gradient only, guidebook p.11)"
+    ],
+    "neverTextOnLight": [
+      "#009BDF",
+      "#7C868D",
+      "#F6A800",
+      "#DC6016"
+    ],
+    "fonts": "system fonts unchanged; no brand logo"
+  }
+}

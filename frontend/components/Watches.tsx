@@ -93,6 +93,7 @@ export function WatchManager({
         </p>
       ) : (
         <SortableTable
+      id="watches"
           className="acl-table"
           caption="Configured watches"
           captionClassName="visually-hidden"
@@ -128,7 +129,7 @@ export function WatchManager({
                 ))}
               </>,
               cooldownWording(watch.cooldown_seconds),
-              <span key="state" className={watch.enabled ? "status-ok" : "status-warn"}>
+              <span key="state" className={watch.enabled ? "status-ok" : "status-neutral"}>
                 {watch.enabled ? "on" : "off"}
               </span>,
               ...(canManage

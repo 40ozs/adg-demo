@@ -92,13 +92,6 @@ async def test_a_malformed_cursor_is_an_invalid_cursor_envelope(
     assert body["error"]["request_id"] == response.headers["X-Request-ID"]
 
 
-GOLDEN_NOT_A_FEED_POSITION = (
-    "This cursor does not carry a position in the change feed. Cursors are opaque: pass back "
-    "the next_cursor value from a previous response."
-)
-GOLDEN_NOT_A_SIMULATION_CURSOR = (
-    "A simulation listing cursor is the one this endpoint issued; it cannot be constructed by hand."
-)
 FEED_WINDOW = {"from": "2026-09-01T00:00:00Z", "to": "2026-09-30T00:00:00Z"}
 
 
@@ -106,9 +99,10 @@ FEED_WINDOW = {"from": "2026-09-01T00:00:00Z", "to": "2026-09-30T00:00:00Z"}
     ("cursor", "detail"),
     [
         ("!!not base64url!!", GOLDEN_NOT_A_CURSOR),  # _cursor branch 1: not decodable
-        (encode_keyset_cursor("nonsense"), GOLDEN_NOT_A_FEED_POSITION),  # branch 2: no position
+        # the pre-v2 cursor (a keyset cursor with no "v") is refused as another endpoint's
+        (encode_keyset_cursor("nonsense"), GOLDEN_OTHER_ENDPOINT),
     ],
-    ids=["undecodable", "no-feed-position"],
+    ids=["undecodable", "pre-v2-format"],
 )
 async def test_the_change_feed_refuses_a_malformed_cursor_as_invalid_cursor(
     client: AsyncClient, cursor: str, detail: str
@@ -129,7 +123,7 @@ async def test_the_simulation_list_refuses_a_malformed_cursor_as_invalid_cursor(
 
     assert response.status_code == 422
     assert (body["detail"], body["error"]["code"]) == (
-        GOLDEN_NOT_A_SIMULATION_CURSOR,
+        GOLDEN_NOT_A_CURSOR,  # the list now pages with the shared cursor (app.listing)
         "invalid_cursor",
     )
 
@@ -145,6 +139,7 @@ PATH_VALUES = {
     "share": quote("fs01|finance", safe=""),
     "resource": quote(FINANCE_UNC, safe=""),
     "campaign_id": "00000000-0000-0000-0000-0000000000c1",
+    "key": "0" * 64,
 }
 REQUIRED_QUERY = {
     "/api/v1/access/paths": {"principal": "S-1-5-21-1-2-3-1000", "resource": FINANCE_UNC},
@@ -222,6 +217,7 @@ WELL_FORMED = {
     ("/api/v1/changes", "directory"): r"\\fs99\no-such-share\nowhere",
     ("/api/v1/changes", "principal"): "S-1-5-21-9-9-9-9999",
     ("/api/v1/changes", "group"): "S-1-5-21-9-9-9-9998",
+    ("/api/v1/directories", "share"): "fs99|no-such-share",
 }
 
 

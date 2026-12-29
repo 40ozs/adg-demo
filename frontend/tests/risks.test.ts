@@ -165,11 +165,12 @@ describe("the severity tiles", () => {
     expect(tiles[1].count).toBe(2);
   });
 
-  it("maps severity onto three tones rather than five", () => {
+  it("maps severity onto three tones rather than five, low and informational neutral", () => {
     expect(severityTone("critical")).toBe("bad");
     expect(severityTone("high")).toBe("bad");
     expect(severityTone("medium")).toBe("warn");
-    expect(severityTone("informational")).toBe("ok");
+    expect(severityTone("informational")).toBe("neutral");
+    expect(severityTone("low")).toBe("neutral");
   });
 });
 
@@ -209,10 +210,19 @@ describe("a finding row", () => {
   it("shows how long it has been true and how stale the claim is", () => {
     // Two numbers, on purpose. "Open since March" is what somebody acts on; "last confirmed
     // three weeks ago" is how far that is actually warranted.
-    const wording = ageWording(finding(), new Date("2026-09-15T00:00:00Z"));
+    const clock = { now: new Date("2026-09-15T00:00:00Z"), reference: null, basis: "dataset" as const };
+    const wording = ageWording(finding(), clock);
 
-    expect(wording).toMatch(/first seen 14 day/);
-    expect(wording).toMatch(/last confirmed 1 day/);
+    // Every relative age names what it is measured from.
+    expect(wording).toMatch(/first seen 14 days before the data clock/);
+    expect(wording).toMatch(/last confirmed 1 day before the data clock/);
+  });
+
+  it("gives absolute dates, never an age, when nothing names the data's time", () => {
+    const wording = ageWording(finding(), { now: new Date("2030-01-01T00:00:00Z"), reference: null, basis: "none" });
+
+    expect(wording).toMatch(/^first seen 2026-\d\d-\d\d, last confirmed 2026-\d\d-\d\d$/);
+    expect(wording).not.toMatch(/before|ago/);
   });
 
   it("points out a finding that keeps coming back", () => {

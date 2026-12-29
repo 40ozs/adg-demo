@@ -11,12 +11,15 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { Verdict, EnumerationNotice, PrincipalAccessTable } from "@/components/EffectiveAccess";
+import { Verdict, EnumerationNotice } from "@/components/EffectiveAccess";
+import { ResourcePrincipalsList } from "@/components/lists/AccessLists";
 import { NoteList, TriState } from "@/components/Facts";
 import { PrincipalName } from "@/components/Identity";
 import { EffectiveLayer, RawLayer } from "@/components/Layer";
 import { PagePosition, Pager } from "@/components/Pager";
-import { NtfsAceTable, ShareAceTable } from "@/components/RawAcl";
+import { ShareAceTable } from "@/components/RawAcl";
+import { NtfsAclList } from "@/components/lists/AclLists";
+import { mockApi, pageOf } from "./list-support";
 import { Breadcrumbs, Tabs } from "@/components/Tabs";
 import { ambiguousLabels } from "@/lib/identity";
 import { resourceBreadcrumb } from "@/lib/resources";
@@ -113,38 +116,40 @@ describe("a principal on screen", () => {
   });
 });
 
+/** An NTFS ACL read through the list, as a page shows it. */
+async function renderNtfsList(entries: ReturnType<typeof ntfsAce>[], resourceKey?: string) {
+  mockApi(() => ({ kind: "raw_ntfs_acl", resource_key: "r", resource: null, acl_hash: null, entries, page: pageOf([]).page }));
+  render(<NtfsAclList tableId="ntfs-acl" path="/api/v1/resources/r/acl" resourceKey={resourceKey} />);
+  await screen.findAllByRole("row");
+  await vi.waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(1));
+}
+
 describe("a raw NTFS ACL", () => {
-  it("says an inherit-only entry grants nothing on this directory", () => {
-    render(
-      <NtfsAceTable entries={[ntfsAce({ applies_to_this_object: false, ace_key: "a" })]} />,
-    );
+  it("says an inherit-only entry grants nothing on this directory", async () => {
+    await renderNtfsList([ntfsAce({ applies_to_this_object: false, ace_key: "a" })]);
 
     expect(screen.getByText(/no — inherit-only/)).toBeInTheDocument();
     expect(screen.getByText(/grants nothing on this directory/)).toBeInTheDocument();
   });
 
-  it("marks each entry explicit or inherited, which is where a fix goes", () => {
-    render(
-      <NtfsAceTable
-        entries={[
-          ntfsAce({ ace_key: "a", source: "explicit", inherited_from: null }),
-          ntfsAce({ ace_key: "b", source: "inherited" }),
-        ]}
-      />,
-    );
+  it("marks each entry explicit or inherited, which is where a fix goes", async () => {
+    await renderNtfsList([
+      ntfsAce({ ace_key: "a", source: "explicit", inherited_from: null }),
+      ntfsAce({ ace_key: "b", source: "inherited" }),
+    ]);
 
     expect(screen.getByText("explicit")).toBeInTheDocument();
     expect(screen.getByText("inherited")).toBeInTheDocument();
   });
 
-  it("shows the mask beside the named rights, because the mask is authoritative", () => {
-    render(<NtfsAceTable entries={[ntfsAce({ access_mask: 0x001f01ff })]} />);
+  it("shows the mask beside the named rights, because the mask is authoritative", async () => {
+    await renderNtfsList([ntfsAce({ access_mask: 0x001f01ff })]);
 
     expect(screen.getByText("0x001F01FF")).toBeInTheDocument();
   });
 
-  it("says an unordered entry is unordered rather than implying a position", () => {
-    render(<NtfsAceTable entries={[ntfsAce({ order_index: null })]} />);
+  it("says an unordered entry is unordered rather than implying a position", async () => {
+    await renderNtfsList([ntfsAce({ order_index: null })]);
 
     expect(screen.getByText("unordered")).toBeInTheDocument();
   });
@@ -225,13 +230,22 @@ describe("a verdict", () => {
 });
 
 describe("who reaches a directory", () => {
-  it("names the chain a principal arrives through", () => {
-    render(
-      <PrincipalAccessTable
-        items={[
+  const answer = (items: unknown[]) => ({
+    resource: { key: "\\\\fs01\\finance", path: "\\\\FS01\\Finance", share_key: null, observed: true, owner_sid: null, dacl_present: true, dacl_protected: false, is_acl_boundary: true },
+    share: null,
+    access_path: "remote_smb",
+    enumeration: { complete: true, trustees_truncated: false, unenumerable_trustees: [] },
+    findings: [],
+    ...pageOf(items),
+  });
+
+  it("names the chain a principal arrives through", async () => {
+    mockApi(() =>
+      answer([
           {
             principal: principal({ display_name: "Ada", key: "S-1-5-21-1-2-3-1104" }),
             access: true,
+            outcome: "granted",
             rights: rights(),
             certainty: "certain",
             limiting_layer: "ntfs",
@@ -250,11 +264,11 @@ describe("who reaches a directory", () => {
               },
             ],
           },
-        ]}
-      />,
+      ]),
     );
+    render(<ResourcePrincipalsList resourceKey="\\\\fs01\\finance" />);
 
-    const row = screen.getByRole("row", { name: /Ada/ });
+    const row = await screen.findByRole("row", { name: /Ada/ });
     expect(row.querySelector(".principal-chain")?.textContent).toBe("Ada → Finance");
     // Each hop of the chain opens its principal by key, and none is prefetched.
     const hops = within(row.querySelector(".principal-chain") as HTMLElement).getAllByRole("link");
@@ -265,24 +279,24 @@ describe("who reaches a directory", () => {
     expect(hops.every((link) => link.getAttribute("data-prefetch") === "off")).toBe(true);
   });
 
-  it("says 'directly' rather than nothing when the ACL names the principal itself", () => {
-    render(
-      <PrincipalAccessTable
-        items={[
+  it("says 'directly' rather than nothing when the ACL names the principal itself", async () => {
+    mockApi(() =>
+      answer([
           {
             principal: principal({ display_name: "Ada" }),
             access: true,
+            outcome: "granted",
             rights: rights(),
             certainty: "certain",
             limiting_layer: "none",
             conditions: [],
             via: [],
           },
-        ]}
-      />,
+      ]),
     );
+    render(<ResourcePrincipalsList resourceKey="\\\\fs01\\finance" />);
 
-    expect(screen.getByText("the ACL names this identity directly")).toBeInTheDocument();
+    expect(await screen.findByText("the ACL names this identity directly")).toBeInTheDocument();
   });
 
   it("warns, as an alert, when the list is not everybody", () => {

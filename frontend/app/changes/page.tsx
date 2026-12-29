@@ -2,34 +2,19 @@ import type { Metadata } from "next";
 import type { JSX } from "react";
 import Link from "next/link";
 
-import {
-  fetchChangeSummary,
-  fetchChangeTimeline,
-  fetchChanges,
-  fetchRuntime,
-} from "@/lib/api/adg";
+import { fetchChangeTimeline, fetchRuntime } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import type { ChangeView } from "@/lib/contracts";
 import { documentTitle, sectionTitle } from "@/lib/nav";
-import { cursorFor, decodeTrail, hrefWith, pageNavigation } from "@/lib/paging";
-import { fetchReportingClock, windowEnding } from "@/lib/reporting-clock";
+import { hrefWith } from "@/lib/paging";
+import { fetchReportingClock } from "@/lib/reporting-clock";
 import { classify } from "@/lib/state";
 import { ReferenceNotice, StateMessage } from "@/components/Banners";
-import { ChangeSummaryStrip, ChangeTimeline } from "@/components/Changes";
-import { PagePosition, Pager } from "@/components/Pager";
+import { ChangeTimeline } from "@/components/Changes";
+import { ChangesList, type ScopeName } from "@/components/lists/ChangesList";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 
 const PATH = "/changes";
-
-/** Windows an operator actually asks for, in days. */
-const RANGES = [
-  { label: "24 hours", days: 1 },
-  { label: "7 days", days: 7 },
-  { label: "30 days", days: 30 },
-  { label: "90 days", days: 90 },
-] as const;
-
-const DEFAULT_DAYS = 7;
 
 /**
  * One object's history is a different place from the feed, so it says so in the tab. The
@@ -81,44 +66,8 @@ export default async function ChangesPage({
     return <ObjectHistory token={viewer.session.accessToken} kind={kind} objectKey={key} />;
   }
 
-  const days = readDays(single(params.days));
   const clock = await fetchReportingClock(fetchRuntime(), new Date());
-  const { from, to } = windowEnding(clock.now, days);
   const scope = readScope(params);
-  const everything = single(params.show) === "all";
-
-  const query = {
-    from,
-    to,
-    ...scope.query,
-    ...(everything
-      ? {
-          significance: ["security", "metadata", "noise", "undetermined"],
-          action: ["added", "modified", "removed", "first_observed"],
-        }
-      : {}),
-  };
-
-  const trail = decodeTrail(params.trail);
-  const token = viewer.session.accessToken;
-  const [feed, summary] = await Promise.all([
-    fetchChanges(token, { ...query, cursor: cursorFor(trail) }),
-    fetchChangeSummary(token, query),
-  ]);
-
-  const state = classify(feed, {
-    isEmpty: (data) => data.changes.length === 0,
-    subject: "changes",
-  });
-
-  const linkParams = { days, show: everything ? "all" : null, ...scope.link };
-  const navigation = pageNavigation({
-    basePath: PATH,
-    params: linkParams,
-    trailParam: "trail",
-    trail,
-    nextCursor: feed.ok ? feed.data.page.next_cursor : null,
-  });
 
   return (
     <>
@@ -128,46 +77,16 @@ export default async function ChangesPage({
         change is bounded by the observations either side of it, never dated to the
         scan that found it.
       </p>
-
-      <Filters days={days} everything={everything} scope={scope} reference={clock.reference} />
-
-      {summary.ok && <ChangeSummaryStrip summary={summary.data} />}
-
-      <PagePosition trail={trail} firstPageHref={hrefWith(PATH, linkParams)} />
-
-      {state.kind !== "ready" ? (
-        <StateMessage state={state} />
-      ) : (
-        <>
-          {state.data.scan_exhausted && (
-            <div className="banner banner-warning" role="status">
-              <h2>This page is short for a reason its length does not show</h2>
-              <p>
-                The server stopped examining changes before the window ran out, so more exist
-                beyond this page even though it holds fewer than a full one. Narrow the
-                window or name a scope.
-              </p>
-            </div>
-          )}
-          {state.data.changes.length === 0 ? (
-            <div className="card">
-              <h2>Nothing matched</h2>
-              <p>
-                No change in this window matched the filters in use. That is not the same as
-                a quiet window — the summary above counts everything that happened.
-              </p>
-            </div>
-          ) : (
-            <ChangeTimeline
-              changes={state.data.changes}
-              edits={state.data.edits}
-              impactHref={impactHref}
-              timelineHref={(change) => hrefWith(PATH, { kind: change.kind, key: change.key })}
-            />
-          )}
-          <Pager navigation={navigation} page={state.data.page} subject="changes" />
-        </>
+      {clock.reference !== null && <ReferenceNotice reference={clock.reference} />}
+      {scope.label !== null && (
+        <p>
+          Scope: {scope.label} · <Link href={PATH}>clear</Link>
+        </p>
       )}
+      <p className="muted">
+        <Link href="/changes/compare">Compare two points in time</Link>
+      </p>
+      <ChangesList clock={clock} scope={scope.scope} />
     </>
   );
 }
@@ -233,8 +152,7 @@ async function ObjectHistory({
 }
 
 interface Scope {
-  query: Record<string, string>;
-  link: Record<string, string | null>;
+  scope: { name: ScopeName; key: string } | null;
   label: string | null;
 }
 
@@ -246,87 +164,18 @@ interface Scope {
  * sending both and rendering a 422 at the reader.
  */
 function readScope(params: Record<string, string | string[] | undefined>): Scope {
-  const names = ["server", "share", "directory", "principal", "group"] as const;
+  const names: readonly ScopeName[] = ["server", "share", "directory", "principal", "group"];
   for (const name of names) {
     const value = single(params[name])?.trim();
     if (value) {
       return {
-        query: { [name]: value },
-        link: { [name]: value },
+        scope: { name, key: value },
         // The query parameter stays `principal`; the reader sees the UX-01 word.
         label: `${name === "principal" ? "identity" : name}: ${value}`,
       };
     }
   }
-  return { query: {}, link: {}, label: null };
-}
-
-function readDays(raw: string | undefined): number {
-  const parsed = Number(raw);
-  const match = RANGES.find((range) => range.days === parsed);
-  return match ? match.days : DEFAULT_DAYS;
-}
-
-function Filters({
-  days,
-  everything,
-  scope,
-  reference,
-}: {
-  days: number;
-  everything: boolean;
-  scope: Scope;
-  reference: string | null;
-}): JSX.Element {
-  const base = { ...scope.link };
-  return (
-    <nav className="filter-strip" aria-label="Filters">
-      {reference !== null && <ReferenceNotice reference={reference} />}
-      <p>
-        Window:{" "}
-        {RANGES.map((range) => (
-          <span key={range.days}>
-            {range.days === days ? (
-              <strong>{range.label}</strong>
-            ) : (
-              <Link
-                href={hrefWith(PATH, {
-                  ...base,
-                  days: range.days,
-                  show: everything ? "all" : null,
-                })}
-              >
-                {range.label}
-              </Link>
-            )}{" "}
-          </span>
-        ))}
-      </p>
-      <p>
-        Showing:{" "}
-        {everything ? (
-          <>
-            <Link href={hrefWith(PATH, { ...base, days })}>permission changes only</Link> ·{" "}
-            <strong>everything</strong>
-          </>
-        ) : (
-          <>
-            <strong>permission changes only</strong> ·{" "}
-            <Link href={hrefWith(PATH, { ...base, days, show: "all" })}>everything</Link>
-          </>
-        )}
-      </p>
-      {scope.label !== null && (
-        <p>
-          Scope: {scope.label} ·{" "}
-          <Link href={hrefWith(PATH, { days, show: everything ? "all" : null })}>clear</Link>
-        </p>
-      )}
-      <p className="muted">
-        <Link href="/changes/compare">Compare two points in time</Link>
-      </p>
-    </nav>
-  );
+  return { scope: null, label: null };
 }
 
 function single(value: string | string[] | undefined): string | undefined {

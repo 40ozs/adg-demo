@@ -1,0 +1,38 @@
+"use client";
+
+import { HOSTED_DEMO } from "@/lib/api/hostedDemo";
+import { ENVIRONMENT_LABELS, SUITE, type SuiteConfig } from "@/lib/suite";
+
+/**
+ * "Suite" menu right after the brand (contract §10): names this application first (not a link), states the
+ * environment, and lists the same environment's other applications when the build was given their addresses.
+ * Separate applications: no shared sign-in is implied and nothing is passed along.
+ */
+export function SuiteSwitcher({ config = SUITE }: { config?: SuiteConfig }) {
+  // A demo build is the demo environment whatever it was configured with: never a link into another tier (review R-8).
+  const environment = HOSTED_DEMO ? "demo" : config.environment;
+  const targets = HOSTED_DEMO && config.environment !== null && config.environment !== "demo" ? [] : config.targets;
+  const label = environment === null ? "Local" : ENVIRONMENT_LABELS[environment];
+  return (
+    <details className="suite">
+      <summary aria-label="EBM suite applications">Suite</summary>
+      <div className="suite-menu" role="group" aria-label="EBM suite">
+        <p className="muted">
+          Separate applications. Each has its own sign-in, roles and data; moving between them grants nothing.
+        </p>
+        <p className="env-line">
+          Environment: <b>{label}</b>
+          {targets.length > 0 ? ` · links stay in ${label}` : " · no other applications configured"}
+        </p>
+        <span className="cur" aria-current="page">
+          CSW · Certificate and Secrets Watch <span className="muted">(this application)</span>
+        </span>
+        {targets.map((t) => (
+          <a key={t.app} href={t.href} rel="noreferrer noopener">
+            {t.label} <span className="muted">{label} · opens its Overview</span>
+          </a>
+        ))}
+      </div>
+    </details>
+  );
+}

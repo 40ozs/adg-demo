@@ -4,11 +4,21 @@ import Link from "next/link";
 import { SkipLink } from "enterprise-ui";
 
 import { fetchAuthConfig, fetchRuntime } from "@/lib/api/adg";
+import { dataClockText, fetchReportingClock } from "@/lib/reporting-clock";
 import { currentViewer } from "@/lib/auth/current";
-import { DemoEnvironmentIndicator, DevelopmentAuthBanner } from "@/components/Banners";
+import { DemoEnvironmentIndicator, DemoEnvironmentWording, DevelopmentAuthBanner } from "@/components/Banners";
+import { ListStateMemory, RouteBreadcrumbs } from "@/components/Breadcrumbs";
 import { GlobalSearch } from "@/components/GlobalSearch";
+import { PageFrame } from "@/components/PageFrame";
 import { PrimaryNav } from "@/components/PrimaryNav";
-import { SignOutButton } from "@/components/SignOutButton";
+import { MenuToggle, NavMenuProvider } from "@/components/NavMenu";
+import { PendingNavProvider } from "@/components/PendingNav";
+import { PersonaControl } from "@/components/PersonaControl";
+import { SignInModeProvider } from "@/components/SignInMode";
+import { API_DOWN_SENTENCE } from "@/lib/auth/accounts";
+import { NAV_ITEMS } from "@/lib/nav";
+import { SuiteSwitcher } from "@/components/SuiteSwitcher";
+import { PermissionsProvider } from "@/components/table/permissions";
 import { StartOverButton } from "@/components/StartOverButton";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ThemeProvider } from "@/components/providers/theme-provider";
@@ -24,9 +34,15 @@ import { ThemeProvider } from "@/components/providers/theme-provider";
  * banner sits above it: whether the data is real is something to know before reading any of
  * it, signed in or not.
  *
- * Signed-out visitors still get the frame, without navigation. Replacing the whole shell
- * with a login form would throw away the one thing they need — the development-mode banner,
- * which has to be visible before anyone signs in, not after.
+ * Signed-out visitors still get the whole frame: the sidebar, and in the header CSW's persona list and Sign in. There is
+ * no separate sign-in screen, and the development-mode banner, which has to be visible before anyone signs in, stays
+ * above the header. The sidebar lists every section while signed out (as CSW's does); each page then says "Sign in to
+ * view ..." until the API has been given a session, because the API, not this list, decides who may read what.
+ *
+ * Header, one row: [Menu below 1024 px] brand, Suite, the environment label, the persona control, theme. The global
+ * search and the data clock sit at the top of the sidebar, so the header stays one row at 1366 px. Below 768 px the
+ * header keeps two rows (Menu, brand, short environment label; then the persona and Sign in / Sign out): Suite, the
+ * theme and the full environment wording move to the top of the Menu panel (`.nav-extras`, hidden from 768 px up).
  *
  * Wrapped in enterprise-ui's ThemeProvider here (rather than in the root layout) so that tests
  * which render `AppShell` directly, without the layout around it, still get theme context --
@@ -40,75 +56,115 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
   ]);
   const demo = runtime.ok && runtime.data.runtime_mode === "demo";
   const capabilities = viewer.status === "signed-in" ? viewer.principal.capabilities : [];
+  // The sidebar shows every section to someone who is not signed in (a courtesy list: the API decides access).
+  const navCapabilities =
+    viewer.status === "signed-out" || viewer.status === "unavailable"
+      ? NAV_ITEMS.flatMap((item) => (item.requires === null ? [] : [item.requires]))
+      : capabilities;
+  // The one data clock the sidebar states (a demo's declared time, else the API's response time).
+  const clockText = dataClockText(await fetchReportingClock(Promise.resolve(runtime), new Date()));
+  // Local sign-in exists only where the API offers development accounts (and never for the public demo's visitor account).
+  const visitor = config.ok ? (config.data.visitor_account ?? null) : null;
+  const accounts = config.ok && config.data.development ? config.data.development_accounts.filter((account) => account !== visitor) : [];
+  const enterprise = config.ok && !config.data.development;
+  // Nobody can sign in: say so in the header and in the signed-out card, never "choose a persona".
+  const authDown = viewer.status === "unavailable" || (viewer.status === "signed-out" && !config.ok);
 
   return (
     <ThemeProvider>
-      <div className="shell">
-        <SkipLink targetId="main">Skip to main content</SkipLink>
+      <SignInModeProvider mode={authDown ? "unavailable" : enterprise ? "enterprise" : "development"}>
+        <NavMenuProvider>
+          <PendingNavProvider>
+          <div className="shell">
+            <SkipLink targetId="main">Skip to main content</SkipLink>
+            <ListStateMemory />
 
-        {config.ok && <DevelopmentAuthBanner config={config.data} />}
+            {config.ok && <DevelopmentAuthBanner config={config.data} />}
 
-        <header className="shell-header">
-          <Link className="brand" href="/">
-            ADG
-            <small className="brand-tagline">Access auditing and governance</small>
-          </Link>
-
-          {runtime.ok && <DemoEnvironmentIndicator runtime={runtime.data} />}
-
-          {viewer.status === "signed-in" && <GlobalSearch />}
-
-          <div className="account">
-            <ThemeToggle />
-            {viewer.status === "signed-in" ? (
-              <>
-                <span className="account-name">
-                  {viewer.principal.display_name ?? viewer.principal.subject}
-                  <span className="visually-hidden"> is signed in</span>
-                </span>
-                {viewer.principal.roles.length === 0 ? (
-                  <span className="role-pill account-role">no role</span>
-                ) : (
-                  viewer.principal.roles.map((role) => (
-                    <span key={role} className="role-pill account-role">
-                      {role}
-                    </span>
-                  ))
-                )}
-                {config.ok && config.data.visitor_account && (
-                  <StartOverButton account={config.data.visitor_account} />
-                )}
-                <SignOutButton />
-              </>
-            ) : viewer.status === "unavailable" ? (
-              <span className="status-bad">API unavailable</span>
-            ) : (
-              <Link className="button" href="/login">
-                Sign in
+            <header className="shell-header">
+              <MenuToggle />
+              <Link className="brand" href="/">
+                ADG
+                <small className="brand-tagline">Access auditing and governance</small>
               </Link>
-            )}
+
+              <SuiteSwitcher />
+
+              {runtime.ok && <DemoEnvironmentIndicator runtime={runtime.data} />}
+
+              <div className="header-controls">
+                {viewer.status === "anonymous" && (
+                  <>
+                    <span className="persona-active">
+                      Anonymous visitor
+                      <span className="visually-hidden"> (read-only: the server gives visitors viewer level)</span>
+                    </span>
+                    <span className="role-pill account-role">read-only</span>
+                  </>
+                )}
+                {authDown ? (
+                  <span className="persona-error" role="alert">
+                    {API_DOWN_SENTENCE}
+                  </span>
+                ) : (
+                  <PersonaControl
+                    accounts={accounts}
+                    enterprise={enterprise}
+                    signedIn={
+                      viewer.status === "signed-in"
+                        ? { name: viewer.principal.display_name ?? viewer.principal.subject, roles: viewer.principal.roles }
+                        : null
+                    }
+                  />
+                )}
+                {viewer.status === "signed-in" && visitor !== null && <StartOverButton account={visitor} />}
+                <ThemeToggle />
+              </div>
+            </header>
+
+            <div className="shell-body">
+              <PrimaryNav
+                capabilities={navCapabilities}
+                top={
+                  <>
+                    <div className="nav-extras">
+                      {runtime.ok && <DemoEnvironmentWording runtime={runtime.data} />}
+                      <SuiteSwitcher />
+                      <ThemeToggle />
+                    </div>
+                    <div className="nav-tools">
+                      {viewer.status === "signed-in" && <GlobalSearch />}
+                      {clockText !== null && <p className="data-clock">{clockText}</p>}
+                    </div>
+                  </>
+                }
+              />
+              <div className="shell-content">
+                <main className="shell-main" id="main" tabIndex={-1}>
+                  {viewer.status === "signed-in" && <RouteBreadcrumbs />}
+                  <PermissionsProvider permissions={capabilities}>
+                    <PageFrame>{children}</PageFrame>
+                  </PermissionsProvider>
+                </main>
+
+                <footer className="shell-footer">
+                  Read-only by default. ADG observes and explains access; it does not change
+                  permissions.
+                  {demo && (
+                    <>
+                      {" "}
+                      Demo environment: the organization and its data are fictional, and no directory or
+                      file server is connected.
+                    </>
+                  )}
+                </footer>
+              </div>
+            </div>
+
           </div>
-        </header>
-
-        <div className={viewer.status === "signed-in" ? "shell-body" : "shell-body shell-body-plain"}>
-          {viewer.status === "signed-in" && <PrimaryNav capabilities={capabilities} />}
-          <main className="shell-main" id="main" tabIndex={-1}>
-            {children}
-          </main>
-        </div>
-
-        <footer className="shell-footer">
-          Read-only by default. ADG observes and explains access; it does not change
-          permissions.
-          {demo && (
-            <>
-              {" "}
-              Demo environment: the organization and its data are fictional, and no directory or
-              file server is connected.
-            </>
-          )}
-        </footer>
-      </div>
+          </PendingNavProvider>
+        </NavMenuProvider>
+      </SignInModeProvider>
     </ThemeProvider>
   );
 }

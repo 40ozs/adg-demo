@@ -20,14 +20,17 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Final
 from uuid import UUID
 
 from sqlalchemy import Select, func, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.observation import ScanStatus
 from app.domain.operations import ErrorGroup, ObjectCounts, RunOutcome
+from app.listing import Listing, ListRequest, fetch_page, sort_key, text_ci
 from app.models.current import (
     current_membership_edges,
     current_ntfs_aces,
@@ -45,13 +48,108 @@ from app.models.schema import (
 )
 from app.sql_compat import distinct_on
 
-__all__ = ["OperationsRepository"]
+__all__ = ["ERROR_GROUPS", "MAX_ERROR_CODES", "ErrorGroupPage", "OperationsRepository"]
 
 #: How many distinct error codes the summary reports, and how many example targets each
 #: carries. Bounded because a run may report thousands of failures and an operator needs
 #: the shape of them, not the list — the list is on the run itself.
 MAX_ERROR_CODES = 20
 MAX_SAMPLE_TARGETS = 3
+
+
+# Every distinct error code with its count, the collectors that reported it, when it last
+# happened and a first example target. One CTE, so the page and the two totals read the
+# errors once (the page is a cost-guarded read: tests/db/test_operations_api.py).
+_ER = scan_run_errors.c
+_ERROR_GROUPS_CTE = (
+    select(
+        _ER.code.label("code"),
+        func.count().label("count"),
+        func.array_agg(
+            aggregate_order_by(
+                collector_sources.c.collector.distinct(), collector_sources.c.collector
+            )
+        ).label("collectors"),
+        func.max(func.coalesce(_ER.occurred_at, scan_runs.c.completed_at)).label(
+            "latest_occurred_at"
+        ),
+        func.array_agg(func.coalesce(_ER.target, "")).label("targets"),
+        func.min(func.lower(func.nullif(_ER.target, ""))).label("first_target"),
+    )
+    .select_from(
+        scan_run_errors.join(scan_runs, _ER.run_id == scan_runs.c.run_id).join(
+            collector_sources, scan_runs.c.source_id == collector_sources.c.id
+        )
+    )
+    .group_by(_ER.code)
+    .cte("error_groups")
+)
+_EG = _ERROR_GROUPS_CTE.c
+_GROUPS_TOTAL = select(func.count()).select_from(_ERROR_GROUPS_CTE).scalar_subquery()
+_ERRORS_TOTAL = (
+    select(func.coalesce(func.sum(_EG.count), 0)).select_from(_ERROR_GROUPS_CTE).scalar_subquery()
+)
+_ERROR_GROUPS_BASE = select(
+    *_ERROR_GROUPS_CTE.c,
+    _GROUPS_TOTAL.label("groups_total"),
+    _ERRORS_TOTAL.label("errors_total"),
+)
+_EG_NEVER = "never missing (a group has a code and at least one error)"
+#: The collector error groups (D-ADG-1, 4): every code is sortable and countable; the page, not
+#: the data, is capped. Default: the commonest code first, as the summary always read.
+ERROR_GROUPS: Final = Listing(
+    id="collection.error_groups",
+    route="/api/v1/collection/operations",
+    key=_EG.code,
+    key_name="code",
+    default="-count",
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "code", text_ci(_EG.code), "text", column="code", missing=_EG_NEVER, nullable=False
+            ),
+            sort_key("count", _EG.count, "int", column="count", missing=_EG_NEVER, nullable=False),
+            sort_key(
+                "collectors",
+                text_ci(func.array_to_string(_EG.collectors, ",")),
+                "text",
+                column="collectors",
+                missing=_EG_NEVER,
+                order="the sorted collector names, compared as one text",
+                sql="lower(array_to_string(collectors, ','))",
+                nullable=False,
+            ),
+            sort_key(
+                "latest_occurred_at",
+                _EG.latest_occurred_at,
+                "timestamp",
+                column="latest_occurred_at",
+                missing="no occurrence time and the run was never completed sorts last",
+            ),
+            sort_key(
+                "examples",
+                _EG.first_target,
+                "text",
+                column="first target (lower)",
+                missing="a group with no named target sorts last",
+                order="the smallest named target, case-insensitive",
+            ),
+        )
+    },
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ErrorGroupPage:
+    """One page of error groups, with the counts over every group."""
+
+    groups: tuple[ErrorGroup, ...]
+    has_more: bool
+    next_key: str | None
+    #: Distinct error codes, and errors across all of them: exact (one grouped read).
+    group_total: int
+    error_total: int
 
 
 def _scope_target() -> Any:
@@ -215,6 +313,32 @@ class OperationsRepository:
                 )[:MAX_SAMPLE_TARGETS],
             )
             for row in rows
+        )
+
+    async def error_groups(self, request: ListRequest, *, limit: int) -> ErrorGroupPage:
+        """One page of error groups in the request's order, and the totals over all of them."""
+        fetched = await fetch_page(self._session, request, _ERROR_GROUPS_BASE, limit=limit)
+        rows = fetched.rows
+        return ErrorGroupPage(
+            groups=tuple(
+                ErrorGroup(
+                    code=str(row["code"]),
+                    count=int(row["count"]),
+                    collectors=tuple(sorted(str(item) for item in (row["collectors"] or []))),
+                    latest_occurred_at=_moment(row["latest_occurred_at"]),
+                    sample_targets=tuple(
+                        sorted(
+                            dict.fromkeys(item for item in (row["targets"] or []) if item),
+                            key=str.casefold,
+                        )
+                    )[:MAX_SAMPLE_TARGETS],
+                )
+                for row in rows
+            ),
+            has_more=fetched.has_more,
+            next_key=fetched.next_key,
+            group_total=int(rows[0]["groups_total"]) if rows else 0,
+            error_total=int(rows[0]["errors_total"]) if rows else 0,
         )
 
     async def failure_codes(self, run_ids: Sequence[str]) -> dict[str, tuple[str, ...]]:

@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import Session
 from app.auth.dependencies import CurrentPrincipal
 from app.domain.search import SearchTermError, interpret_query
+from app.listing import SortQuery
 from app.repositories.search import MAX_HITS_PER_CATEGORY
 from app.services.search import SearchResults, SearchService
 
@@ -66,6 +67,15 @@ class SkippedCategoryView(BaseModel):
     reason: str
 
 
+class MatchCountView(BaseModel):
+    """How many matches a searched category has, however many it shows."""
+
+    match_count: int = Field(description="Matches in the category, at most the cap.")
+    match_count_kind: Literal["exact", "lower_bound"] = Field(
+        description="lower_bound once the count stopped at its cap (match_count is the cap)."
+    )
+
+
 class SearchResponse(BaseModel):
     """What was found, and everything needed to interpret an empty answer."""
 
@@ -82,6 +92,13 @@ class SearchResponse(BaseModel):
         description=(
             "Categories with more matches than this page shows. Open the category's own "
             "listing to page through them."
+        ),
+    )
+    match_counts: dict[str, MatchCountView] = Field(
+        default_factory=dict,
+        description=(
+            "Matches per category that was searched. A category in not_searched has no entry: "
+            "it was neither sorted nor counted."
         ),
     )
     not_searched: list[SkippedCategoryView] = Field(
@@ -110,6 +127,7 @@ async def search(
             description="A SID, a UNC path, a share name, or the start of a display name.",
         ),
     ],
+    sort: SortQuery = None,
 ) -> SearchResponse:
     try:
         query = interpret_query(q)
@@ -118,7 +136,7 @@ async def search(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
 
-    results = await SearchService(session).search(query, granted=principal.granted)
+    results = await SearchService(session, sort=sort).search(query, granted=principal.granted)
     return _response(results)
 
 
@@ -171,6 +189,10 @@ def _response(results: SearchResults) -> SearchResponse:
             for hit in results.directories
         ],
         truncated=sorted(results.truncated),
+        match_counts={
+            category: MatchCountView(match_count=found.count, match_count_kind=found.kind)  # type: ignore[arg-type]
+            for category, found in sorted(results.match_counts.items())
+        },
         not_searched=[
             SkippedCategoryView(category=item.category, reason=item.reason)
             for item in results.skipped

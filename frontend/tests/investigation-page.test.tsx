@@ -149,8 +149,10 @@ describe("1. the question", () => {
     );
 
     expect(explain.fetchAccessExplanation).not.toHaveBeenCalled();
-    expect(container.querySelector("form")?.getAttribute("action")).toBe("/access/investigate");
-    expect(screen.getByRole("button", { name: "Investigate this access" })).toBeInTheDocument();
+    // One composer (owner section 15): the form asks /access, and the view the link opened on travels with it.
+    expect(container.querySelector("form")?.getAttribute("action")).toBe("/access");
+    expect(container.querySelector('input[name="view"]')).toHaveValue("investigation");
+    expect(screen.getByRole("button", { name: "Check this access" })).toBeInTheDocument();
     expect(screen.getByLabelText("Identity")).toHaveValue(FATIMA_SID);
   });
 });
@@ -349,7 +351,27 @@ describe("ADG-DEMO-01 carried through the investigation", () => {
     const gaps = section(/What ADG could not confirm/);
     expect(within(gaps).getByText("Ambiguous")).toBeInTheDocument();
     expect(within(gaps).getByText(/Affects the conclusion\./)).toBeInTheDocument();
-    expect(section(/the route that carries the access/)).toHaveTextContent(/No route delivers a right/);
+    // A-7: an inconclusive answer with no route says none was established, never that none delivers a right.
+    const routes = section(/the route that carries the access/);
+    expect(routes).toHaveTextContent(/No route was established. That is not a finding that none exists/);
+    expect(routes).not.toHaveTextContent(/No route delivers a right/);
+  });
+
+  it("keeps 'no route delivers a right' for a conclusive answer with every route enumerated", async () => {
+    const body = apollo();
+    await open({ ...body, investigation: { ...(body.investigation as NonNullable<typeof body.investigation>), primary_routes: [], routes_complete: true }, verdict: { ...body.verdict, conclusive: true } });
+    expect(section(/the route that carries the access/)).toHaveTextContent(/No route delivers a right that survives both ACLs/);
+  });
+
+  it("says the route is missing, not that the answer is inconclusive, when the verdict is conclusive but routes are incomplete (RA-4)", async () => {
+    const body = apollo();
+    await open({ ...body, investigation: { ...(body.investigation as NonNullable<typeof body.investigation>), primary_routes: [], routes_complete: false }, verdict: { ...body.verdict, conclusive: true } });
+    const routes = section(/the route that carries the access/);
+    expect(routes).toHaveTextContent(
+      "No route is shown because not every route was enumerated. The answer above is still conclusive; only the route that carries it is missing here.",
+    );
+    expect(routes).not.toHaveTextContent(/not conclusive/);
+    expect(routes).not.toHaveTextContent(/no access path/);
   });
 
   it("never prints an empty layer as 'No access' on an inconclusive answer", async () => {

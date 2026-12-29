@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type JSX } from "react";
+import { announceNavigation } from "@/components/PageFrame";
 import { useRouter } from "next/navigation";
 
 import type { SimulationReportView, SimulationVocabularyResponse } from "@/lib/contracts";
@@ -109,7 +110,9 @@ export function SimulationEditor({
       const stored = (await send("/api/simulations", { name, description })) as {
         simulation: { simulation_id: string };
       };
-      router.push(`/simulations/${stored.simulation.simulation_id}`);
+      const target = `/simulations/${stored.simulation.simulation_id}`;
+      announceNavigation(target);
+      router.push(target);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
       setBusy(false);

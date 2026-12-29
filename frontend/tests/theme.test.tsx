@@ -9,7 +9,7 @@
  * follows a live OS theme change while set to "system".
  */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_KEY, THEME_ATTRIBUTE, buildNoFlashScript } from "enterprise-ui";
 
@@ -40,7 +40,11 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
-vi.mock("@/lib/api/adg", () => ({ fetchAuthConfig: vi.fn(), fetchRuntime: vi.fn() }));
+vi.mock("@/lib/api/adg", () => ({
+  fetchAuthConfig: vi.fn(),
+  fetchRuntime: vi.fn(),
+  fetchDemoInfo: vi.fn(() => Promise.resolve({ ok: false, failure: { kind: "unreachable", status: null, message: "" } })),
+}));
 
 const production: RuntimeInfo = {
   runtime_mode: "production",
@@ -149,25 +153,29 @@ describe("the no-flash theme script in the root layout", () => {
   });
 });
 
+/** The header's own theme control (a second copy sits in the Menu panel for below 768 px). */
+const headerTheme = () => within(document.querySelector(".shell-header") as HTMLElement).getByLabelText("Theme");
+
 describe("the theme toggle, mounted in the real shell", () => {
   it("defaults to \"system\" with nothing in localStorage", async () => {
     await renderShell();
-    expect(screen.getByLabelText("Theme")).toHaveValue("system");
+    expect(headerTheme()).toHaveValue("system");
   });
 
   it("persists a choice to localStorage and applies it to <html>, surviving a fresh mount", async () => {
     await renderShell();
 
-    fireEvent.change(screen.getByLabelText("Theme"), { target: { value: "dark" } });
+    fireEvent.change(headerTheme(), { target: { value: "dark" } });
 
+    // eslint-disable-next-line no-restricted-properties -- the theme choice is the one thing stored besides column choices
     expect(window.localStorage.getItem(STORAGE_KEY)).toBe("dark");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("dark");
 
     // A reload or a new tab is just a fresh mount reading the same localStorage key -- not a
     // continuation of this component's state, so re-rendering from scratch is the right check.
-    screen.getByLabelText("Theme").closest("div")?.remove();
+    cleanup();
     await renderShell();
-    expect(screen.getByLabelText("Theme")).toHaveValue("dark");
+    expect(headerTheme()).toHaveValue("dark");
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("dark");
   });
 
@@ -185,7 +193,7 @@ describe("the theme toggle, mounted in the real shell", () => {
     const media = stubMatchMedia(false);
     await renderShell();
 
-    fireEvent.change(screen.getByLabelText("Theme"), { target: { value: "light" } });
+    fireEvent.change(headerTheme(), { target: { value: "light" } });
     act(() => media.setSystemDark(true));
 
     expect(document.documentElement.getAttribute(THEME_ATTRIBUTE)).toBe("light");

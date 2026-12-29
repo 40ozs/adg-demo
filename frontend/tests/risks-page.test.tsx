@@ -49,16 +49,29 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn((to: string) => {
+    throw new Error(`NEXT_REDIRECT ${to}`);
+  }),
+  usePathname: () => "/risks",
+}));
 
 vi.mock("@/lib/api/adg", () => ({
   fetchRiskSummary: vi.fn(),
-  fetchFindings: vi.fn(),
   fetchRiskRules: vi.fn(),
   fetchFinding: vi.fn(),
+  fetchRuntime: vi.fn(),
+  fetchDemoInfo: vi.fn(),
 }));
 
 import * as adg from "@/lib/api/adg";
-import { FindingTable } from "@/components/Risks";
+import { FindingDetail } from "@/components/Risks";
+import { FindingsList } from "@/components/lists/FindingsList";
+import FindingPage from "@/app/risks/finding/[key]/page";
+import type { ReportingClock } from "@/lib/clock";
+import { mockApi } from "./list-support";
+
+const CLOCK: ReportingClock = { now: new Date("2026-09-15T00:00:00Z"), reference: null, basis: "dataset" };
 import { currentViewer } from "@/lib/auth/current";
 import RisksPage from "@/app/risks/page";
 import { completeRiskSummary, riskSummary } from "./coverage-factories";
@@ -168,7 +181,7 @@ function page(items: FindingSummaryView[] = [finding()]): FindingsResponse {
     rule_counts: summary().rule_counts,
     status_counts: summary().status_counts,
     items,
-    page: { limit: 100, has_more: false, next_cursor: null, total: items.length },
+    page: { limit: 25, has_more: false, next_cursor: null, total: items.length, total_kind: "exact", truncation: null },
   };
 }
 
@@ -181,12 +194,18 @@ async function renderPage(params: Record<string, string | string[]> = {}): Promi
   render(await RisksPage({ searchParams: Promise.resolve(params) }));
 }
 
+let api: ReturnType<typeof mockApi>;
+let answer: () => unknown;
+
 beforeEach(() => {
+  answer = () => page();
+  api = mockApi(() => answer());
   vi.mocked(currentViewer).mockResolvedValue(SIGNED_IN);
   vi.mocked(adg.fetchRiskSummary).mockResolvedValue(ok(summary()));
-  vi.mocked(adg.fetchFindings).mockResolvedValue(ok(page()));
   vi.mocked(adg.fetchRiskRules).mockResolvedValue(ok(RULES));
   vi.mocked(adg.fetchFinding).mockReset();
+  // A live API: its response time is the data clock (no demo clock is read).
+  vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "production" }, date: "Tue, 15 Sep 2026 00:00:00 GMT" } as never);
 });
 
 describe("what the page says about its own coverage", () => {
@@ -211,7 +230,7 @@ describe("what the page says about its own coverage", () => {
         }),
       ),
     );
-    vi.mocked(adg.fetchFindings).mockResolvedValue(ok(page([])));
+    answer = () => page([]);
 
     await renderPage();
 
@@ -260,13 +279,11 @@ describe("what the page says about its own coverage", () => {
 
 describe("what the page says about its own filters", () => {
   it("reports how many findings the status filter is hiding", async () => {
-    vi.mocked(adg.fetchRiskSummary).mockResolvedValue(
-      ok(summary({ status_counts: { open: 1, resolved: 340 } })),
-    );
+    answer = () => ({ ...page(), status_counts: { open: 1, resolved: 340 } });
 
     await renderPage();
 
-    expect(screen.getByText(/340 finding\(s\) are not shown/)).toBeInTheDocument();
+    expect(await screen.findByText(/340 finding\(s\) are not shown/)).toBeInTheDocument();
   });
 
   it("says when a rule is turned off", async () => {
@@ -301,11 +318,11 @@ describe("what the page says about its own filters", () => {
   });
 
   it("does not call an empty filtered result a clean estate", async () => {
-    vi.mocked(adg.fetchFindings).mockResolvedValue(ok(page([])));
+    answer = () => page([]);
 
     await renderPage();
 
-    expect(screen.getByText(/not the same as a clean estate/i)).toBeInTheDocument();
+    expect(await screen.findByText(/not the same as a clean estate/i)).toBeInTheDocument();
   });
 
   it("shows every severity in the counts, including the zeros", async () => {
@@ -320,64 +337,97 @@ describe("what the page says about its own filters", () => {
   });
 });
 
-describe("the findings table", () => {
-  it("shows the severity, the place and how stale the claim is", async () => {
+describe("the findings list", () => {
+  it("shows the finding, its severity, the place and how stale the claim is", async () => {
     await renderPage();
 
-    const row = screen.getByRole("row", { name: /Everyone can reach this resource/ });
+    const row = await screen.findByRole("row", { name: /Everyone can reach this resource/ });
     expect(within(row).getByText("critical")).toBeInTheDocument();
-    expect(within(row).getByText("\\\\fs01\\finance")).toBeInTheDocument();
-    expect(within(row).getByText(/last confirmed/)).toBeInTheDocument();
+    expect(within(row).getAllByText("\\\\fs01\\finance").length).toBeGreaterThan(0);
+    // The data clock names the basis of every relative age (never the browser's own time).
+    expect(within(row).getAllByText(/before the API's response time/).length).toBeGreaterThan(0);
   });
 
-  it("links each row to its evidence, carrying the reader's page with it", async () => {
-    await renderPage({ trail: "abc" });
+  it("asks the server for the open findings, most severe first, and for no more than a page", async () => {
+    await renderPage();
+    await screen.findByRole("row", { name: /Everyone can reach this resource/ });
 
-    const link = screen.getByRole("link", { name: /2 record\(s\)/ });
-    expect(link.getAttribute("href")).toContain(`finding=${"a".repeat(64)}`);
-    // Without the trail, opening the drawer on page three would silently return the reader
-    // to page one and the row they clicked would be off screen.
-    expect(link.getAttribute("href")).toContain("trail=abc");
+    const first = api.calls.find((call) => call.path === "/api/v1/risks/findings");
+    expect(first?.params.getAll("status")).toEqual(["open"]);
+    expect(first?.params.get("sort")).toBe("severity");
+    expect(first?.params.get("limit")).toBe("25");
+    expect(first?.params.get("cursor")).toBeNull();
   });
-});
 
-describe("sorting the findings table", () => {
-  // Chosen so that an alphabetical sort gives a different order from the rank.
-  const ROWS = [
-    finding({ key: "1".repeat(64), title: "One", severity: "medium", confidence: "possible" }),
-    finding({ key: "2".repeat(64), title: "Two", severity: "informational", confidence: "confirmed" }),
-    finding({ key: "3".repeat(64), title: "Three", severity: "critical", confidence: "probable" }),
-  ];
-  const titles = () =>
-    screen
-      .getAllByRole("row")
-      .slice(1)
-      .map((row) => within(row).getAllByRole("cell")[1].textContent?.replace(/everyone_has_access$/, ""));
+  it("links each row to the finding's own page", async () => {
+    await renderPage();
 
-  it("orders severity and confidence by rank, not alphabetically", async () => {
+    const link = await screen.findByRole("link", { name: /2 record\(s\)/ });
+    expect(link.getAttribute("href")).toBe(`/risks/finding/${"a".repeat(64)}`);
+  });
+
+  it("sends the clicked header's key, ascending then descending, and never orders the page in hand", async () => {
+    // Chosen so that an alphabetical sort of this page would differ from the server's order.
+    const rows = [
+      finding({ key: "1".repeat(64), title: "One", severity: "medium" }),
+      finding({ key: "2".repeat(64), title: "Two", severity: "informational" }),
+      finding({ key: "3".repeat(64), title: "Three", severity: "critical" }),
+    ];
+    answer = () => page(rows);
     const user = userEvent.setup();
-    render(<FindingTable findings={ROWS} drawerHref={() => "/risks"} openKey={null} />);
-
-    await user.click(screen.getByRole("button", { name: /^Severity/ }));
-    expect(titles()).toEqual(["Three", "One", "Two"]); // critical, medium, informational
-    expect(screen.getByRole("columnheader", { name: /^Severity/ })).toHaveAttribute("aria-sort", "ascending");
+    render(<FindingsList rules={[]} clock={CLOCK} />);
+    await screen.findByRole("row", { name: /One/ });
 
     await user.click(screen.getByRole("button", { name: /^Confidence/ }));
-    expect(titles()).toEqual(["Two", "Three", "One"]); // confirmed, probable, possible
+    await vi.waitFor(() => expect(api.last().params.get("sort")).toBe("confidence"));
     await user.click(screen.getByRole("button", { name: /^Confidence/ }));
-    expect(titles()).toEqual(["One", "Three", "Two"]);
-    expect(screen.getByRole("columnheader", { name: /^Confidence/ })).toHaveAttribute("aria-sort", "descending");
+    await vi.waitFor(() => expect(api.last().params.get("sort")).toBe("-confidence"));
+    expect(window.location.hash).toContain("sort=-confidence");
+    // The rows are rendered in the order the server returned them.
+    const names = screen.getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("link")[0]?.textContent);
+    expect(names).toEqual(["One", "Two", "Three"]);
   });
 
-  it("says sorting orders this page, not the estate", () => {
-    render(<FindingTable findings={ROWS} drawerHref={() => "/risks"} openKey={null} />);
-    expect(screen.getByText(/Sorting orders the rows on this page\./)).toBeInTheDocument();
+  it("offers the optional Rule and Status columns, hidden until chosen", async () => {
+    answer = () => page();
+    render(<FindingsList rules={[]} clock={CLOCK} />);
+    await screen.findByRole("row", { name: /Everyone can reach this resource/ });
+
+    expect(screen.queryByRole("columnheader", { name: /^Rule/ })).toBeNull();
+    await userEvent.setup().click(screen.getByText("Columns"));
+    expect(screen.getByRole("checkbox", { name: /Rule/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Status/ })).not.toBeChecked();
+  });
+
+  it("offers search (the API declares q for findings) and sends it from the address", async () => {
+    // D-ADG-9: a substring search over the rule title and id, the resource, the share and the identity.
+    window.history.replaceState(null, "", "/risks#q=finance");
+    render(<FindingsList rules={[]} clock={CLOCK} />);
+    await screen.findByRole("row", { name: /Everyone can reach this resource/ });
+
+    expect(screen.getByRole("searchbox")).toHaveValue("finance");
+    expect(api.calls.some((call) => call.params.get("q") === "finance")).toBe(true);
+    expect(screen.getByText(/Search finds text anywhere in/)).toBeInTheDocument();
+  });
+
+  it("keeps the scope a link carries (a place or an identity) in the request", async () => {
+    render(<FindingsList rules={[]} clock={CLOCK} place={"\\\\fs01\\finance"} principal="S-1-5-21-1" />);
+    await screen.findByRole("row", { name: /Everyone can reach this resource/ });
+
+    expect(api.calls[0]?.params.get("place")).toBe("\\\\fs01\\finance");
+    expect(api.calls[0]?.params.get("principal")).toBe("S-1-5-21-1");
+  });
+
+  it("sends an old ?finding= link to the finding's own page", async () => {
+    await expect(renderPage({ finding: "a".repeat(64) })).rejects.toThrow(`NEXT_REDIRECT /risks/finding/${"a".repeat(64)}`);
   });
 });
 
-describe("the evidence drawer", () => {
+describe("a finding's own page", () => {
   const detail: FindingDetailView = {
-    finding: finding(),
+    finding: finding({
+      subject: { resource_key: "\\\\fs01\\finance", share_key: null, principal_key: "S-1-1-0", discriminator: null, kind: "resource" },
+    }),
     rule: RULE,
     evidence: [
       {
@@ -402,55 +452,82 @@ describe("the evidence drawer", () => {
     reproduction_note: "This finding re-derives from the evidence stored with it.",
   };
 
+  async function renderFinding(): Promise<void> {
+    render(await FindingPage({ params: Promise.resolve({ key: "a".repeat(64) }) }));
+  }
+
   it("shows the stored records themselves rather than a summary of them", async () => {
     // "Everyone -> Modify" is a sentence; it cannot be rebuilt into facts, and an auditor
     // asked to accept a finding on a sentence is being asked to take ADG's word for it.
     vi.mocked(adg.fetchFinding).mockResolvedValue(ok(detail));
 
-    await renderPage({ finding: "a".repeat(64) });
+    await renderFinding();
 
-    const drawer = screen.getByLabelText("Evidence");
-    expect(within(drawer).getByText("S-1-1-0")).toBeInTheDocument();
-    expect(within(drawer).getByText("2032127")).toBeInTheDocument();
+    const evidence = screen.getByLabelText("Evidence");
+    expect(within(evidence).getByText("S-1-1-0")).toBeInTheDocument();
+    expect(within(evidence).getByText("2032127")).toBeInTheDocument();
+  });
+
+  it("states the facts independently, at the data clock", async () => {
+    vi.mocked(adg.fetchFinding).mockResolvedValue(ok(detail));
+
+    await renderFinding();
+
+    const facts = screen.getByRole("list", { name: "Facts" });
+    expect(facts.textContent).toContain("Severity");
+    expect(facts.textContent).toContain("First seen 2026-09-01 00:00 UTC");
+    expect(facts.textContent).toContain("before the API's response time");
+  });
+
+  it("offers the next permitted step, prefilled, when the evidence names both ends", async () => {
+    vi.mocked(adg.fetchFinding).mockResolvedValue(ok(detail));
+
+    await renderFinding();
+
+    const href = screen.getByRole("link", { name: "Investigate access" }).getAttribute("href") ?? "";
+    expect(href).toContain("/access/investigate?");
+    expect(href).toContain("principal=S-1-1-0");
+    expect(decodeURIComponent(href)).toContain("resource=\\\\fs01\\finance");
   });
 
   it("says whether the finding still re-derives from its own evidence", async () => {
     vi.mocked(adg.fetchFinding).mockResolvedValue(ok(detail));
 
-    await renderPage({ finding: "a".repeat(64) });
+    await renderFinding();
 
     expect(screen.getByText(/re-derives from the evidence stored with it/)).toBeInTheDocument();
   });
 
   it("shows the remediation caution as prominently as the steps", async () => {
     // The most common way an access review does damage is removing a grant a service
-    // account was quietly relying on. A drawer that said what to do and not what to check
+    // account was quietly relying on. A page that said what to do and not what to check
     // first is an outage waiting for a maintenance window.
     vi.mocked(adg.fetchFinding).mockResolvedValue(ok(detail));
 
-    await renderPage({ finding: "a".repeat(64) });
+    await renderFinding();
 
     expect(screen.getByText(/Before you change anything/)).toBeInTheDocument();
     expect(screen.getByText(/service account may be relying on it/)).toBeInTheDocument();
   });
 
-  it("leaves the list readable when the drawer cannot be fetched", async () => {
+  it("keeps the finding key and the rule version under Technical details", () => {
+    render(<FindingDetail detail={detail} clock={CLOCK} />);
+
+    const technical = screen.getByText("Technical details").closest("details");
+    expect(technical?.textContent).toContain("everyone_has_access@1");
+    expect(technical?.textContent).toContain("a".repeat(64));
+  });
+
+  it("says so, with no second back link under the banner (the breadcrumb row has it), when the finding cannot be read", async () => {
     vi.mocked(adg.fetchFinding).mockResolvedValue({
       ok: false,
-      failure: {
-        kind: "not_found",
-        status: 404,
-        message: "That finding is not there.",
-        detail: "No finding.",
-      },
+      failure: { kind: "not_found", status: 404, message: "That finding is not there.", detail: "No finding." },
     });
 
-    await renderPage({ finding: "a".repeat(64) });
+    await renderFinding();
 
-    expect(screen.getByText(/could not be read/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole("row", { name: /Everyone can reach this resource/ }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Not found: this finding");
+    expect(screen.queryByRole("link", { name: /Back to/ })).toBeNull();
   });
 });
 

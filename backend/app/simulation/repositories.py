@@ -45,6 +45,7 @@ from app.repositories.membership import (
 )
 from app.repositories.resources import (
     MAX_ACL_FETCH,
+    CandidateScope,
     NtfsAceRecord,
     NtfsAclRecomputation,
     NtfsBoundaryVerification,
@@ -321,6 +322,7 @@ class OverlayResourceRepository(ResourceRepository):
         *,
         limit: int = 100,
         after: str | None = None,
+        scope: CandidateScope | None = None,
     ) -> Page[str]:
         """Candidate paths, with the ones a simulated ACE newly names merged in.
 
@@ -333,6 +335,8 @@ class OverlayResourceRepository(ResourceRepository):
         the engine returns every candidate with its verdict, including the ones that now grant
         nothing — which is precisely the row an operator needs to see.
         """
+        if scope is not None:
+            _refuse("a narrowed candidate set")
         page = await self._baseline.resources_named_by(principal_keys, limit=limit, after=after)
         named = set(principal_keys)
         extra = [
@@ -348,7 +352,10 @@ class OverlayResourceRepository(ResourceRepository):
         *,
         limit: int = 100,
         after: str | None = None,
+        scope: CandidateScope | None = None,
     ) -> Page[str]:
+        if scope is not None:
+            _refuse("a narrowed candidate set")
         page = await self._baseline.shares_named_by(principal_keys, limit=limit, after=after)
         named = set(principal_keys)
         extra = [
@@ -380,7 +387,7 @@ class OverlayResourceRepository(ResourceRepository):
     async def get_server(self, server_key: str) -> ServerRecord | None:
         _refuse("get_server")
 
-    async def count_servers(self) -> int:
+    async def count_servers(self, search: str | None = None) -> int:
         _refuse("count_servers")
 
     async def servers_by_keys(self, keys: Sequence[str]) -> dict[str, ServerRecord]:
@@ -389,8 +396,29 @@ class OverlayResourceRepository(ResourceRepository):
     async def list_shares(self, *args: Any, **kwargs: Any) -> Any:
         _refuse("list_shares")
 
-    async def count_shares(self, server_key: str) -> int:
+    async def count_shares(self, server_key: str, search: str | None = None) -> int:
         _refuse("count_shares")
+
+    # The current-state inventories behind /directories and /shares: stored rows only.
+    async def list_directories(self, *args: Any, **kwargs: Any) -> Any:
+        _refuse("list_directories")
+
+    async def count_directories(self, *args: Any, **kwargs: Any) -> int:
+        _refuse("count_directories")
+
+    async def list_all_shares(self, *args: Any, **kwargs: Any) -> Any:
+        _refuse("list_all_shares")
+
+    async def count_all_shares(self, *args: Any, **kwargs: Any) -> int:
+        _refuse("count_all_shares")
+
+    async def named_by_page(self, *args: Any, **kwargs: Any) -> Any:
+        # The sorted effective-access lists read the stored candidates only; a proposal's
+        # extra candidates are merged by ``resources_named_by`` / ``shares_named_by`` above.
+        _refuse("named_by_page")
+
+    async def count_named_by(self, *args: Any, **kwargs: Any) -> int:
+        _refuse("count_named_by")
 
     async def has_aces(self, share_key: str) -> bool:
         _refuse("has_aces")

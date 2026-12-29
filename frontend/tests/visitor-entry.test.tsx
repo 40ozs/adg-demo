@@ -7,12 +7,10 @@
  */
 
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import type { JSX } from "react";
-import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import LoginPage from "@/app/login/page";
 import { AppShell } from "@/components/AppShell";
+import { DemoLanding } from "@/components/DemoLanding";
 import { SimulationEditor } from "@/components/SimulationEditor";
 import { SimulationRerun } from "@/components/SimulationDetail";
 import { StartOverButton } from "@/components/StartOverButton";
@@ -31,7 +29,11 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh }), usePat
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
 }));
-vi.mock("@/lib/api/adg", () => ({ fetchAuthConfig: vi.fn(), fetchRuntime: vi.fn() }));
+vi.mock("@/lib/api/adg", () => ({
+  fetchAuthConfig: vi.fn(),
+  fetchRuntime: vi.fn(),
+  fetchDemoInfo: vi.fn(() => Promise.resolve({ ok: false, failure: { kind: "unreachable", status: null, message: "" } })),
+}));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
 
 const fetchSpy = vi.fn(() => Promise.resolve(Response.json({ principal: {} })));
@@ -62,17 +64,16 @@ const development = (over: Partial<AuthConfig> = {}): AuthConfig => ({
   ...over,
 });
 
-async function loginPage(config: AuthConfig): Promise<JSX.Element> {
-  vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: config });
-  return LoginPage({ searchParams: Promise.resolve({}) });
-}
+describe("the header on a public demo release", () => {
+  async function shellOnRelease(over: Partial<AuthConfig>): Promise<void> {
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session" } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: development(over) });
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: false, failure: { kind: "unavailable" } } as never);
+    render(await AppShell({ children: <p>page</p> }));
+  }
 
-describe("the login page on a public demo release", () => {
   it("offers Explore the demo first, and it posts the visitor account", async () => {
-    render(await loginPage(development({ visitor_account: "viewer" })));
-
-    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(headings.slice(0, 2)).toEqual(["Explore the demo", "Or view as a demo persona"]);
+    render(<DemoLanding account="viewer" others />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Explore the demo" })));
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -85,21 +86,31 @@ describe("the login page on a public demo release", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it("lists the other accounts as optional personas", async () => {
-    render(await loginPage(development({ visitor_account: "viewer" })));
+  it("lists the other accounts in the persona list, saying what they really are", async () => {
+    await shellOnRelease({ visitor_account: "viewer" });
 
-    expect(screen.getByRole("button", { name: "Sign in as planner" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sign in as viewer" })).toBeNull();
-    expect(screen.getByText(/Personas are presentation only/)).toBeInTheDocument();
+    const options = within(screen.getByLabelText("Demo persona")).getAllByRole("option").map((option) => option.textContent);
+    expect(options).toContain("Development Remediation Planner (Remediation planner)");
+    expect(options.join("|")).not.toContain("Development Viewer");
+    expect(document.body.textContent).not.toMatch(/ADG_ENVIRONMENT|ADG_DEV_AUTH_USERS/);
   });
 
-  it("is today's page when there is no visitor account", async () => {
-    const today = renderToString(await loginPage(development()));
-    const withNull = renderToString(await loginPage(development({ visitor_account: null })));
+  it("LT-1: on a viewer-only release the header has no persona list at all", async () => {
+    await shellOnRelease({ visitor_account: "viewer", development_accounts: ["viewer"] });
 
-    expect(withNull).toBe(today);
-    expect(today).not.toContain("Explore the demo");
-    expect(today).toContain("Development authentication");
+    expect(screen.queryByLabelText("Demo persona")).toBeNull();
+    expect(screen.getByText("Not signed in")).toBeInTheDocument();
+  });
+
+  it("lists every account when there is no visitor account, and says nothing of a demo", async () => {
+    await shellOnRelease({ visitor_account: null });
+
+    expect(within(screen.getByLabelText("Demo persona")).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Choose a demo persona",
+      "Development Viewer (Viewer)",
+      "Development Remediation Planner (Remediation planner)",
+    ]);
+    expect(document.body.textContent).not.toContain("Explore the demo");
   });
 });
 
@@ -221,5 +232,29 @@ describe("simulation write controls on a release", () => {
 
     expect(within(card).getByRole("button", { name: "Save this proposal" })).toBeDisabled();
     expect(within(card).getByText(REASON)).toBeInTheDocument();
+  });
+});
+
+describe("the landing page of a public demo", () => {
+  it("offers one action, Explore the demo, and states what the demo is", async () => {
+    const { default: Overview } = await import("@/app/page");
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "none", detail: null } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: development({ visitor_account: "viewer" }) });
+    render(await Overview({ searchParams: Promise.resolve({}) }));
+
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Explore the demo" })).toBeInTheDocument();
+    expect(screen.getByText(/read-only tour of a fictional organization/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/presentation|ADG_|persona/i);
+  });
+
+  it("is the plain sign-in notice when there is no visitor account", async () => {
+    const { default: Overview } = await import("@/app/page");
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "none", detail: null } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: development() });
+    render(await Overview({ searchParams: Promise.resolve({}) }));
+
+    expect(screen.getByRole("heading", { name: "Sign in to view the overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Explore the demo" })).toBeNull();
   });
 });

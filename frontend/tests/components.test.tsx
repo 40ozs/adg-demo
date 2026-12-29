@@ -14,6 +14,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { CoverageCaveat, DevelopmentAuthBanner, StateMessage } from "@/components/Banners";
 import { GlobalSearch } from "@/components/GlobalSearch";
+import { CrumbLeaf } from "@/components/Breadcrumbs";
+import { MenuToggle, NavMenuProvider } from "@/components/NavMenu";
 import { PrimaryNav } from "@/components/PrimaryNav";
 import type { AuthConfig } from "@/lib/contracts";
 import type { ViewState } from "@/lib/state";
@@ -66,14 +68,29 @@ describe("the primary navigation", () => {
     expect(screen.getByRole("link", { name: /Overview/ })).not.toHaveAttribute("aria-current");
   });
 
+  it("marks Users (or Groups) current on an identity page that names its list, Identities when it does not", () => {
+    pathname = "/identities/principal/S-1-5-21-1103";
+    const { unmount } = render(<PrimaryNav capabilities={VIEWER} />);
+    expect(screen.getByRole("link", { name: "Identities" })).toHaveAttribute("aria-current", "page");
+    unmount();
+
+    render(
+      <>
+        <CrumbLeaf label="Nina Coleman" within={{ label: "Users", href: "/identities/users" }} />
+        <PrimaryNav capabilities={VIEWER} />
+      </>,
+    );
+    expect(screen.getByRole("link", { name: "Users" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Identities" })).not.toHaveAttribute("aria-current");
+  });
+
   it("offers every link to the keyboard, in order", async () => {
     pathname = "/";
     render(<PrimaryNav capabilities={VIEWER} />);
     const user = userEvent.setup();
 
     // The group names are text, not stops: Tab goes link to link, across group boundaries.
-    await user.tab(); // the Menu button (hidden by CSS at >=1024px) leads the nav
-    for (const name of ["Overview", "Findings", "Access", "Changes", "Identities", "Resources", "Collectors"]) {
+    for (const name of ["Overview", "Findings", "Access", "Changes", "Identities", "Users", "Groups", "Resources", "Directories", "Shares", "Collectors"]) {
       await user.tab();
       expect(screen.getByRole("link", { name })).toHaveFocus();
     }
@@ -81,7 +98,14 @@ describe("the primary navigation", () => {
 
   it("collapses behind a Menu button: closed by default, aria-controls the list, closes on navigation", async () => {
     pathname = "/";
-    const { rerender } = render(<PrimaryNav capabilities={VIEWER} />);
+    // The Menu button lives in the header (components/NavMenu.tsx) and the list in the sidebar; they share one open state.
+    const tree = () => (
+      <NavMenuProvider>
+        <MenuToggle />
+        <PrimaryNav capabilities={VIEWER} />
+      </NavMenuProvider>
+    );
+    const { rerender } = render(tree());
     const user = userEvent.setup();
     const button = screen.getByRole("button", { name: /^Menu/ });
     const nav = screen.getByRole("navigation", { name: "Primary" });
@@ -95,8 +119,25 @@ describe("the primary navigation", () => {
     expect(nav).toHaveAttribute("data-open", "true");
 
     pathname = "/risks";
-    rerender(<PrimaryNav capabilities={VIEWER} />);
+    rerender(tree());
     expect(screen.getByRole("button", { name: /^Menu/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("R2: choosing a page in the Menu closes it at once, before the next page has loaded", async () => {
+    pathname = "/";
+    render(
+      <NavMenuProvider>
+        <MenuToggle />
+        <PrimaryNav capabilities={VIEWER} />
+      </NavMenuProvider>,
+    );
+    const user = userEvent.setup();
+    const button = screen.getByRole("button", { name: /^Menu/ });
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    // The address has not moved (the page is loading); the link click alone closes the panel.
+    await user.click(within(screen.getByRole("navigation", { name: "Primary" })).getByRole("link", { name: "Findings" }));
+    expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
   it("names each group for assistive technology, as a list of its links", () => {
@@ -108,7 +149,10 @@ describe("the primary navigation", () => {
       within(investigate)
         .getAllByRole("link")
         .map((link) => link.textContent),
-    ).toEqual(["Overview", "Findings", "Access", "Changes"]);
+    ).toEqual(["Findings", "Access", "Changes"]);
+    // Overview sits above the groups, in no group.
+    expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();
+    expect(within(investigate).queryByRole("link", { name: "Overview" })).toBeNull();
     expect(screen.getByRole("list", { name: "Directory" })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "System" })).toBeInTheDocument();
     // A viewer can open nothing under Act, so the group is not offered at all.
@@ -325,7 +369,9 @@ describe("state messages", () => {
     };
     render(<StateMessage state={state} />);
 
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+    // No second sign-in button: the persona control in the header is the one way in.
+    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+    expect(screen.getByText("Sign in from the header.")).toBeInTheDocument();
   });
 
   it("renders nothing at all when there is data to show", () => {

@@ -1,11 +1,12 @@
 import type { JSX } from "react";
 import Link from "next/link";
 
-import { fetchCampaigns, fetchReviewerQueue } from "@/lib/api/adg";
+import { fetchReviewerQueue } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import { classify } from "@/lib/state";
 import { StateMessage } from "@/components/Banners";
-import { CampaignTable, ReviewerQueue } from "@/components/Governance";
+import { ReviewerQueue } from "@/components/Governance";
+import { CampaignsList } from "@/components/lists/GovernanceLists";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 
 /**
@@ -26,22 +27,14 @@ export default async function GovernancePage(): Promise<JSX.Element> {
     return <SignedOutNotice viewer={viewer} />;
   }
   const token = viewer.session.accessToken;
-  const [queue, campaigns] = await Promise.all([
-    fetchReviewerQueue(token),
-    fetchCampaigns(token, { limit: 50 }),
-  ]);
+  const queue = await fetchReviewerQueue(token);
 
   const queueState = classify(queue, {
     isEmpty: (data) => data.entries.length === 0,
     subject: "review work assigned to you",
   });
-  const campaignState = classify(campaigns, {
-    isEmpty: (data) => data.items.length === 0,
-    subject: "review campaigns",
-  });
-
   return (
-    <div className="shell-body">
+    <div className="page-body">
       <h1>Access reviews</h1>
       <p className="muted">
         Review access decisions that require human confirmation. A campaign is frozen against
@@ -50,7 +43,7 @@ export default async function GovernancePage(): Promise<JSX.Element> {
         observation: a revoke decision produces a proposal, and ADG performs none of them.
       </p>
 
-      <section aria-labelledby="queue">
+      <section className="card" aria-labelledby="queue">
         <h2 id="queue">Your queue</h2>
         {queueState.kind === "ready" ? (
           <>
@@ -78,19 +71,13 @@ export default async function GovernancePage(): Promise<JSX.Element> {
         )}
       </section>
 
-      <section aria-labelledby="campaigns">
+      <section className="card" aria-labelledby="campaigns">
         <h2 id="campaigns">Campaigns</h2>
-        {campaignState.kind === "ready" ? (
-          <CampaignTable campaigns={campaignState.data.items} />
-        ) : campaignState.kind === "empty" ? (
-          <p className="muted">
-            No campaign has been created. A campaign is created and scoped by somebody
-            holding <code>governance:manage</code>, then frozen against a past instant before
-            anybody can answer it.
-          </p>
-        ) : (
-          <StateMessage state={campaignState} />
-        )}
+        <p className="muted">
+          Newest first. A campaign is created and scoped by somebody holding <code>governance:manage</code>, then frozen
+          against a past instant before anybody can answer it.
+        </p>
+        <CampaignsList />
       </section>
 
       <p className="muted">

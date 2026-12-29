@@ -22,7 +22,7 @@ from app.domain.paths import UncPath, parse_unc_path
 
 __all__ = ["MAX_SEARCH_TERM", "MIN_SEARCH_TERM", "QueryShape", "SearchQuery", "interpret_query"]
 
-#: Two characters is the shortest prefix worth a LIKE across the estate. One character
+#: Two characters is the shortest term worth a LIKE across the estate. One character
 #: matches most of it, which is not a search result, it is a table scan with a spinner.
 MIN_SEARCH_TERM = 2
 MAX_SEARCH_TERM = 512
@@ -50,6 +50,35 @@ class SearchQuery:
     share: str | None = None
 
     @property
+    def directory_prefix(self) -> str | None:
+        r"""Where a directory match starts, or ``None`` when this term cannot name a directory.
+
+        A server reads as ``\\server\`` (everything it publishes) and a path as itself. A bare
+        name cannot prefix-match a path, which always starts with two backslashes. The one rule
+        behind the ``directories`` category of ``/search`` and the ``q`` of ``/directories``.
+        """
+        if self.shape is QueryShape.SERVER and self.server is not None:
+            return f"\\\\{self.server}\\"
+        if self.unc_path is not None:
+            return self.unc_path.value
+        return None
+
+    @property
+    def share_match(self) -> tuple[str | None, str | None, bool] | None:
+        """``(name term, server, anywhere)`` for a shares lookup, or ``None`` when this term names
+        no share (a SID). A bare server means every share on it; a plain name is a substring of
+        the share name; a path or ``\\\\server\\share`` reads its share part from the start.
+        The one rule behind the ``shares`` category of ``/search`` and the ``q`` of ``/shares``.
+        """
+        if self.shape is QueryShape.NAME:
+            return (self.text, None, True)
+        if self.shape is QueryShape.SERVER and self.server is not None:
+            return (None, self.server, False)
+        if self.share is not None:
+            return (self.share, self.server, False)
+        return None
+
+    @property
     def explanation(self) -> str:
         """One sentence naming the interpretation, shown next to the results."""
         if self.shape is QueryShape.SID:
@@ -60,7 +89,7 @@ class SearchQuery:
             return f"Read as a server name ({self.server})."
         if self.shape is QueryShape.SHARE:
             return f"Read as a share name ({self.share})."
-        return "Read as a name. Matching is by prefix, case-insensitive."
+        return "Read as a name. Matching is a case-insensitive substring."
 
 
 class SearchTermError(ValueError):

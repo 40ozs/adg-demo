@@ -79,6 +79,7 @@ __all__ = [
     "DEFAULT_SIGNIFICANCE",
     "MAX_COMPARISON_WINDOW_MS",
     "MAX_UNSCOPED_WINDOW",
+    "SCAN_BUDGET",
     "ChangeComparison",
     "ChangeFeed",
     "ChangeFilter",
@@ -88,6 +89,7 @@ __all__ = [
     "ComparisonPhase",
     "NarrowerScope",
     "ObjectChanges",
+    "WindowTooLarge",
 ]
 
 MAX_UNSCOPED_WINDOW: Final = dt.timedelta(days=400)
@@ -219,6 +221,9 @@ class ChangeFilter:
     significance: frozenset[ChangeSignificance] = DEFAULT_SIGNIFICANCE
     min_severity: ChangeSeverity = ChangeSeverity.INFO
     limit: int = 100
+    query: str | None = None
+    """A case-insensitive substring of the object key, its container and related keys, the
+    rule ids and the reasons. Applied here, after classification, like every other filter."""
 
     def __post_init__(self) -> None:
         for name in ("window_from", "window_to"):
@@ -262,7 +267,29 @@ class ChangeFilter:
             change.action in self.actions
             and change.significance in self.significance
             and at_least(change.severity, self.min_severity)
+            and (self.query is None or _mentions(change, self.query.casefold()))
         )
+
+
+def _mentions(change: ObjectChange, term: str) -> bool:
+    """Whether ``term`` (already case-folded) appears in the fields a ``q`` search covers."""
+    subject = change.subject
+    haystack = (
+        change.key,
+        subject.container_key,
+        subject.related_key,
+        *change.rule_ids,
+        *change.reasons,
+    )
+    return any(text is not None and term in text.casefold() for text in haystack)
+
+
+class WindowTooLarge(Exception):
+    """The window holds more versions than one request may classify to order completely."""
+
+    def __init__(self, scan_budget: int) -> None:
+        super().__init__(f"The window holds more than {scan_budget} versions.")
+        self.scan_budget = scan_budget
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,10 +394,50 @@ class ChangeService:
 
     # ----------------------------------------------------------------------- feed
 
+    async def window(self, filters: ChangeFilter) -> tuple[ObjectChange, ...]:
+        """Every change matching ``filters``, classified, for a sort by something other than time.
+
+        Ordering by a classified value needs every candidate classified first, so the whole
+        window is read, within :data:`SCAN_BUDGET` versions. A larger window raises
+        :class:`WindowTooLarge` instead of returning an order of some of it.
+        """
+        _, more = await self._repository.count_between(
+            filters.window_from,
+            filters.window_to,
+            kinds=filters.kinds,
+            scope=filters.scope,
+            ceiling=SCAN_BUDGET,
+        )
+        if more:
+            raise WindowTooLarge(SCAN_BUDGET)
+        admitted: list[ObjectChange] = []
+        cursor: VersionCursor | None = None
+        while True:
+            page = await self._repository.opened_between(
+                filters.window_from,
+                filters.window_to,
+                kinds=filters.kinds,
+                scope=filters.scope,
+                cursor=cursor,
+                limit=500,
+            )
+            admitted.extend(
+                change
+                for change in await self._classify_all(page.versions)
+                if filters.admits(change)
+            )
+            cursor = page.next_cursor
+            if not page.has_more:
+                return tuple(admitted)
+
     async def feed(
-        self, filters: ChangeFilter, *, cursor: VersionCursor | None = None
+        self,
+        filters: ChangeFilter,
+        *,
+        cursor: VersionCursor | None = None,
+        ascending: bool = False,
     ) -> ChangeFeed:
-        """One page of changes matching ``filters``, newest first."""
+        """One page of changes matching ``filters``, newest first (oldest first if ascending)."""
         state = _Scan(cursor=cursor)
         batch_size = max(filters.limit, 50)
         while len(state.collected) < filters.limit:
@@ -381,6 +448,7 @@ class ChangeService:
                 scope=filters.scope,
                 cursor=state.cursor,
                 limit=batch_size,
+                ascending=ascending,
             )
             if not page.versions:
                 state.has_more = False

@@ -1,7 +1,6 @@
 import type { JSX } from "react";
 
-import { aceNotes, aceOrigin, formatMask } from "@/lib/acl";
-import type { NtfsAceView, ShareAceView } from "@/lib/contracts";
+import type { ShareAceView } from "@/lib/contracts";
 import { ambiguousLabels, principalLabel } from "@/lib/identity";
 import { PrincipalName } from "@/components/Identity";
 import { SimulateAction } from "@/components/SimulateLink";
@@ -25,8 +24,11 @@ const ORDER_CAPTION = "Sorting orders the rows on this page. # is the order Wind
 export function ShareAceTable({
   entries,
   shareKey,
+  id = "share-acl",
 }: {
   entries: readonly ShareAceView[];
+  /** The table's identity (its sort in the address, its saved columns); a page with several gives each its own. */
+  id?: string;
   /**
    * The share these entries belong to. Given, each row offers a `Simulate` action that opens
    * the proposal editor with a removal of that entry already written; omitted, the column is
@@ -38,6 +40,7 @@ export function ShareAceTable({
   const ambiguous = ambiguousLabels(entries.map((entry) => entry.trustee));
   return (
     <SortableTable
+      id={id}
       className="acl-table"
       caption={ORDER_CAPTION}
       rowHeader={2}
@@ -82,97 +85,6 @@ export function ShareAceTable({
             : []),
         ],
       }))}
-    />
-  );
-}
-
-/**
- * An NTFS DACL, entry by entry.
- *
- * Three columns exist because of specific ways this table gets misread:
- *
- * - **Source** (explicit / inherited) is where to make a change. A fix applied to an
- *   inherited entry on the wrong directory changes nothing.
- * - **Applies here** is false for an INHERIT_ONLY entry, which is on the list, names a
- *   trustee, carries a mask, and grants nothing on this directory.
- * - **Mask** is authoritative and the named rights are a rendering of it, so both are
- *   shown. `unrecognized_bits` is surfaced rather than dropped: a bit ADG cannot name is
- *   still a bit Windows will honour.
- */
-export function NtfsAceTable({
-  entries,
-  resourceKey,
-}: {
-  entries: readonly NtfsAceView[];
-  /** The directory these entries belong to; see the note on {@link ShareAceTable}. */
-  resourceKey?: string;
-}): JSX.Element {
-  const ambiguous = ambiguousLabels(entries.map((entry) => entry.trustee));
-  return (
-    <SortableTable
-      className="acl-table"
-      caption={ORDER_CAPTION}
-      rowHeader={2}
-      columns={[
-        { label: "#", type: "number" },
-        { label: "Type" },
-        { label: "Trustee" },
-        { label: "Rights" },
-        { label: "Mask" },
-        { label: "Source" },
-        { label: "Applies here" },
-        ...(resourceKey ? [{ label: "What if", sortable: false }] : []),
-      ]}
-      rows={entries.map((entry) => {
-        const notes = aceNotes(entry);
-        return {
-          key: entry.ace_key,
-          className: entry.ace_type === "deny" ? "ace-deny" : undefined,
-          sort: [
-            entry.order_index,
-            entry.ace_type,
-            principalLabel(entry.trustee),
-            entry.rights.join(", ") || null,
-            entry.access_mask,
-            aceOrigin(entry),
-            entry.applies_to_this_object,
-          ],
-          cells: [
-            entry.order_index === null ? <span className="muted">unordered</span> : entry.order_index,
-            <TypeBadge key="type" type={entry.ace_type} />,
-            <PrincipalName key="trustee" principal={entry.trustee} ambiguous={ambiguous} />,
-            <>
-              {entry.rights.length === 0 ? (
-                <span className="muted">no named right in this mask</span>
-              ) : (
-                entry.rights.join(", ")
-              )}
-              {notes.length > 0 && <div className="ace-notes">{notes.join(" · ")}</div>}
-            </>,
-            <code key="mask">{formatMask(entry.access_mask)}</code>,
-            <span key="source"
-              className={
-                aceOrigin(entry) === "inherited" ? "badge badge-inherited" : "badge badge-explicit"
-              }
-            >
-              {aceOrigin(entry)}
-            </span>,
-            entry.applies_to_this_object ? (
-              "yes"
-            ) : (
-              <span className="status-warn">no — inherit-only</span>
-            ),
-            ...(resourceKey
-              ? [
-                  <SimulateAction key="simulate"
-                    seed={{ kind: "remove_ntfs_ace", resource_key: resourceKey, ace_key: entry.ace_key }}
-                    title="Measure what removing this entry would do. Nothing is applied."
-                  />,
-                ]
-              : []),
-          ],
-        };
-      })}
     />
   );
 }

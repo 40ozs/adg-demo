@@ -29,6 +29,8 @@ export async function currentSession(): Promise<Session | null> {
 
 export type Viewer =
   | { status: "signed-in"; session: Session; principal: Principal }
+  /** No session, and the API itself says the caller may read the demo anonymously (D-ADG-10B). */
+  | { status: "anonymous"; principal: Principal }
   | { status: "signed-out"; reason: "no-session" | "expired" | "rejected"; detail?: string }
   | { status: "unavailable"; failure: ApiFailure };
 
@@ -45,6 +47,14 @@ export type Viewer =
 export const currentViewer = cache(async function currentViewer(): Promise<Viewer> {
   const state = await currentSessionState();
   if (state.status === "absent") {
+    // Ask the API who a caller with no credential is. Only the API can say "anonymous": it does
+    // so on the opted-in demo release and answers 401 everywhere else, and any failure here is
+    // exactly the signed-out screen this branch always returned. No token and no cookie are
+    // created or stored for an anonymous visitor.
+    const anonymous = await fetchPrincipal(null);
+    if (anonymous.ok && anonymous.data.source === "anonymous") {
+      return { status: "anonymous", principal: anonymous.data };
+    }
     return { status: "signed-out", reason: "no-session" };
   }
   if (state.status === "expired") {

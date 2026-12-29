@@ -31,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.domain import Sid, parse_share_identifier
+from app.listing import ListRequest
 from app.repositories import (
     MembershipRepository,
     NtfsAceRecord,
@@ -109,6 +110,11 @@ class ShareAcl:
     has_more: bool
     total: int
 
+    @property
+    def next_key(self) -> str | None:
+        """The record key a continuation cursor anchors on: the last entry, when more follow."""
+        return self.entries[-1].ace.ace_key if self.has_more and self.entries else None
+
 
 @dataclass(frozen=True, slots=True)
 class ResourceDetail:
@@ -146,6 +152,11 @@ class NtfsAcl:
     total: int
     recomputation: NtfsAclRecomputation | None = None
 
+    @property
+    def next_key(self) -> str | None:
+        """The record key a continuation cursor anchors on: the last entry, when more follow."""
+        return self.entries[-1].ace.ace_key if self.has_more and self.entries else None
+
 
 @dataclass(frozen=True, slots=True)
 class TrusteeShares:
@@ -181,9 +192,11 @@ class ResourceService:
             root_resource=await self._resources.get_share_root_resource(share.share_key),
         )
 
-    async def share_acl(self, share_key: str, *, limit: int, offset: int) -> ShareAcl:
+    async def share_acl(
+        self, share_key: str, *, limit: int, request: ListRequest | None = None
+    ) -> ShareAcl:
         """One share's ACL, whether or not the share itself has been observed."""
-        entries, has_more = await self._resources.share_acl(share_key, limit=limit, offset=offset)
+        entries, has_more = await self._resources.share_acl(share_key, limit=limit, request=request)
         principals = await self._membership.principals_by_keys(
             [entry.trustee_key for entry in entries]
         )
@@ -227,7 +240,7 @@ class ResourceService:
         resource_key: str,
         *,
         limit: int,
-        offset: int,
+        request: ListRequest | None = None,
         resource: NtfsResourceRecord | None = None,
     ) -> NtfsAcl:
         """One directory's NTFS ACL, whether or not the directory itself has been observed.
@@ -238,7 +251,7 @@ class ResourceService:
         twice in one request.
         """
         key = resource_key.casefold()
-        entries, has_more = await self._resources.ntfs_acl(key, limit=limit, offset=offset)
+        entries, has_more = await self._resources.ntfs_acl(key, limit=limit, request=request)
         principals = await self._membership.principals_by_keys(
             [entry.trustee_key for entry in entries]
         )
@@ -261,7 +274,9 @@ class ResourceService:
             ),
         )
 
-    async def share_root_acl(self, share_key: str, *, limit: int, offset: int) -> NtfsAcl:
+    async def share_root_acl(
+        self, share_key: str, *, limit: int, request: ListRequest | None = None
+    ) -> NtfsAcl:
         r"""The NTFS ACL of the directory a share publishes — ``\\server\share`` itself.
 
         Its own answer, never folded into :meth:`share_acl`. A caller asking what a share
@@ -278,7 +293,7 @@ class ResourceService:
             if root is not None
             else parse_share_identifier(share_key).unc_path.comparison_key
         )
-        return await self.ntfs_acl(key, limit=limit, offset=offset, resource=root)
+        return await self.ntfs_acl(key, limit=limit, request=request, resource=root)
 
     async def shares_for_trustee(
         self,
@@ -286,11 +301,16 @@ class ResourceService:
         trustee_key: str | None = None,
         trustee_sid: Sid | None = None,
         limit: int,
-        after: str | None,
+        request: ListRequest | None = None,
+        ace_request: ListRequest | None = None,
     ) -> TrusteeShares:
         """Every share whose ACL names a trustee, with the matching entries."""
         page = await self._resources.shares_referencing(
-            trustee_key=trustee_key, trustee_sid=trustee_sid, limit=limit, after=after
+            trustee_key=trustee_key,
+            trustee_sid=trustee_sid,
+            limit=limit,
+            request=request,
+            ace_request=ace_request,
         )
         keys = {ace.trustee_key for item in page.items for ace in item.aces}
         return TrusteeShares(

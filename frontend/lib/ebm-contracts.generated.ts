@@ -559,7 +559,7 @@ export type EbmPaginationMeta = {
 /**
  * ebm.persona/1 - one item of GET /api/v1/demo/personas
  *
- * A fictional demo persona. Presentation state only: holding or naming a persona grants nothing; the server authorizes every request from its own session and role bindings.
+ * A label for a demo account. Listing or naming it grants nothing. In ADG the label is not a separate identity: with sign_in passwordless_demo, signing in creates a real session for that account with the roles listed, and the server authorizes every request from that session and those roles.
  */
 export type EbmPersona = {
   /**
@@ -572,6 +572,9 @@ export type EbmPersona = {
    * The app's own persona id, verbatim (ADG username, OGWA subject, CSW persona_id, AO user_id).
    */
   id: string;
+  /**
+   * Always true in the shared contract: the list entry is a label, and naming it grants nothing. It does not mean the account is a mock; with passwordless_demo the account itself is a real session with the listed roles.
+   */
   presentation_only: true;
   /**
    * App role names, verbatim. Not normalized across apps.

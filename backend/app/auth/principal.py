@@ -27,7 +27,7 @@ __all__ = [
     "principal_from_claims",
 ]
 
-AuthSource = Literal["oidc", "development", "collector_key"]
+AuthSource = Literal["oidc", "development", "collector_key", "anonymous"]
 
 
 @dataclass(frozen=True, slots=True)

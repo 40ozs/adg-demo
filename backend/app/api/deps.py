@@ -130,6 +130,17 @@ def traversal_limits(
 TraversalBounds = Annotated[TraversalLimits, Depends(traversal_limits)]
 
 
+def bounds_filters(limits: TraversalLimits) -> dict[str, int]:
+    """The clamped traversal ceilings: they change the result set, so they are in a cursor's
+    digest and a cursor cannot cross a change of them."""
+    return {
+        "max_depth": limits.max_depth,
+        "max_nodes": limits.max_nodes,
+        "max_edges": limits.max_edges,
+        "max_paths": limits.max_paths,
+    }
+
+
 def membership_repository(session: Session, limits: TraversalBounds) -> MembershipRepository:
     """A repository whose row ceiling matches the traversal's own edge budget.
 

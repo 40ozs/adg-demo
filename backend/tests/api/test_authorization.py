@@ -231,6 +231,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("GET", "/api/v1/groups/{identifier}/effective-members"): Capability.IDENTITIES_READ.value,
     # Resources, and the raw ACLs that belong to them.
     ("GET", "/api/v1/servers"): Capability.RESOURCES_READ.value,
+    ("GET", "/api/v1/directories"): Capability.RESOURCES_READ.value,
+    ("GET", "/api/v1/shares"): Capability.RESOURCES_READ.value,
     ("GET", "/api/v1/servers/{server}"): Capability.RESOURCES_READ.value,
     ("GET", "/api/v1/servers/{server}/shares"): Capability.RESOURCES_READ.value,
     ("GET", "/api/v1/shares/{share}"): Capability.RESOURCES_READ.value,

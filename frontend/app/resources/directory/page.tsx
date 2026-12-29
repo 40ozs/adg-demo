@@ -2,36 +2,26 @@ import type { JSX } from "react";
 import Link from "next/link";
 
 import {
-  aclHashNotes,
   boundaryNotes,
   daclNotes,
   inheritanceNotes,
   storedEntryNotes,
 } from "@/lib/acl";
-import {
-  fetchCollectionStatus,
-  fetchResource,
-  fetchResourceAcl,
-  fetchResourcePrincipals,
-} from "@/lib/api/adg";
+import { fetchCollectionStatus, fetchResource } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import { directoryLabel } from "@/lib/recent";
 import { recentOwner } from "@/lib/recent-owner";
-import type { CollectionStatus, NtfsResourceDetailView } from "@/lib/contracts";
-import { cursorFor, decodeTrail, hrefWith, pageNavigation, type Trail } from "@/lib/paging";
+import type { NtfsResourceDetailView } from "@/lib/contracts";
+import { hrefWith } from "@/lib/paging";
 import { directoryHref, resourceBreadcrumb, shareHref } from "@/lib/resources";
 import { classify, coverageCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
-import {
-  EnumerationNotice,
-  FindingsNotice,
-  PrincipalAccessTable,
-} from "@/components/EffectiveAccess";
 import { FactList, Maybe, NoteList, NotReported, Provenance } from "@/components/Facts";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { EffectiveLayer, FactSection, RawLayer } from "@/components/Layer";
-import { PagePosition, Pager } from "@/components/Pager";
-import { NtfsAceTable } from "@/components/RawAcl";
+import { ResourcePrincipalsList } from "@/components/lists/AccessLists";
+import { NtfsAclList } from "@/components/lists/AclLists";
+import { segment } from "@/lib/api/browser";
 import { ForgetRecentView, RecordRecentView } from "@/components/RecentlyViewed";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { Breadcrumbs, Tabs, type TabDefinition } from "@/components/Tabs";
@@ -78,6 +68,13 @@ export default async function DirectoryPage({
         {detail.failure.kind === "not_found" && (
           <ForgetRecentView owner={recentOwner(viewer.principal.subject)} kind="directory" entityKey={key} />
         )}
+        <Breadcrumbs
+          crumbs={[
+            { label: "Overview", href: "/" },
+            { label: "Resources", href: "/resources", list: true },
+            { label: "Directory", href: null },
+          ]}
+        />
         <h1>Directory</h1>
         <p className="muted">
           <code>{key}</code>
@@ -86,7 +83,7 @@ export default async function DirectoryPage({
           state={classify(detail, {
             isEmpty: () => false,
             coverage: coverageData,
-            subject: "directory",
+            subject: "this directory",
           })}
         />
       </>
@@ -96,17 +93,24 @@ export default async function DirectoryPage({
   const resource = detail.data;
   const tabs = tabsFor(resource);
   const current = tabs.find((tab) => tab.id === single(params.tab))?.id ?? tabs[0].id;
-  const trail = decodeTrail(single(params.p));
 
   return (
-    <>
+    <div className="record">
       <RecordRecentView
         owner={recentOwner(viewer.principal.subject)}
         kind="directory"
         entityKey={resource.key}
         label={directoryLabel(resource.path)}
       />
-      <Breadcrumbs crumbs={resourceBreadcrumb(resource.path)} />
+      <Breadcrumbs
+        crumbs={[
+          { label: "Overview", href: "/" },
+          { label: "Resources", href: "/resources", list: true },
+          // The Directories list as it was left (its search, filters, sort and page), as a server's crumb is for a share.
+          { label: "Directories", href: "/resources/directories", list: true },
+          ...resourceBreadcrumb(resource.path),
+        ]}
+      />
 
       <h1>
         {resource.path} <span className="title-kind">{resource.resource_kind}</span>
@@ -120,13 +124,9 @@ export default async function DirectoryPage({
       <Inheritance resource={resource} />
 
       <Tabs label="Directory sections" tabs={tabs} current={current} />
-      <PagePosition
-        trail={trail}
-        firstPageHref={hrefWith(PATH, { key: resource.key, tab: current })}
-      />
 
-      {await panel({ resource, tab: current, token, trail, coverage: coverageData })}
-    </>
+      {await panel({ resource, tab: current })}
+    </div>
   );
 }
 
@@ -267,9 +267,6 @@ function Inheritance({ resource }: { resource: NtfsResourceDetailView }): JSX.El
 interface PanelOptions {
   resource: NtfsResourceDetailView;
   tab: string;
-  token: string;
-  trail: Trail;
-  coverage: CollectionStatus | null;
 }
 
 async function panel(options: PanelOptions): Promise<JSX.Element> {
@@ -277,79 +274,19 @@ async function panel(options: PanelOptions): Promise<JSX.Element> {
 }
 
 async function aclPanel(options: PanelOptions): Promise<JSX.Element> {
-  const { resource, token, trail, coverage } = options;
-  const result = await fetchResourceAcl(token, resource.key, { cursor: cursorFor(trail) });
-  const state = classify(result, {
-    isEmpty: (data) => data.entries.length === 0,
-    coverage,
-    subject: "entries on this DACL",
-  });
-
+  const { resource } = options;
   return (
     <RawLayer title="NTFS ACL" id="panel-acl" layer="NTFS">
-      <StateMessage state={state} />
-      {state.kind === "ready" && (
-        <>
-          <NoteList notes={aclHashNotes(state.data.acl_hash)} />
-          <NtfsAceTable entries={state.data.entries} resourceKey={resource.path} />
-          <p className="muted">
-            Entries are listed in the order the DACL stores them, across pages. ADG does not
-            offer an explicit-only filter here: filtering one page would describe the page
-            rather than the ACL, and the API pages this list server-side.
-          </p>
-          <Pager
-            navigation={pageNavigation({
-              basePath: PATH,
-              params: { key: resource.key, tab: "acl" },
-              trailParam: "p",
-              trail,
-              nextCursor: state.data.page.next_cursor,
-            })}
-            page={state.data.page}
-            subject="entries"
-          />
-        </>
-      )}
+      <NtfsAclList tableId="ntfs-acl" path={`/api/v1/resources/${segment(resource.key)}/acl`} resourceKey={resource.path} />
     </RawLayer>
   );
 }
 
 async function effectivePanel(options: PanelOptions): Promise<JSX.Element> {
-  const { resource, token, trail, coverage } = options;
-  const result = await fetchResourcePrincipals(token, resource.key, { cursor: cursorFor(trail) });
-  const state = classify(result, {
-    isEmpty: (data) => data.items.length === 0,
-    coverage,
-    subject: "identities with access",
-  });
-
+  const { resource } = options;
   return (
     <EffectiveLayer title="Who can reach this directory" id="panel-effective">
-      <StateMessage state={state} />
-      {state.kind === "ready" && (
-        <>
-          <p className="muted">
-            Access path: <code>{state.data.access_path}</code>.
-            {state.data.share
-              ? " The share ACL above this directory is part of the answer."
-              : " No share was involved in this evaluation."}
-          </p>
-          <EnumerationNotice enumeration={state.data.enumeration} />
-          <FindingsNotice findings={state.data.findings} />
-          <PrincipalAccessTable items={state.data.items} explainOn={resource.key} />
-          <Pager
-            navigation={pageNavigation({
-              basePath: PATH,
-              params: { key: resource.key, tab: "effective" },
-              trailParam: "p",
-              trail,
-              nextCursor: state.data.page.next_cursor,
-            })}
-            page={state.data.page}
-            subject="identities"
-          />
-        </>
-      )}
+      <ResourcePrincipalsList resourceKey={resource.key} explainOn={resource.key} />
     </EffectiveLayer>
   );
 }

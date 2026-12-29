@@ -1,3 +1,4 @@
+import { BeforeAfterDetail } from "@/components/BeforeAfterDetail";
 import type { Metadata } from "next";
 import type { JSX } from "react";
 import Link from "next/link";
@@ -118,41 +119,26 @@ export default async function ChangeImpactPage({
                 direction={state.data.access.direction}
                 conclusive={state.data.access.conclusive}
               />
-              <div className="table-scroll">
-                <table className="access-table">
-                  <caption>Before and after</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col" />
-                      <th scope="col">Before</th>
-                      <th scope="col">After</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <th scope="row">Answer</th>
-                      <Answer side={state.data.access.before} />
-                      <Answer side={state.data.access.after} />
-                    </tr>
-                    <tr>
-                      <th scope="row">Rights</th>
-                      <td>
-                        <code>{state.data.access.before.rights.mask}</code>{" "}
-                        {state.data.access.before.rights.label}
-                      </td>
-                      <td>
-                        <code>{state.data.access.after.rights.mask}</code>{" "}
-                        {state.data.access.after.rights.label}
-                      </td>
-                    </tr>
-                    <tr>
-                      <th scope="row">Certainty</th>
-                      <td>{state.data.access.before.certainty}</td>
-                      <td>{state.data.access.after.certainty}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              <BeforeAfterDetail
+                label="Before and after"
+                rows={[
+                  { term: "Answer", before: <Answer side={state.data.access.before} />, after: <Answer side={state.data.access.after} /> },
+                  {
+                    term: "Rights",
+                    before: (
+                      <>
+                        <code>{state.data.access.before.rights.mask}</code> {state.data.access.before.rights.label}
+                      </>
+                    ),
+                    after: (
+                      <>
+                        <code>{state.data.access.after.rights.mask}</code> {state.data.access.after.rights.label}
+                      </>
+                    ),
+                  },
+                  { term: "Certainty", before: state.data.access.before.certainty, after: state.data.access.after.certainty },
+                ]}
+              />
               <p>
                 Gained <code>{state.data.access.gained.mask}</code>, lost{" "}
                 <code>{state.data.access.lost.mask}</code>. The mask is the answer; the label
@@ -196,13 +182,13 @@ function Answer({ side }: { side: AccessSideView }): JSX.Element {
   const tone =
     side.outcome === "granted" ? "bad" : side.outcome === "indeterminate" ? "warn" : "ok";
   return (
-    <td>
+    <>
       <span className={`verdict verdict-${tone === "bad" ? "bad" : tone === "warn" ? "info" : "ok"}`}>
         {side.outcome}
       </span>
       <br />
       <span className="muted">{side.reason}</span>
-    </td>
+    </>
   );
 }
 
@@ -229,6 +215,7 @@ function NothingChosen(): JSX.Element {
   return (
     <>
       <h1>Why access changed</h1>
+      <p className="muted">Effective access on either side of one change, and what moved it.</p>
       <div className="card">
         <h2>Pick a change first</h2>
         <p>

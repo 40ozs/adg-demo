@@ -1,4 +1,5 @@
 import type { JSX } from "react";
+import Link from "next/link";
 
 import type { AppliedAceView, AccessExplanationResponse, RemovalTargetView } from "@/lib/derived";
 import {
@@ -16,6 +17,7 @@ import { principalLabel } from "@/lib/identity";
 import { Rights } from "@/components/EffectiveAccess";
 import { Identifier } from "@/components/Facts";
 import { PrincipalName } from "@/components/Identity";
+import { StatusBadge } from "@/components/lists/cells";
 import { SimulateAction } from "@/components/SimulateLink";
 import { SortableTable } from "@/components/SortableTable";
 import styles from "@/components/explanation.module.css";
@@ -65,7 +67,8 @@ export function VerdictPanel({
 
         <dt>Certainty</dt>
         <dd>
-          <code>{explanation.verdict.certainty}</code> — {certaintyNote(explanation.verdict.certainty)}
+          <StatusBadge domain="certainty" value={explanation.verdict.certainty} />{" "}
+          {certaintyNote(explanation.verdict.certainty)}
         </dd>
 
         {mapping !== null && (
@@ -94,7 +97,8 @@ export function VerdictPanel({
           <p>
             This response does not support the conclusion that this identity cannot reach
             this directory. Something it depends on has not been collected, and it could be
-            hiding a grant.
+            hiding a grant. <Link href="/collectors">Open Collectors</Link> to see which runs are missing, then ask again once
+            they have completed.
           </p>
         </div>
       )}
@@ -186,6 +190,7 @@ export function AceTable({
   }
   return (
     <SortableTable
+      id="explanation-contributions"
       className="acl-table"
       caption={
         <>
@@ -287,6 +292,7 @@ export function RemovalPanel({
               : `${sufficient.length} of ${explanation.removal_targets.length} single removals end access here.`}
           </p>
           <SortableTable
+      id="explanation-removals"
             className="access-table"
             caption="Each row was measured by re-running the access check without that relationship."
             columns={[

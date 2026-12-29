@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import type { JSX } from "react";
 import Link from "next/link";
 
-import { compareInstants } from "@/lib/api/adg";
+import { compareInstants, fetchRuntime } from "@/lib/api/adg";
+import { fetchReportingClock, formatDataTime, windowEnding, type ReportingClock } from "@/lib/reporting-clock";
 import { currentViewer } from "@/lib/auth/current";
 import type { ChangeComparisonResponse } from "@/lib/contracts";
 import { comparisonOutcome, kindWords } from "@/lib/coverage";
@@ -57,7 +58,7 @@ export default async function ComparePage({
   const to = single(params.to)?.trim() ?? "";
 
   if (from === "" || to === "") {
-    return <Prompt />;
+    return <Prompt clock={await fetchReportingClock(fetchRuntime(), new Date())} />;
   }
 
   const request = comparisonRequest(params);
@@ -288,12 +289,22 @@ function comparisonRequest(params: Record<string, string | string[] | undefined>
   };
 }
 
-function Prompt(): JSX.Element {
-  const now = new Date();
-  const week = new Date(now.getTime() - 7 * 86_400_000);
+/** Presets, each measured back from the data clock. */
+const PRESETS = [
+  { days: 1, label: "a day" },
+  { days: 7, label: "a week" },
+  { days: 30, label: "30 days" },
+] as const;
+
+/**
+ * The comparison prompt. Its preset is measured from the data clock (a demo's declared time, else the API's own
+ * response time), never from the browser's: where nothing names the data's time there is no preset to offer.
+ */
+function Prompt({ clock }: { clock: ReportingClock }): JSX.Element {
   return (
     <>
       <h1>Compare two points in time</h1>
+      <p className="muted">What is different between two instants, from the collected directory and file-server data.</p>
       <div className="card">
         <h2>Pick two instants</h2>
         <p>
@@ -301,11 +312,25 @@ function Prompt(): JSX.Element {
           <em>what happened</em>. An entry added and removed inside the interval appears in
           the <Link href="/changes">change list</Link> twice and in a comparison not at all.
         </p>
-        <p>
-          <Link href={hrefWith(PATH, { from: week.toISOString(), to: now.toISOString() })}>
-            Compare now against a week ago
-          </Link>
-        </p>
+        {clock.basis === "none" ? (
+          <p className="muted">
+            This deployment does not report the time its data is read at, so no preset is offered. Add{" "}
+            <code>from</code> and <code>to</code> to the address, each with a UTC offset.
+          </p>
+        ) : (
+          <ul className="plain" aria-label="Presets measured from the data clock">
+            {PRESETS.map((preset) => {
+              const { from, to } = windowEnding(clock.now, preset.days);
+              return (
+                <li key={preset.days}>
+                  <Link href={hrefWith(PATH, { from, to })}>
+                    Compare the data clock ({formatDataTime(to)}) against {preset.label} before it
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
         <p className="muted">
           Both instants must carry a UTC offset. An estate-wide comparison is limited to 400
           days apart; name a share or directory to compare any two instants.

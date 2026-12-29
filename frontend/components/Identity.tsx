@@ -103,6 +103,23 @@ export function PrincipalCell({
   );
 }
 
+function UnresolvedLabel({ principal }: { principal: PrincipalSummary }): JSX.Element {
+  const isSid = principalLabel(principal) === principal.sid;
+  const Tag = isSid ? "code" : "span";
+  return (
+    <Tag
+      className={isSid ? "identifier sid" : "identifier"}
+      title={
+        principal.resolved
+          ? `${principal.key}: a run recorded this SID as unresolved`
+          : `${principal.key}: no run has described this SID`
+      }
+    >
+      {principalLabel(principal)}
+    </Tag>
+  );
+}
+
 /**
  * A membership chain, as names that open the principal they name.
  *
@@ -129,16 +146,8 @@ export function PrincipalChain({
               {principalLabel(principal)}
             </Link>
           ) : (
-            <code
-              className={principalLabel(principal) === principal.sid ? "identifier sid" : "identifier"}
-              title={
-                principal.resolved
-                  ? `${principal.key}: a run recorded this SID as unresolved`
-                  : `${principal.key}: no run has described this SID`
-              }
-            >
-              {principalLabel(principal)}
-            </code>
+            // A SID is a technical identifier (fixed-width); the last name an ACE carried is a name (normal text font).
+            <UnresolvedLabel principal={principal} />
           )}
         </Fragment>
       ))}

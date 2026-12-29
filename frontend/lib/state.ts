@@ -28,7 +28,7 @@ export type ViewState<T> =
   | { kind: "empty"; reason: EmptyReason; headline: string; explanation: string }
   | { kind: "unauthenticated"; headline: string; explanation: string }
   | { kind: "forbidden"; headline: string; explanation: string }
-  | { kind: "error"; headline: string; explanation: string; failure: ApiFailure };
+  | { kind: "error"; headline: string; explanation: string; failure: ApiFailure; object?: string };
 
 /** Why a view has nothing to show. */
 export type EmptyReason =
@@ -49,13 +49,21 @@ export interface ClassifyOptions<T> {
   isEmpty: (data: T) => boolean;
   /** The backend's coverage verdict, when the view could fetch one. */
   coverage?: CollectionStatus | null;
-  /** What the user was looking at, for the empty message: "shares", "identities", … */
+  /** What the user was looking at, for the empty message: "shares", "identities", … A single record is "this share". */
   subject: string;
+  /** The key or id the page was asked for, so a missing record is named in the error ("no record for <object>"). */
+  object?: string;
 }
+
+/** The words for a read that ran out of time (computational limit): a limit on the work, never an answer about access or data. */
+export const TIMEOUT_EXPLANATION =
+  "The question took longer than ADG allows, so it was stopped. This is a limit on the work, not an answer: it does " +
+  "not mean there is no access, and it does not mean there is nothing here. Try again, or ask a narrower question " +
+  "(one server, one share, a shorter window).";
 
 export function classify<T>(result: ApiResult<T>, options: ClassifyOptions<T>): ViewState<T> {
   if (!result.ok) {
-    return fromFailure<T>(result.failure);
+    return fromFailure<T>(result.failure, options.subject, options.object);
   }
 
   const caveat = coverageCaveat(options.coverage ?? null);
@@ -67,7 +75,7 @@ export function classify<T>(result: ApiResult<T>, options: ClassifyOptions<T>): 
   return emptyState<T>(options.subject, options.coverage ?? null);
 }
 
-function fromFailure<T>(failure: ApiFailure): ViewState<T> {
+function fromFailure<T>(failure: ApiFailure, subject: string, object?: string): ViewState<T> {
   if (failure.kind === "unauthenticated") {
     return {
       kind: "unauthenticated",
@@ -78,32 +86,47 @@ function fromFailure<T>(failure: ApiFailure): ViewState<T> {
   if (failure.kind === "forbidden") {
     return {
       kind: "forbidden",
-      headline: "Your account cannot see this",
+      headline: `Your account cannot see ${subject}`,
       // The API's message names the capability required and the roles held, which is what
-      // an administrator needs in order to fix it.
-      explanation: failure.message,
+      // an administrator needs in order to fix it. It refuses this account; it never says the thing exists or is absent.
+      explanation: `${failure.message} Ask an administrator for the access it names. This says nothing about whether what you asked for exists.`,
     };
   }
+  if (failure.kind === "timeout") {
+    // A computational limit, whether this page gave up waiting or the API stopped the query (C18). The API's own text
+    // speaks of "a change it asked for", which a read never makes, and a socket error text says nothing to a reader.
+    return { kind: "error", headline: headlineFor(failure, subject), explanation: TIMEOUT_EXPLANATION, failure };
+  }
+  const said = failure.detail ?? failure.message;
+  // The id is shown once: the API's own sentence is dropped when it only repeats the id ("No finding <id>.").
+  const rest = object !== undefined && said.includes(object) ? "" : ` ${said}`;
+  const lead =
+    failure.kind === "not_found" && object !== undefined
+      ? `ADG holds no record for ${object}.`
+      : failure.kind === "invalid_request" && object !== undefined
+        ? `Nothing was looked up for ${object}.`
+        : null;
   return {
     kind: "error",
-    headline: headlineFor(failure),
-    explanation: failure.detail ?? failure.message,
+    headline: headlineFor(failure, subject),
+    explanation: lead === null ? said : `${lead}${rest}`,
     failure,
+    ...(lead === null ? {} : { object }),
   };
 }
 
-function headlineFor(failure: ApiFailure): string {
+function headlineFor(failure: ApiFailure, subject: string): string {
   switch (failure.kind) {
     case "timeout":
       return "ADG did not answer in time";
     case "unreachable":
       return "ADG could not reach its API";
     case "not_found":
-      return "Not found";
+      return `Not found: ${subject}`;
     case "invalid_request":
-      return "That request could not be understood";
+      return `That request for ${subject} could not be understood`;
     default:
-      return "Something went wrong";
+      return `ADG could not read ${subject}`;
   }
 }
 

@@ -30,7 +30,8 @@ from pydantic import BaseModel, Field
 
 from app.api.caching import BasisView, basis_view
 from app.api.deps import RequestSettings, Session
-from app.auth.dependencies import requires
+from app.api.pagination import MAX_LIMIT, PageInfo
+from app.auth.dependencies import CurrentPrincipal, requires
 from app.auth.roles import Capability
 from app.domain.collection import CollectorCoverage, assess_collection
 from app.domain.coverage import (
@@ -47,8 +48,12 @@ from app.domain.operations import (
     assemble_operations,
 )
 from app.ingestion.service import IngestionService
-from app.repositories.operations import OperationsRepository
+from app.listing import ListRequest, SortQuery
+from app.repositories.operations import ERROR_GROUPS, MAX_ERROR_CODES, OperationsRepository
 from app.services.coverage import collection_coverage
+
+#: The most error groups one page may carry (the page size defaults to MAX_ERROR_CODES).
+MAX_ERROR_PAGE = MAX_LIMIT
 
 router = APIRouter(prefix="/api/v1/collection", tags=["collection"])
 
@@ -233,9 +238,21 @@ class CollectionOperationsResponse(BaseModel):
     scopes: list[ScopeOperationsView] = Field(default_factory=list)
     counts: ObjectCountsView
     errors: list[ErrorGroupView] = Field(
-        default_factory=list, description="Reported collector errors, grouped by code."
+        default_factory=list,
+        description=(
+            "Reported collector errors, grouped by code: one page (sort, limit and cursor "
+            "page this list; the scopes and counts above are not paged)."
+        ),
     )
-    total_errors: int = 0
+    errors_page: PageInfo = Field(
+        description=(
+            "Where this page of error groups sits in all of them: total is the number of "
+            "distinct codes, exact."
+        )
+    )
+    total_errors: int = Field(
+        default=0, description="Every reported error, across every code (not only this page)."
+    )
 
 
 def _run_view(run: RunOutcome) -> RunOutcomeView:
@@ -297,7 +314,13 @@ def _error_view(group: ErrorGroup) -> ErrorGroupView:
     summary="Collector operations: last success, last failure, completeness, counts, errors",
     dependencies=[Depends(requires(Capability.COLLECTORS_READ))],
 )
-async def collection_operations(session: Session) -> CollectionOperationsResponse:
+async def collection_operations(
+    session: Session,
+    caller: CurrentPrincipal,
+    sort: SortQuery = None,
+    limit: Annotated[int | None, Query(ge=1, le=MAX_ERROR_PAGE)] = None,
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
+) -> CollectionOperationsResponse:
     """Everything the collector status page renders, in five statements.
 
     The health verdict is the *same* one ``/status`` returns, folded from the same latest
@@ -309,7 +332,9 @@ async def collection_operations(session: Session) -> CollectionOperationsRespons
     successes = await repository.latest_successes()
     failures = await repository.latest_failures()
     counts = await repository.object_counts()
-    errors = await repository.error_summary()
+    page_size = MAX_ERROR_CODES if limit is None else limit
+    request = ListRequest.build(ERROR_GROUPS, sort=sort, cursor=cursor, caller=caller)
+    errors = await repository.error_groups(request, limit=page_size)
 
     status = assess_collection(
         CollectorCoverage(
@@ -329,7 +354,7 @@ async def collection_operations(session: Session) -> CollectionOperationsRespons
         successes=successes,
         failures=failures,
         counts=counts,
-        errors=errors,
+        errors=(),
     )
     return CollectionOperationsResponse(
         health=report.status.health.value,
@@ -337,8 +362,14 @@ async def collection_operations(session: Session) -> CollectionOperationsRespons
         notes=list(report.notes),
         scopes=[_scope_view(scope) for scope in report.scopes],
         counts=_counts_view(report.counts),
-        errors=[_error_view(group) for group in report.errors],
-        total_errors=report.total_errors,
+        errors=[_error_view(group) for group in errors.groups],
+        errors_page=PageInfo(
+            limit=page_size,
+            has_more=errors.has_more,
+            next_cursor=None if errors.next_key is None else request.cursor_for(errors.next_key),
+            total=errors.group_total,
+        ),
+        total_errors=errors.error_total,
     )
 
 

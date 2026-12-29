@@ -36,6 +36,7 @@ from uuid import UUID
 from sqlalchemy import RowMapping, Select, Text, and_, any_, bindparam, func, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.domain import (
     MAX_EDGES_CEILING,
@@ -45,12 +46,25 @@ from app.domain import (
     PrincipalKind,
     Sid,
 )
+from app.listing import (
+    SORT_ORDERS,
+    Listing,
+    ListRequest,
+    fetch_page,
+    numeric_sid,
+    rank,
+    sort_key,
+    substring,
+    text_ci,
+)
 from app.models.current import current_membership_edges, current_principals
 from app.models.schema import principal_aliases
-from app.repositories.search import escape_like
 
 __all__ = [
     "EDGE_FETCH_CEILING",
+    "GROUP_MEMBERS",
+    "PRINCIPALS",
+    "PRINCIPAL_GROUPS",
     "AliasRecord",
     "DirectEdgeRecord",
     "ListedPrincipal",
@@ -60,6 +74,7 @@ __all__ = [
     "PrincipalResolution",
     "RowLike",
     "graph_edge",
+    "principal_label",
     "principal_record",
 ]
 
@@ -204,6 +219,243 @@ _EDGE_COLUMNS = (
     current_membership_edges.c.host_key,
     current_membership_edges.c.member_kind,
     current_membership_edges.c.is_foreign_security_principal,
+)
+
+
+_P = current_principals.c
+_E = current_membership_edges.c
+_NEVER = "never missing (NOT NULL)"
+
+#: Direct degree (never a traversal: an effective count would be a bounded graph walk per row).
+#: The page shows it as a correlated count over the indexed edge columns, which is evaluated
+#: for the rows of the page only. Sorting by it cannot do that: the order needs the count of
+#: every candidate row, and one correlated probe per row (80,000 of them) took 3 to 8 s. The
+#: sort therefore reads one grouped pass over the current edges, joined to the principals
+#: (see :func:`_with_degree_join`); a principal on no edge has no group row, hence ``coalesce``.
+_DIRECT_MEMBERS = (
+    select(func.count())
+    .select_from(current_membership_edges)
+    .where(_E.group_key == _P.principal_key)
+    .scalar_subquery()
+)
+_DIRECT_GROUPS = (
+    select(func.count())
+    .select_from(current_membership_edges)
+    .where(_E.member_key == _P.principal_key)
+    .scalar_subquery()
+)
+
+
+_MEMBER_DEGREE = (
+    select(_E.group_key.label("principal_key"), func.count().label("degree"))
+    .group_by(_E.group_key)
+    .subquery("member_degree")
+)
+_GROUP_DEGREE = (
+    select(_E.member_key.label("principal_key"), func.count().label("degree"))
+    .group_by(_E.member_key)
+    .subquery("group_degree")
+)
+_SORT_MEMBERS = func.coalesce(_MEMBER_DEGREE.c.degree, 0)
+_SORT_GROUPS = func.coalesce(_GROUP_DEGREE.c.degree, 0)
+#: The sort keys that need the grouped pass, and the derived table each one reads.
+_DEGREE_JOINS: Final = {
+    "direct_member_count": _MEMBER_DEGREE,
+    "direct_group_count": _GROUP_DEGREE,
+}
+
+
+def _with_degree_join(base: Select[Any], sort_name: str) -> Select[Any]:
+    """``base`` with the grouped degree the sort key reads, when the request sorts by one."""
+    degree = _DEGREE_JOINS.get(sort_name)
+    if degree is None:
+        return base
+    return base.outerjoin_from(
+        current_principals, degree, degree.c.principal_key == _P.principal_key
+    )
+
+
+def principal_label(sid: ColumnElement[Any]) -> ColumnElement[Any]:
+    """The name a principal is shown under: display, account, UPN, last known, then the SID."""
+    return text_ci(
+        _P.display_name, _P.sam_account_name, _P.user_principal_name, _P.last_known_name, sid
+    )
+
+
+PRINCIPALS: Final = Listing(
+    id="identity.principals",
+    route="/api/v1/principals",
+    key=_P.principal_key,
+    key_name="principal_key",
+    default="principal_key",
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "principal_key",
+                _P.principal_key,
+                "text",
+                column="principal_key",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "name",
+                principal_label(_P.sid),
+                "text",
+                column="display_name, sam_account_name, user_principal_name, last_known_name, sid",
+                missing=_NEVER + " (the SID is the last resort)",
+                nullable=False,
+                sql="lower(coalesce(display_name, sam_account_name, upn, last_known_name, sid))",
+            ),
+            sort_key(
+                "sam_account_name",
+                text_ci(_P.sam_account_name),
+                "text",
+                column="sam_account_name",
+                missing="no account name sorts last",
+            ),
+            sort_key(
+                "user_principal_name",
+                text_ci(_P.user_principal_name),
+                "text",
+                column="user_principal_name",
+                missing="no UPN sorts last",
+            ),
+            sort_key(
+                "sid",
+                numeric_sid(_P.sid),
+                "array",
+                column="sid",
+                missing="text that is not a well-formed SID sorts last",
+                order="numeric sub-authorities (S-1-5-21-...-512 before -1104)",
+                sql="CAST(array_remove(string_to_array(sid,'-'),'S') AS bigint[])",
+            ),
+            sort_key(
+                "enabled",
+                _P.enabled,
+                "bool",
+                column="enabled",
+                missing="not established (null) sorts last",
+                order="false, true",
+            ),
+            sort_key(
+                "direct_group_count",
+                _SORT_GROUPS,
+                "int",
+                column="(count of edges where member_key = principal_key)",
+                sql="coalesce(group_degree.degree, 0)  -- edges grouped by member_key",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "direct_member_count",
+                _SORT_MEMBERS,
+                "int",
+                column="(count of edges where group_key = principal_key)",
+                sql="coalesce(member_degree.degree, 0)  -- edges grouped by group_key",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "kind",
+                rank(_P.principal_kind, SORT_ORDERS["principal_kind"]),
+                "int",
+                column="principal_kind",
+                missing=_NEVER,
+                order=", ".join(SORT_ORDERS["principal_kind"])
+                + " (a label order, not a privilege order)",
+            ),
+            sort_key(
+                "group_scope",
+                rank(_P.group_scope, SORT_ORDERS["group_scope"]),
+                "int",
+                column="group_scope",
+                missing="not a group (null) sorts last",
+                order=", ".join(SORT_ORDERS["group_scope"]),
+            ),
+        )
+    },
+)
+
+
+def _direct_listing(
+    id_: str, route: str, counterpart: ColumnElement[Any], counterpart_sid: ColumnElement[Any]
+) -> Listing:
+    """A direct-membership list: edges of one principal, keyed by edge, sorted by the other end."""
+    sid = counterpart_sid
+    return Listing(
+        id=id_,
+        route=route,
+        key=_E.edge_key,
+        key_name="edge_key",
+        default="counterpart_key",
+        sorts={
+            k.name: k
+            for k in (
+                sort_key(
+                    "counterpart_key",
+                    counterpart,
+                    "text",
+                    column="counterpart key",
+                    missing=_NEVER,
+                    nullable=False,
+                ),
+                sort_key(
+                    "principal",
+                    principal_label(sid),
+                    "text",
+                    column="the other end's display name, account name, UPN, last known name, SID",
+                    missing=_NEVER + " (an undescribed principal sorts by its SID)",
+                    nullable=False,
+                ),
+                sort_key(
+                    "edge_kind",
+                    rank(_E.edge_kind, SORT_ORDERS["edge_kind"]),
+                    "int",
+                    column="edge_kind",
+                    missing=_NEVER,
+                    nullable=False,
+                    order=", ".join(SORT_ORDERS["edge_kind"]),
+                ),
+                sort_key(
+                    "first_observed_at",
+                    _E.first_observed_at,
+                    "timestamp",
+                    column="first_observed_at",
+                    missing=_NEVER,
+                    nullable=False,
+                ),
+                sort_key(
+                    "last_observed_at",
+                    _E.last_observed_at,
+                    "timestamp",
+                    column="last_observed_at",
+                    missing=_NEVER,
+                    nullable=False,
+                ),
+                sort_key(
+                    "is_foreign_security_principal",
+                    _E.is_foreign_security_principal,
+                    "bool",
+                    column="is_foreign_security_principal",
+                    missing=_NEVER,
+                    nullable=False,
+                    order="false, true",
+                ),
+            )
+        },
+    )
+
+
+GROUP_MEMBERS: Final = _direct_listing(
+    "identity.group_members", "/api/v1/groups/{identifier}/members", _E.member_key, _E.member_sid
+)
+PRINCIPAL_GROUPS: Final = _direct_listing(
+    "identity.principal_groups",
+    "/api/v1/principals/{identifier}/groups",
+    _E.group_key,
+    _E.group_sid,
 )
 
 
@@ -394,52 +646,38 @@ class MembershipRepository:
         *,
         term: str | None = None,
         limit: int = DEFAULT_PAGE_SIZE,
-        after: str | None = None,
+        request: ListRequest | None = None,
     ) -> Page[ListedPrincipal]:
-        """Principals of the given kinds, ordered by key, optionally narrowed by ``term``.
+        """Principals of the given kinds, in the request's order, optionally narrowed by ``term``.
 
-        Keyset on the primary key, so page forty costs what page one does. The two degree
-        columns are correlated counts over indexed edge columns, one pair per row on the
-        page, never a traversal: an effective count would be a bounded graph walk per row.
+        Keyset on ``(sort expression, principal_key)``, so page forty costs what page one
+        does. The two degree columns are correlated counts over indexed edge columns, one
+        pair per row on the page, never a traversal: an effective count would be a bounded
+        graph walk per row.
         """
         page_size = max(1, min(limit, MAX_PAGE_SIZE))
-        edges = current_membership_edges
-        statement: Select[Any] = (
-            select(
-                current_principals,
-                select(func.count())
-                .select_from(edges)
-                .where(edges.c.group_key == current_principals.c.principal_key)
-                .scalar_subquery()
-                .label("direct_member_count"),
-                select(func.count())
-                .select_from(edges)
-                .where(edges.c.member_key == current_principals.c.principal_key)
-                .scalar_subquery()
-                .label("direct_group_count"),
-            )
-            .where(_listing_filter(kinds, term))
-            .order_by(current_principals.c.principal_key)
-            .limit(page_size + 1)
+        base: Select[Any] = select(
+            current_principals,
+            _DIRECT_MEMBERS.label("direct_member_count"),
+            _DIRECT_GROUPS.label("direct_group_count"),
         )
-        if after is not None:
-            statement = statement.where(current_principals.c.principal_key > after)
-
-        rows = (await self._session.execute(statement)).mappings().all()
+        request = request or ListRequest.first_page(PRINCIPALS)
+        fetched = await fetch_page(
+            self._session,
+            request,
+            _with_degree_join(base, request.sort.name),
+            filters=[_listing_filter(kinds, term)],
+            limit=page_size,
+        )
         items = tuple(
             ListedPrincipal(
                 record=principal_record(row),
                 direct_member_count=int(row["direct_member_count"]),
                 direct_group_count=int(row["direct_group_count"]),
             )
-            for row in rows[:page_size]
+            for row in fetched.rows
         )
-        has_more = len(rows) > page_size
-        return Page(
-            items=items,
-            has_more=has_more,
-            next_key=items[-1].record.principal_key if has_more and items else None,
-        )
+        return Page(items=items, has_more=fetched.has_more, next_key=fetched.next_key)
 
     async def count_principals(
         self, kinds: Sequence[PrincipalKind], *, term: str | None = None
@@ -507,27 +745,37 @@ class MembershipRepository:
     # ------------------------------------------------- direct membership listing
 
     async def direct_members(
-        self, group_key: str, *, limit: int = DEFAULT_PAGE_SIZE, after: str | None = None
+        self,
+        group_key: str,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
     ) -> Page[DirectEdgeRecord]:
-        """Principals directly inside ``group_key``, ordered by member key."""
+        """Principals directly inside ``group_key``, ordered as requested (default: member key)."""
         return await self._direct(
             anchor=current_membership_edges.c.group_key,
             anchor_value=group_key,
             counterpart=current_membership_edges.c.member_key,
+            listing=GROUP_MEMBERS,
             limit=limit,
-            after=after,
+            request=request,
         )
 
     async def direct_groups(
-        self, member_key: str, *, limit: int = DEFAULT_PAGE_SIZE, after: str | None = None
+        self,
+        member_key: str,
+        *,
+        limit: int = DEFAULT_PAGE_SIZE,
+        request: ListRequest | None = None,
     ) -> Page[DirectEdgeRecord]:
-        """Groups that directly contain ``member_key``, ordered by group key."""
+        """Groups that directly contain ``member_key``, ordered as requested (default: key)."""
         return await self._direct(
             anchor=current_membership_edges.c.member_key,
             anchor_value=member_key,
             counterpart=current_membership_edges.c.group_key,
+            listing=PRINCIPAL_GROUPS,
             limit=limit,
-            after=after,
+            request=request,
         )
 
     async def _direct(
@@ -536,15 +784,16 @@ class MembershipRepository:
         anchor: Any,
         anchor_value: str,
         counterpart: Any,
+        listing: Listing,
         limit: int,
-        after: str | None,
+        request: ListRequest | None,
     ) -> Page[DirectEdgeRecord]:
         page_size = max(1, min(limit, MAX_PAGE_SIZE))
-        # Deliberately two queries rather than one join: principals and membership_edges
-        # share eight column names (host_key, source_key, the four observation columns,
-        # created_at, updated_at), so a joined row mapping would silently resolve each of
-        # them to whichever table came last.
-        statement: Select[Any] = (
+        # Only edge columns are selected: principals and membership_edges share eight column
+        # names (host_key, source_key, the four observation columns, created_at, updated_at),
+        # so selecting both would silently resolve each of them to whichever came last. The
+        # principals join exists to sort on the other end's name, and to nothing else.
+        base: Select[Any] = (
             select(
                 *_EDGE_COLUMNS,
                 current_membership_edges.c.first_observed_at,
@@ -552,18 +801,20 @@ class MembershipRepository:
                 current_membership_edges.c.last_observed_run_id,
                 counterpart.label("counterpart_key"),
             )
+            .select_from(
+                current_membership_edges.outerjoin(
+                    current_principals, current_principals.c.principal_key == counterpart
+                )
+            )
             .where(anchor == anchor_value)
-            # (counterpart, edge_key) is unique, so the pair is a total order and the cursor
-            # cannot land in the middle of a tie.
-            .order_by(counterpart, current_membership_edges.c.edge_key)
-            .limit(page_size + 1)
         )
-        if after is not None:
-            statement = statement.where(counterpart > after)
-
-        rows = (await self._session.execute(statement)).mappings().all()
-        has_more = len(rows) > page_size
-        visible = rows[:page_size]
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(listing),
+            base,
+            limit=page_size,
+        )
+        visible = fetched.rows
         labels = await self.principals_by_keys([row["counterpart_key"] for row in visible])
 
         items = tuple(
@@ -577,11 +828,7 @@ class MembershipRepository:
             )
             for row in visible
         )
-        return Page(
-            items=items,
-            has_more=has_more,
-            next_key=items[-1].counterpart_key if has_more and items else None,
-        )
+        return Page(items=items, has_more=fetched.has_more, next_key=fetched.next_key)
 
     async def count_direct(
         self, *, group_key: str | None = None, member_key: str | None = None
@@ -651,31 +898,24 @@ def principal_record(row: RowLike) -> PrincipalRecord:
 
 
 def _listing_filter(kinds: Sequence[PrincipalKind], term: str | None) -> Any:
-    """The directory's WHERE clause: these kinds, and a prefix of a SID or of a name.
+    """The directory's WHERE clause: these kinds, and a substring of a SID or of a name.
 
-    Prefix only, for the reason :mod:`app.repositories.search` gives. A term that starts
-    like a SID (``S-1-``) is matched against the SID, so a whole SID and a domain prefix
-    both work.
-    ``DOMAIN\\name`` is matched on the part after the backslash: ADG stores the account
-    name, not the NetBIOS domain in front of it. A bare ``DOMAIN\\`` has no name part, so
-    it is matched whole, as ``/api/v1/search`` matches it; an empty prefix would match
-    every principal.
+    The term is a case-insensitive substring of the SID, display name, account name, UPN or
+    last known name (``%``, ``_`` and ``\\`` in it match themselves), the rule every other list
+    follows. ``DOMAIN\\name`` also matches on the part after the backslash, as a substring of
+    the name fields: ADG stores the account name, not the NetBIOS domain in front of it. A bare
+    ``DOMAIN\\`` has no name part and is matched as typed (an empty part would match everyone).
     """
-    clauses: list[Any] = [current_principals.c.principal_kind.in_([kind.value for kind in kinds])]
+    c = current_principals.c
+    clauses: list[Any] = [c.principal_kind.in_([kind.value for kind in kinds])]
     text = (term or "").strip()
-    if text.upper().startswith("S-1-"):
-        clauses.append(current_principals.c.sid.like(f"{escape_like(text.upper())}%", escape="\\"))
-    elif text:
-        name = text.rsplit("\\", 1)[-1] or text
-        pattern = f"{escape_like(name)}%"
-        clauses.append(
-            or_(
-                current_principals.c.display_name.ilike(pattern, escape="\\"),
-                current_principals.c.sam_account_name.ilike(pattern, escape="\\"),
-                current_principals.c.user_principal_name.ilike(pattern, escape="\\"),
-                current_principals.c.last_known_name.ilike(pattern, escape="\\"),
-            )
-        )
+    if text:
+        names = (c.display_name, c.sam_account_name, c.user_principal_name, c.last_known_name)
+        match = substring(text, c.sid, *names)
+        name = text.rsplit("\\", 1)[-1]
+        if name and name != text:
+            match = or_(match, substring(name, *names))
+        clauses.append(match)
     return and_(*clauses)
 
 

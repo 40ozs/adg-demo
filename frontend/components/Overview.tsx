@@ -18,6 +18,7 @@ import { dueWording, queueHeadline } from "@/lib/governance";
 import { NAV_ITEMS } from "@/lib/nav";
 import { formatUtc } from "@/lib/operations";
 import { hrefWith } from "@/lib/paging";
+import { listHref } from "@/lib/table/legacy-links";
 import { coverageNotice, ruleTallies } from "@/lib/risks";
 import { classify } from "@/lib/state";
 import { ReferenceNotice, StateMessage } from "@/components/Banners";
@@ -68,9 +69,83 @@ export function evidenceNeedsAttention(
   return risk !== null && risk.ok && riskReading(risk.data).tone !== "ok";
 }
 
-/* ------------------------------------------------------------------ needs attention */
+/* ------------------------------------------------------------------ coverage warning, tiles, needs attention */
 
 const ATTENTION_SEVERITIES = ["critical", "high"] as const;
+
+const COLLECTION_LEAD: Record<CollectionHealth, string> = {
+  healthy: "Collection complete.",
+  incomplete: "Collection incomplete.",
+  failed: "Collection failed.",
+  no_data: "Nothing has been collected.",
+};
+
+/**
+ * The one coverage warning, between the title and the number tiles (the same place CSW's "Coverage incomplete" sits).
+ * It is short: what is incomplete and what that means, then a link to the Data health section lower on the page, which
+ * holds the full collection summary and the evaluation explanation; it renders only when the evidence needs reading before any count under it.
+ */
+export function CoverageWarning({
+  status,
+  risk,
+}: {
+  status: ApiResult<CollectionStatus>;
+  risk: ApiResult<RiskSummaryResponse> | null;
+}): JSX.Element | null {
+  if (!evidenceNeedsAttention(status, risk)) {
+    return null;
+  }
+  const reading = risk !== null && risk.ok ? riskReading(risk.data) : null;
+  const collection = classify(status, { isEmpty: () => false, subject: "collectors" });
+  return (
+    <p className="coverage-incomplete" role="note">
+      {collection.kind !== "ready" ? (
+        <>
+          <strong>{collection.headline}.</strong>{" "}
+        </>
+      ) : (
+        collection.data.health !== "healthy" && (
+          <>
+            <strong>{COLLECTION_LEAD[collection.data.health]}</strong>{" "}
+          </>
+        )
+      )}
+      {reading !== null && reading.tone !== "ok" && (
+        <>
+          <strong>{reading.headline}.</strong>{" "}
+        </>
+      )}
+      Counts on this page can be lower than the real numbers. <Link href="#overview-health">See data health</Link>
+    </p>
+  );
+}
+
+/** The open-findings counts as number tiles (CSW's metric tiles), each a link to the records behind it. */
+export function SeverityTiles({ result }: { result: ApiResult<RiskSummaryResponse> }): JSX.Element | null {
+  if (!result.ok || !result.data.coverage.has_ever_run || result.data.total === 0) {
+    return null;
+  }
+  const summary = result.data;
+  const findings = sectionHref("risks");
+  return (
+    <ul className={styles.counts} aria-label="Open findings by severity">
+      {ATTENTION_SEVERITIES.map((severity) => (
+        <li key={severity}>
+          <Link href={listHref(findings, { severity })}>
+            <strong>{(summary.severity_counts[severity] ?? 0).toLocaleString("en-US")}</strong>{" "}
+            {severity} {summary.severity_counts[severity] === 1 ? "finding" : "findings"}
+          </Link>
+        </li>
+      ))}
+      <li>
+        <Link href={findings}>
+          <strong>{summary.total.toLocaleString("en-US")}</strong> open{" "}
+          {summary.total === 1 ? "finding" : "findings"} in all
+        </Link>
+      </li>
+    </ul>
+  );
+}
 
 export function NeedsAttention({
   result,
@@ -101,8 +176,7 @@ function AttentionBody({
   rules: readonly RiskRuleView[];
 }): JSX.Element {
   const findings = sectionHref("risks");
-  const reading = riskReading(summary);
-  const isTotal = reading.tone === "ok";
+  const isTotal = riskReading(summary).tone === "ok";
 
   if (!summary.coverage.has_ever_run) {
     return (
@@ -119,13 +193,6 @@ function AttentionBody({
     );
   }
 
-  const caveat = isTotal ? null : (
-    <p role="status">
-      <StateBadge words={{ word: "Not a total", symbol: "⚠", tone: "warn" }} />{" "}
-      <strong>{reading.headline}.</strong> {reading.explanation}
-    </p>
-  );
-
   if (summary.total === 0) {
     return (
       <>
@@ -134,9 +201,8 @@ function AttentionBody({
             ? "No open findings in the latest completed evaluation."
             : "No open findings were returned, but that is not a complete answer."}
         </p>
-        {caveat}
         <p>
-          <Link href={hrefWith(findings, { status: "all" })}>View resolved findings</Link>
+          <Link href={listHref(findings, { status: "resolved" })}>View resolved findings</Link>
         </p>
       </>
     );
@@ -146,39 +212,29 @@ function AttentionBody({
     .filter((tally) => tally.count > 0)
     .slice(0, 3);
 
-  return (
-    <>
-      <ul className={styles.counts} aria-label="Open findings by severity">
-        {ATTENTION_SEVERITIES.map((severity) => (
-          <li key={severity}>
-            <Link href={hrefWith(findings, { severity })}>
-              <strong>{(summary.severity_counts[severity] ?? 0).toLocaleString("en-US")}</strong>{" "}
-              {severity} {summary.severity_counts[severity] === 1 ? "finding" : "findings"}
-            </Link>
-          </li>
+  return common.length > 0 ? (
+    <table className="dt-table attention" aria-label="Most common open findings">
+      <thead>
+        <tr>
+          <th scope="col">Most common finding</th>
+          <th scope="col">Open findings</th>
+        </tr>
+      </thead>
+      <tbody>
+        {common.map((tally) => (
+          <tr key={tally.ruleId}>
+            <td data-label="Most common finding">
+              <Link href={listHref(findings, { rule: tally.ruleId })}>{tally.title}</Link>
+            </td>
+            <td data-label="Open findings">{tally.count.toLocaleString("en-US")}</td>
+          </tr>
         ))}
-        <li>
-          <Link href={findings}>
-            <strong>{summary.total.toLocaleString("en-US")}</strong> open{" "}
-            {summary.total === 1 ? "finding" : "findings"} in all
-          </Link>
-        </li>
-      </ul>
-      {caveat}
-      {common.length > 0 && (
-        <>
-          <h3>Most common</h3>
-          <ul aria-label="Most common open findings">
-            {common.map((tally) => (
-              <li key={tally.ruleId}>
-                <Link href={hrefWith(findings, { rule: tally.ruleId })}>{tally.title}</Link> —{" "}
-                {tally.count.toLocaleString("en-US")}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </>
+      </tbody>
+    </table>
+  ) : (
+    <p>
+      <Link href={findings}>Open all {summary.total.toLocaleString("en-US")} findings</Link>
+    </p>
   );
 }
 
@@ -284,7 +340,7 @@ export function Reviews({ result }: { result: ApiResult<QueueResponse> }): JSX.E
             <strong>{plural(result.data.total_pending, "item")}</strong> assigned to you across{" "}
             {plural(result.data.entries.length, "campaign")}
             {result.data.overdue_campaigns > 0 && (
-              <span className="status-bad">
+              <span className="status-warn">
                 {" "}
                 — {plural(result.data.overdue_campaigns, "campaign")} past due
               </span>
@@ -295,7 +351,7 @@ export function Reviews({ result }: { result: ApiResult<QueueResponse> }): JSX.E
             {result.data.entries.slice(0, RECENT_LIMIT).map((entry) => (
               <li key={entry.campaign_id}>
                 <Link href={`${reviews}/campaigns/${entry.campaign_id}?mine=1`}>{entry.name}</Link>{" "}
-                <span className={entry.overdue ? "status-bad" : "muted"}>
+                <span className={entry.overdue ? "status-warn" : "muted"}>
                   {queueHeadline(entry)} · {dueWording(entry.due_at, entry.overdue)}
                 </span>
               </li>
@@ -315,7 +371,7 @@ export function Reviews({ result }: { result: ApiResult<QueueResponse> }): JSX.E
 /* ------------------------------------------------------------------ data health */
 
 const HEALTH_WORDS: Record<CollectionHealth, StateWords> = {
-  healthy: { word: "Complete", symbol: "✓", tone: "ok" },
+  healthy: { word: "Complete", symbol: "✓", tone: "neutral" },
   incomplete: { word: "Incomplete", symbol: "◐", tone: "warn" },
   failed: { word: "Failed", symbol: "✕", tone: "bad" },
   no_data: { word: "Never collected", symbol: "∅", tone: "warn" },
@@ -403,7 +459,7 @@ function HealthFacts({
                   />{" "}
                   Last ran {formatUtc(risk.coverage.evaluated_at)}
                   {risk.coverage.trigger !== null && <> ({risk.coverage.trigger})</>}.{" "}
-                  {reading.tone !== "ok" && reading.headline}
+                  {reading.tone !== "ok" && `${reading.headline}. ${reading.explanation}`}
                 </>
               ) : (
                 <>

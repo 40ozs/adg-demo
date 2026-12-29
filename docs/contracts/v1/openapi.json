@@ -827,7 +827,7 @@
         "type": "object"
       },
       "AlertDetailView": {
-        "description": "One alert, every occurrence of it, and where each one went.",
+        "description": "One alert, its occurrences (a page of them), and where each one went.",
         "properties": {
           "alert": {
             "$ref": "#/components/schemas/AlertView"
@@ -845,11 +845,16 @@
             },
             "title": "Events",
             "type": "array"
+          },
+          "events_page": {
+            "$ref": "#/components/schemas/PageInfo",
+            "description": "Where this page of occurrences sits in all of them: pass its next_cursor back, with the same sort, as ?cursor=. total is exact."
           }
         },
         "required": [
           "alert",
           "events",
+          "events_page",
           "deliveries"
         ],
         "title": "AlertDetailView",
@@ -1172,6 +1177,94 @@
           "last_observed_at"
         ],
         "title": "AliasView",
+        "type": "object"
+      },
+      "AllSharesResponse": {
+        "description": "The current shares of every server: the rows ``/search`` searches in its ``shares``\ncategory, as a sortable, filterable, paged list.",
+        "properties": {
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "urn:ebm:contracts:explanation:1#/$defs/coverage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the collection behind this list is complete (ebm.explanation/1 coverage, from /api/v1/collection/status): unknown before anything was collected, so an empty list is never read as none exist. Null for a caller without collectors:read.",
+            "title": "Coverage"
+          },
+          "interpretation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One sentence explaining the interpretation. Null without q.",
+            "title": "Interpretation"
+          },
+          "interpreted_as": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sid",
+                  "unc_path",
+                  "server",
+                  "share",
+                  "name"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How q was read (the /search interpretation). Null without q.",
+            "title": "Interpreted As"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShareSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "q_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when q cannot match any share (a SID), so an empty list is not read as a clean estate.",
+            "title": "Q Note"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trimmed q, as /search reports it. Null when q was not sent.",
+            "title": "Query"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "AllSharesResponse",
         "type": "object"
       },
       "AppliedAceView": {
@@ -3393,12 +3486,16 @@
             "$ref": "#/components/schemas/ObjectCountsView"
           },
           "errors": {
-            "description": "Reported collector errors, grouped by code.",
+            "description": "Reported collector errors, grouped by code: one page (sort, limit and cursor page this list; the scopes and counts above are not paged).",
             "items": {
               "$ref": "#/components/schemas/ErrorGroupView"
             },
             "title": "Errors",
             "type": "array"
+          },
+          "errors_page": {
+            "$ref": "#/components/schemas/PageInfo",
+            "description": "Where this page of error groups sits in all of them: total is the number of distinct codes, exact."
           },
           "health": {
             "enum": [
@@ -3431,6 +3528,7 @@
           },
           "total_errors": {
             "default": 0,
+            "description": "Every reported error, across every code (not only this page).",
             "title": "Total Errors",
             "type": "integer"
           }
@@ -3438,7 +3536,8 @@
         "required": [
           "health",
           "summary",
-          "counts"
+          "counts",
+          "errors_page"
         ],
         "title": "CollectionOperationsResponse",
         "type": "object"
@@ -4862,6 +4961,94 @@
           "page"
         ],
         "title": "DirectMembersResponse",
+        "type": "object"
+      },
+      "DirectoriesResponse": {
+        "description": "The current directory inventory: the rows ``/search`` searches in its ``directories``\ncategory, as a sortable, filterable, paged list. Facts of the descriptor, never access.",
+        "properties": {
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "urn:ebm:contracts:explanation:1#/$defs/coverage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the collection behind this list is complete (ebm.explanation/1 coverage, from /api/v1/collection/status): unknown before anything was collected, so an empty list is never read as none exist. Null for a caller without collectors:read.",
+            "title": "Coverage"
+          },
+          "interpretation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One sentence explaining the interpretation. Null without q.",
+            "title": "Interpretation"
+          },
+          "interpreted_as": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sid",
+                  "unc_path",
+                  "server",
+                  "share",
+                  "name"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How q was read. A UNC path or server: the /search interpretation (a prefix). Any other term, a SID included: name (a substring of the path). Null without q.",
+            "title": "Interpreted As"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NtfsResourceSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
+          },
+          "q_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Always null here: every q matches directories (a UNC path or server as a prefix, any other term as a substring of the path). Kept so the envelope matches /shares.",
+            "title": "Q Note"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trimmed q, as /search reports it. Null when q was not sent.",
+            "title": "Query"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "title": "DirectoriesResponse",
         "type": "object"
       },
       "DirectoryHitView": {
@@ -7995,7 +8182,7 @@
         },
         "$id": "urn:ebm:contracts:persona:1",
         "additionalProperties": false,
-        "description": "A fictional demo persona. Presentation state only: holding or naming a persona grants nothing; the server authorizes every request from its own session and role bindings.",
+        "description": "A label for a demo account. Listing or naming it grants nothing. In ADG the label is not a separate identity: with sign_in passwordless_demo, signing in creates a real session for that account with the roles listed, and the server authorizes every request from that session and those roles.",
         "properties": {
           "contract": {
             "const": "ebm.persona/1",
@@ -8017,7 +8204,8 @@
             "type": "string"
           },
           "presentation_only": {
-            "const": true
+            "const": true,
+            "description": "Always true in the shared contract: the list entry is a label, and naming it grants nothing. It does not mean the account is a mock; with passwordless_demo the account itself is a real session with the listed roles."
           },
           "roles": {
             "description": "App role names, verbatim. Not normalized across apps.",
@@ -8057,7 +8245,7 @@
             "type": "array"
           },
           "notice": {
-            "description": "Presentation-only statement shown with the list.",
+            "description": "Statement shown with the list: each entry labels a real demo account, signing in creates a real session with that account's roles, and naming a persona grants nothing.",
             "minLength": 1,
             "type": "string"
           },
@@ -10665,6 +10853,17 @@
             "title": "Min Severity",
             "type": "string"
           },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          },
           "scope_key": {
             "anyOf": [
               {
@@ -12442,6 +12641,31 @@
         "title": "LivenessResponse",
         "type": "object"
       },
+      "MatchCountView": {
+        "description": "How many matches a searched category has, however many it shows.",
+        "properties": {
+          "match_count": {
+            "description": "Matches in the category, at most the cap.",
+            "title": "Match Count",
+            "type": "integer"
+          },
+          "match_count_kind": {
+            "description": "lower_bound once the count stopped at its cap (match_count is the cap).",
+            "enum": [
+              "exact",
+              "lower_bound"
+            ],
+            "title": "Match Count Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "match_count",
+          "match_count_kind"
+        ],
+        "title": "MatchCountView",
+        "type": "object"
+      },
       "MemberInclusion": {
         "description": "Which reached principals an effective-membership answer keeps.",
         "enum": [
@@ -14051,8 +14275,31 @@
                 "type": "null"
               }
             ],
-            "description": "Exact number of items across all pages, when the endpoint can count them cheaply. Null means not counted, never zero.",
+            "description": "Number of items across all pages, when the endpoint can count them cheaply; total_kind says how far to trust it. Null means not counted, never zero.",
             "title": "Total"
+          },
+          "total_kind": {
+            "default": "none",
+            "description": "exact: total is the whole size of the set. lower_bound: a bounded traversal or enumeration stopped at a limit (truncation names it); there may be more, so no page count may be shown. none: not counted. Defaults to exact when a total is given and none otherwise.",
+            "enum": [
+              "exact",
+              "lower_bound",
+              "none"
+            ],
+            "title": "Total Kind",
+            "type": "string"
+          },
+          "truncation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What stopped a lower_bound count, when total_kind says so.",
+            "title": "Truncation"
           }
         },
         "required": [
@@ -14305,8 +14552,31 @@
                 "type": "null"
               }
             ],
-            "description": "Exact number of items across all pages, when the endpoint can count them cheaply. Null means not counted, never zero.",
+            "description": "Number of items across all pages, when the endpoint can count them cheaply; total_kind says how far to trust it. Null means not counted, never zero.",
             "title": "Total"
+          },
+          "total_kind": {
+            "default": "none",
+            "description": "exact: total is the whole size of the set. lower_bound: a bounded traversal or enumeration stopped at a limit (truncation names it); there may be more, so no page count may be shown. none: not counted. Defaults to exact when a total is given and none otherwise.",
+            "enum": [
+              "exact",
+              "lower_bound",
+              "none"
+            ],
+            "title": "Total Kind",
+            "type": "string"
+          },
+          "truncation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What stopped a lower_bound count, when total_kind says so.",
+            "title": "Truncation"
           }
         },
         "required": [
@@ -15122,6 +15392,10 @@
           "limiting_layer": {
             "$ref": "#/components/schemas/LimitingLayer"
           },
+          "outcome": {
+            "$ref": "#/components/schemas/AccessOutcome",
+            "description": "granted, denied, no_grant or indeterminate: what the verdict is, so a list can be ordered and read by it. `access` is true only for granted."
+          },
           "principal": {
             "$ref": "#/components/schemas/PrincipalSummary"
           },
@@ -15140,6 +15414,7 @@
         "required": [
           "principal",
           "access",
+          "outcome",
           "rights",
           "certainty",
           "limiting_layer"
@@ -15446,7 +15721,7 @@
                 "type": "null"
               }
             ],
-            "description": "The search term, if any. A term starting S-1- is a SID prefix; anything else is the start of a display, account, UPN or last known name, case-insensitive.",
+            "description": "The search term, if any: a case-insensitive substring of the SID, display name, account name, UPN or last known name.",
             "title": "Query"
           }
         },
@@ -15913,7 +16188,8 @@
             "enum": [
               "oidc",
               "development",
-              "collector_key"
+              "collector_key",
+              "anonymous"
             ],
             "title": "Source",
             "type": "string"
@@ -16936,6 +17212,10 @@
           "limiting_layer": {
             "$ref": "#/components/schemas/LimitingLayer"
           },
+          "outcome": {
+            "$ref": "#/components/schemas/AccessOutcome",
+            "description": "granted, denied, no_grant or indeterminate: what the verdict is, so a list can be ordered and read by it. `access` is true only for granted."
+          },
           "resource": {
             "$ref": "#/components/schemas/ResourceRef"
           },
@@ -16956,6 +17236,7 @@
         "required": [
           "resource",
           "access",
+          "outcome",
           "rights",
           "certainty",
           "limiting_layer"
@@ -18917,6 +19198,14 @@
           "limit_per_category": {
             "title": "Limit Per Category",
             "type": "integer"
+          },
+          "match_counts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MatchCountView"
+            },
+            "description": "Matches per category that was searched. A category in not_searched has no entry: it was neither sorted nor counted.",
+            "title": "Match Counts",
+            "type": "object"
           },
           "not_searched": {
             "description": "Categories this account may not search. Reported so that an empty result is never mistaken for an absent object.",
@@ -24224,6 +24513,44 @@
             }
           },
           {
+            "description": "Narrow the candidates to one file server (its name, case-insensitive). Applied before the candidates are counted or evaluated, so it lowers the count the evaluate-all limit sees. It is part of the cursor: a cursor issued under a server is refused under another or under none. A value that matches nothing returns an empty list. One file server, case-insensitive. Applied to the candidates before they are counted or evaluated, so it lowers the count the evaluate-all limit sees; part of the cursor.",
+            "in": "query",
+            "name": "server",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Narrow the candidates to one file server (its name, case-insensitive). Applied before the candidates are counted or evaluated, so it lowers the count the evaluate-all limit sees. It is part of the cursor: a cursor issued under a server is refused under another or under none.",
+              "title": "Server"
+            }
+          },
+          {
+            "description": "Narrow the candidates to one directory and everything beneath it, as a UNC path (\\\\FS01\\Finance\\HR, case-insensitive; at least \\\\server\\share). Applied before the candidates are counted or evaluated. Part of the cursor. A malformed value is refused with 422; a well-formed value that matches nothing returns an empty list. A UNC path (at least \\\\server\\share): the directory and everything beneath it. Applied before counting and evaluating; part of the cursor.",
+            "in": "query",
+            "name": "path_prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Narrow the candidates to one directory and everything beneath it, as a UNC path (\\\\FS01\\Finance\\HR, case-insensitive; at least \\\\server\\share). Applied before the candidates are counted or evaluated. Part of the cursor.",
+              "title": "Path Prefix"
+            }
+          },
+          {
             "description": "How the principal reaches the data. 'remote_smb' applies the share ACL and the NTFS ACL and reports the intersection; 'local' applies only NTFS, which is what anyone who can log on to the server gets. One of: remote_smb, local. Any other value is refused with 422.",
             "in": "query",
             "name": "access_path",
@@ -24250,6 +24577,25 @@
               ],
               "description": "Which SIDs to assume are in the subject's access token beyond its observed memberships. Defaults from the subject's kind; the response always reports what was used and what it added.",
               "title": "Assumption"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: resource, access, rights, layer, certainty; a leading '-' reverses it. Default: resource. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- resource: the directory's comparison key (its case-folded UNC path); access: granted, denied, no_grant; rights: numeric mask value; layer: both, smb_share, ntfs, none; certainty: certain, at_most, at_least, uncertain.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
             }
           },
           {
@@ -24471,10 +24817,24 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "By resource key.",
+          "default_order": "By directory (its comparison key). The total counts candidates (names on an ACL, plus NULL DACLs), not grants.",
           "filters": [
             {
               "name": "host",
+              "repeatable": false,
+              "restricted": false,
+              "values": "pattern"
+            },
+            {
+              "name": "server",
+              "no_match": "empty",
+              "repeatable": false,
+              "restricted": false,
+              "values": "open"
+            },
+            {
+              "name": "path_prefix",
+              "no_match": "empty",
               "repeatable": false,
               "restricted": false,
               "values": "pattern"
@@ -24525,14 +24885,33 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "keyset",
-            "total": "absent"
+            "style": "offset",
+            "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "resource",
+            "direction": "minus_prefix",
+            "keys": [
+              "resource",
+              "access",
+              "rights",
+              "layer",
+              "certainty"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -24838,6 +25217,44 @@
             }
           },
           {
+            "description": "Narrow the candidates to one file server (its name, case-insensitive). Applied before the candidates are counted or evaluated, so it lowers the count the evaluate-all limit sees. It is part of the cursor: a cursor issued under a server is refused under another or under none. A value that matches nothing returns an empty list. One file server, case-insensitive. Applied to the candidates before they are counted or evaluated, so it lowers the count the evaluate-all limit sees; part of the cursor.",
+            "in": "query",
+            "name": "server",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Narrow the candidates to one file server (its name, case-insensitive). Applied before the candidates are counted or evaluated, so it lowers the count the evaluate-all limit sees. It is part of the cursor: a cursor issued under a server is refused under another or under none.",
+              "title": "Server"
+            }
+          },
+          {
+            "description": "Narrow the candidates to the shares whose name starts with this text (case-insensitive; no path separators). Combine it with server= for one server's shares. Applied before the candidates are counted or evaluated. Part of the cursor. A value that matches nothing returns an empty list. The start of a share name, case-insensitive. Applied before counting and evaluating; part of the cursor.",
+            "in": "query",
+            "name": "share",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Narrow the candidates to the shares whose name starts with this text (case-insensitive; no path separators). Combine it with server= for one server's shares. Applied before the candidates are counted or evaluated. Part of the cursor.",
+              "title": "Share"
+            }
+          },
+          {
             "description": "How the principal reaches the data. 'remote_smb' applies the share ACL and the NTFS ACL and reports the intersection; 'local' applies only NTFS, which is what anyone who can log on to the server gets. One of: remote_smb. Any other value is refused with 422. Here 'local' is refused: a share is reached remotely.",
             "in": "query",
             "name": "access_path",
@@ -24864,6 +25281,25 @@
               ],
               "description": "Which SIDs to assume are in the subject's access token beyond its observed memberships. Defaults from the subject's kind; the response always reports what was used and what it added.",
               "title": "Assumption"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: share, server, name, access, rights, layer, certainty; a leading '-' reverses it. Default: share. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- share: server, then share name; access: granted, denied, no_grant; rights: numeric mask value; layer: both, smb_share, ntfs, none; certainty: certain, at_most, at_least, uncertain.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
             }
           },
           {
@@ -25085,13 +25521,27 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "By share key.",
+          "default_order": "By share (server, then name). The total counts candidates, not grants.",
           "filters": [
             {
               "name": "host",
               "repeatable": false,
               "restricted": false,
               "values": "pattern"
+            },
+            {
+              "name": "server",
+              "no_match": "empty",
+              "repeatable": false,
+              "restricted": false,
+              "values": "open"
+            },
+            {
+              "name": "share",
+              "no_match": "empty",
+              "repeatable": false,
+              "restricted": false,
+              "values": "open"
             },
             {
               "name": "access_path",
@@ -25139,21 +25589,42 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "keyset",
-            "total": "absent"
+            "style": "offset",
+            "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "share",
+            "direction": "minus_prefix",
+            "keys": [
+              "share",
+              "server",
+              "name",
+              "access",
+              "rights",
+              "layer",
+              "certainty"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
     },
     "/api/v1/access/resources/{resource}/principals": {
       "get": {
-        "description": "List who can reach a directory, with the membership chain that explains each one.\n\nBounded by expanding each **trustee** of the ACL downward once rather than evaluating\nevery principal in the domain: a principal's rights here depend only on which of this\nACL's trustees it belongs to.\n\nPaged by offset, because the list is recomputed per page out of a traversal rather than\nread from an index — the same trade the recursive membership endpoints make, and for\nthe same reason. Read ``enumeration.complete`` before treating the listing as everybody. Query parameter names this operation does not read are ignored (C8).",
+        "description": "List who can reach a directory, with the membership chain that explains each one.\n\nBounded by expanding each **trustee** of the ACL downward once rather than evaluating\nevery principal in the domain: a principal's rights here depend only on which of this\nACL's trustees it belongs to.\n\nPaged by offset and a digest of the ordering, because the list is recomputed per page out\nof a traversal rather than read from an index. Ordering by what the engine says (access,\nrights, certainty, layer) runs the unchanged engine over every candidate, bounded by the\nevaluate-all cap. Read ``enumeration.complete`` before treating the listing as everybody. Query parameter names this operation does not read are ignored (C8).",
         "operationId": "resource_principals_api_v1_access_resources__resource__principals_get",
         "parameters": [
           {
@@ -25190,6 +25661,25 @@
               "$ref": "#/components/schemas/MemberInclusion",
               "default": "non_groups",
               "description": "Which reached principals to report. 'non_groups' (the default) keeps users, computers, well-known SIDs and anything ADG cannot classify; 'users' keeps only accounts; 'all' includes the nested groups themselves."
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: key, identity, through, access, rights, layer, certainty; a leading '-' reverses it. Default: key. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- key: the principal's storage key; access: granted, denied, no_grant; rights: numeric mask value; layer: both, smb_share, ntfs, none; certainty: certain, at_most, at_least, uncertain.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
             }
           },
           {
@@ -25381,7 +25871,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "The enumeration's own order (principals reached through the ACL, then nesting).",
+          "default_order": "By principal key. An engine key (access, rights, layer, certainty) is the unchanged engine run over every candidate, refused past a cap.",
           "filters": [
             {
               "name": "access_path",
@@ -25432,21 +25922,42 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "offset",
             "total": "lower_bound"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "key",
+            "direction": "minus_prefix",
+            "keys": [
+              "key",
+              "identity",
+              "through",
+              "access",
+              "rights",
+              "layer",
+              "certainty"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
     },
     "/api/v1/alerts": {
       "get": {
-        "description": "Alerts, newest first.\n\nUnlike the risk report, the default here is **every status**. A transient alert never\nresolves, so filtering to open alerts by default would be a filter that does nothing for\nthree of the four triggers while looking like it does something. Query parameter names this operation does not read are ignored (C8).",
+        "description": "Alerts, newest first by default; sortable by any column.\n\nUnlike the risk report, the default here is **every status**. A transient alert never\nresolves, so filtering to open alerts by default would be a filter that does nothing for\nthree of the four triggers while looking like it does something. Query parameter names this operation does not read are ignored (C8).",
         "operationId": "list_alerts_api_v1_alerts_get",
         "parameters": [
           {
@@ -25527,6 +26038,44 @@
             }
           },
           {
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on summary, watch_label, trigger, resource_key, share_key, principal_key). Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: state, summary, watch_label, last_raised_at, first_raised_at, last_notified_at, occurrence_count, suppressed_total, trigger; a leading '-' reverses it. Default: -last_raised_at. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- state: open, notice, resolved (lifecycle; a transient alert is a notice).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page.",
             "in": "query",
             "name": "limit",
@@ -25546,14 +26095,14 @@
             }
           },
           {
-            "description": "next_cursor from the previous page, unmodified. A malformed one is refused with 422 invalid_cursor.",
+            "description": "next_cursor from the previous page, unmodified. A malformed one is refused with 422 invalid_cursor; so is one issued for another list, filter, sort or caller, and one whose position no longer exists (reason stale: start again at page 1).",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -25638,7 +26187,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "Most recently raised first, then by alert key.",
+          "default_order": "Most recently raised first, then by alert key (descending).",
           "filters": [
             {
               "name": "status",
@@ -25668,14 +26217,54 @@
           ],
           "incomplete_signals": [],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
+            "style": "keyset",
             "total": "exact_visible"
           },
-          "search": null,
-          "sort": null,
+          "search": {
+            "cap": null,
+            "fields": [
+              "summary",
+              "watch_label",
+              "trigger",
+              "resource_key",
+              "share_key",
+              "principal_key"
+            ],
+            "match": "substring",
+            "max_length": 256,
+            "min_length": 2,
+            "normalization": "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed.",
+            "param": "q",
+            "screening": null,
+            "visible_fields_only": true
+          },
+          "sort": {
+            "default": "-last_raised_at",
+            "direction": "minus_prefix",
+            "keys": [
+              "state",
+              "summary",
+              "watch_label",
+              "last_raised_at",
+              "first_raised_at",
+              "last_notified_at",
+              "occurrence_count",
+              "suppressed_total",
+              "trigger"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -26291,7 +26880,7 @@
     },
     "/api/v1/alerts/{key}": {
       "get": {
-        "description": "The alert, its whole event history including the suppressed occurrences, and its\ndeliveries.\n\nThe suppressed events are the point of this route. Without them, an operator asking \"why\nwas I not told about the other four changes\" has no answer, and a cooldown becomes\nindistinguishable from a pipeline that silently dropped them.",
+        "description": "The alert, its event history including the suppressed occurrences (paged, with a\ntotal), and its deliveries.\n\nThe suppressed events are the point of this route. Without them, an operator asking \"why\nwas I not told about the other four changes\" has no answer, and a cooldown becomes\nindistinguishable from a pipeline that silently dropped them. Query parameter names this operation does not read are ignored (C8).",
         "operationId": "get_alert_api_v1_alerts__key__get",
         "parameters": [
           {
@@ -26306,6 +26895,62 @@
               "pattern": "^[0-9a-f]{64}$",
               "title": "Key",
               "type": "string"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: occurred_at, recorded_at, transition, notified, folds, suppression_reason, summary; a leading '-' reverses it. Default: -occurred_at. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- transition: raised, reopened, repeated, suppressed, resolved (lifecycle); notified: false (held back), true (delivered); suppression_reason: identical_content, within_cooldown, watch_disabled.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "next_cursor from the previous page, unmodified. A malformed one is refused with 422 invalid_cursor; so is one issued for another list, filter, sort or caller, and one whose position no longer exists (reason stale: start again at page 1).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
             }
           },
           {
@@ -26395,7 +27040,44 @@
         "summary": "One alert, every occurrence, and where each went",
         "tags": [
           "alerts"
-        ]
+        ],
+        "x-ebm-query": {
+          "contract": "ebm.query/1",
+          "default_order": "The `events` list: newest occurrence first, then by event id (descending). `deliveries` is not paged.",
+          "filters": [],
+          "incomplete_signals": [],
+          "paging": {
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
+            "limit_default": 100,
+            "limit_max": 500,
+            "style": "keyset",
+            "total": "exact_visible"
+          },
+          "search": null,
+          "sort": {
+            "default": "-occurred_at",
+            "direction": "minus_prefix",
+            "keys": [
+              "occurred_at",
+              "recorded_at",
+              "transition",
+              "notified",
+              "folds",
+              "suppression_reason",
+              "summary"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
+          "unknown_names": "ignored"
+        }
       }
     },
     "/api/v1/changes": {
@@ -26602,6 +27284,44 @@
             }
           },
           {
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on key, container_key, related_key, rule_ids, reasons). Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: at, object, kind, action, significance, severity, direction, rule; a leading '-' reverses it. Default: -at. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- at: when the resulting version opened (not when the change happened); object: the object key (case-folded); no display name is resolved here; kind: by kind name; action: added, modified, removed, first_observed; significance: security, metadata, noise; severity: critical, high, medium, low, info; direction: broadened, narrowed, mixed, neutral.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Changes per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -26714,7 +27434,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "Newest version first, then by version id.",
+          "default_order": "Newest version first, then by version id (-at). Any other key orders the whole window, then the object key.",
           "filters": [
             {
               "name": "from",
@@ -26797,14 +27517,52 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "keyset",
-            "total": "absent"
+            "style": "offset",
+            "total": "lower_bound"
           },
-          "search": null,
-          "sort": null,
+          "search": {
+            "cap": null,
+            "fields": [
+              "key",
+              "container_key",
+              "related_key",
+              "rule_ids",
+              "reasons"
+            ],
+            "match": "substring",
+            "max_length": 256,
+            "min_length": 2,
+            "normalization": "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed.",
+            "param": "q",
+            "screening": null,
+            "visible_fields_only": true
+          },
+          "sort": {
+            "default": "-at",
+            "direction": "minus_prefix",
+            "keys": [
+              "at",
+              "object",
+              "kind",
+              "action",
+              "significance",
+              "severity",
+              "direction",
+              "rule"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -27887,9 +28645,65 @@
     },
     "/api/v1/collection/operations": {
       "get": {
-        "description": "Everything the collector status page renders, in five statements.\n\nThe health verdict is the *same* one ``/status`` returns, folded from the same latest\nruns — so an operator told the estate is incomplete and a viewer reading the coverage\nbanner are never looking at two different answers.",
+        "description": "Everything the collector status page renders, in five statements.\n\nThe health verdict is the *same* one ``/status`` returns, folded from the same latest\nruns — so an operator told the estate is incomplete and a viewer reading the coverage\nbanner are never looking at two different answers. Query parameter names this operation does not read are ignored (C8).",
         "operationId": "collection_operations_api_v1_collection_operations_get",
         "parameters": [
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: code, count, collectors, latest_occurred_at, examples; a leading '-' reverses it. Default: -count. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- collectors: the sorted collector names, compared as one text; examples: the smallest named target, case-insensitive.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Items per page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "next_cursor from the previous page, unmodified. A malformed one is refused with 422 invalid_cursor; so is one issued for another list, filter, sort or caller, and one whose position no longer exists (reason stale: start again at page 1).",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -27962,7 +28776,42 @@
         "summary": "Collector operations: last success, last failure, completeness, counts, errors",
         "tags": [
           "collection"
-        ]
+        ],
+        "x-ebm-query": {
+          "contract": "ebm.query/1",
+          "default_order": "The `errors` list: the most-reported code first, then by code (descending). `scopes` and `counts` are not paged.",
+          "filters": [],
+          "incomplete_signals": [],
+          "paging": {
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
+            "limit_default": 20,
+            "limit_max": 500,
+            "style": "keyset",
+            "total": "exact_visible"
+          },
+          "search": null,
+          "sort": {
+            "default": "-count",
+            "direction": "minus_prefix",
+            "keys": [
+              "code",
+              "count",
+              "collectors",
+              "latest_occurred_at",
+              "examples"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
+          "unknown_names": "ignored"
+        }
       }
     },
     "/api/v1/collection/status": {
@@ -28133,6 +28982,340 @@
         "tags": [
           "demo"
         ]
+      }
+    },
+    "/api/v1/directories": {
+      "get": {
+        "description": "Query parameter names this operation does not read are ignored (C8).",
+        "operationId": "list_directories_api_v1_directories_get",
+        "parameters": [
+          {
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on path). A UNC path or a server (\\\\fs01) is read as /search reads it: a prefix of the case-folded canonical path, the same predicate as the directories category of /search. Any other term (a name or a SID) is a case-insensitive substring of the path, %, _ and \\ matching themselves, and is reported as interpreted_as name. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Only directories on this server (its host name, case-insensitive). A value that matches nothing returns an empty list. A host name, case-insensitive; one with no directories gives an empty list.",
+            "in": "query",
+            "name": "server",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only directories on this server (its host name, case-insensitive).",
+              "title": "Server"
+            }
+          },
+          {
+            "description": "Only directories under this share (a share key or a UNC path). A malformed value is refused with 422; a well-formed value that matches nothing returns an empty list. A share key (fs01|finance) or a UNC path; part of the cursor.",
+            "in": "query",
+            "name": "share",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only directories under this share (a share key or a UNC path).",
+              "title": "Share"
+            }
+          },
+          {
+            "description": "true: only directories whose DACL differs from the parent's.",
+            "in": "query",
+            "name": "acl_boundary",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: only directories whose DACL differs from the parent's.",
+              "title": "Acl Boundary"
+            }
+          },
+          {
+            "description": "Only directories, or only files. One of: directory, file. Any other value is refused with 422.",
+            "in": "query",
+            "name": "resource_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "directory",
+                    "file"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only directories, or only files.",
+              "title": "Resource Kind"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: path, key, server_key, share_key, local_path, is_share_root, depth_from_share_root, owner_sid, group_sid, dacl_present, dacl_protected, inheritance_enabled, is_acl_boundary, grants_everyone_full_access, denies_everyone, declared_ace_count, resource_kind, parent_path, boundary_reason; a leading '-' reverses it. Default: path. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- key: the case-folded canonical UNC path; is_share_root: false, true; owner_sid: numeric sub-authorities; group_sid: numeric sub-authorities; dacl_present: false, true; dacl_protected: false, true; inheritance_enabled: false, true; is_acl_boundary: false, true; grants_everyone_full_access: false, true; denies_everyone: false, true; resource_kind: directory, file; boundary_reason: alphabetical by the reason token (not a severity).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Items per page (default 100).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Items per page (default 100).",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "Opaque cursor from a previous response's next_cursor.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque cursor from a previous response's next_cursor.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoriesResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbmError"
+                }
+              }
+            },
+            "description": "q outside 2 to 256 characters, a filter that is not a server, share, boolean or kind, an unknown sort key, or a cursor issued for another query.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbmError"
+                }
+              }
+            },
+            "description": "query_timeout (C18): The request took too long and was stopped. A change it asked for may or may not have been made: read it again before retrying.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Directories ADG holds a descriptor for",
+        "tags": [
+          "resources"
+        ],
+        "x-ebm-query": {
+          "contract": "ebm.query/1",
+          "default_order": "By path (case-insensitive), then by directory key.",
+          "filters": [
+            {
+              "name": "server",
+              "no_match": "empty",
+              "repeatable": false,
+              "restricted": false,
+              "values": "open"
+            },
+            {
+              "name": "share",
+              "no_match": "empty",
+              "repeatable": false,
+              "restricted": false,
+              "values": "pattern"
+            },
+            {
+              "name": "acl_boundary",
+              "repeatable": false,
+              "restricted": false,
+              "values": "boolean"
+            },
+            {
+              "name": "resource_kind",
+              "repeatable": false,
+              "restricted": false,
+              "values": "closed"
+            }
+          ],
+          "incomplete_signals": [
+            {
+              "pointer": "/coverage"
+            },
+            {
+              "route": "/api/v1/collection/status"
+            }
+          ],
+          "paging": {
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
+            "limit_default": 100,
+            "limit_max": 500,
+            "style": "keyset",
+            "total": "exact_visible"
+          },
+          "search": {
+            "cap": null,
+            "fields": [
+              "path"
+            ],
+            "match": "substring",
+            "max_length": 256,
+            "min_length": 2,
+            "normalization": "A UNC path or a server (\\\\fs01) is read as /search reads it: a prefix of the case-folded canonical path, the same predicate as the directories category of /search. Any other term (a name or a SID) is a case-insensitive substring of the path, %, _ and \\ matching themselves, and is reported as interpreted_as name.",
+            "param": "q",
+            "screening": null,
+            "visible_fields_only": true
+          },
+          "sort": {
+            "default": "path",
+            "direction": "minus_prefix",
+            "keys": [
+              "path",
+              "key",
+              "server_key",
+              "share_key",
+              "local_path",
+              "is_share_root",
+              "depth_from_share_root",
+              "owner_sid",
+              "group_sid",
+              "dacl_present",
+              "dacl_protected",
+              "inheritance_enabled",
+              "is_acl_boundary",
+              "grants_everyone_full_access",
+              "denies_everyone",
+              "declared_ace_count",
+              "resource_kind",
+              "parent_path",
+              "boundary_reason"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
+          "unknown_names": "ignored"
+        }
       }
     },
     "/api/v1/explanations/access": {
@@ -28700,6 +29883,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: name, focus, status, baseline_at, due_at, item_count, comment_requirement, generated_at, activated_at, closed_at, created_by_subject, created_at; a leading '-' reverses it. Default: -created_at. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- status: draft, active, closed, canceled (lifecycle position, not priority).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page.",
             "in": "query",
             "name": "limit",
@@ -28726,6 +29928,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -28811,7 +30014,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "Newest campaign first, then by campaign id.",
+          "default_order": "Newest campaign first, then by campaign id (descending).",
           "filters": [
             {
               "name": "status",
@@ -28828,14 +30031,40 @@
           ],
           "incomplete_signals": [],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
-            "total": "absent"
+            "style": "keyset",
+            "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "-created_at",
+            "direction": "minus_prefix",
+            "keys": [
+              "name",
+              "focus",
+              "status",
+              "baseline_at",
+              "due_at",
+              "item_count",
+              "comment_requirement",
+              "generated_at",
+              "activated_at",
+              "closed_at",
+              "created_by_subject",
+              "created_at"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       },
@@ -30240,6 +31469,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: target, principal, principal_sid, focus, target_kind, grants, certainty, status, decided_at, created_at; a leading '-' reverses it. Default: target. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- target: the stored (case-folded) key; principal_sid: numeric sub-authorities; certainty: observed, inferred, backfilled, unobserved (the order the schema declares); status: pending, decided.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page.",
             "in": "query",
             "name": "limit",
@@ -30266,6 +31514,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -30403,14 +31652,38 @@
           ],
           "incomplete_signals": [],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
+            "style": "keyset",
             "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "target",
+            "direction": "minus_prefix",
+            "keys": [
+              "target",
+              "principal",
+              "principal_sid",
+              "focus",
+              "target_kind",
+              "grants",
+              "certainty",
+              "status",
+              "decided_at",
+              "created_at"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -31767,6 +33040,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: depth, principal, sid, kind, chain, via_foreign_security_principal; a leading '-' reverses it. Default: depth. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- sid: numeric sub-authorities (S-1-5-21-...-512 before -1104); kind: user, managed_service_account, domain_group, local_group, computer, well_known, foreign_security_principal, unresolved (a label order, not a privilege order); chain: the chain compared label by label from the queried principal; a chain that is a prefix of another sorts first; via_foreign_security_principal: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -31794,6 +33086,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -31985,7 +33278,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "The traversal's own order, stable while the estate is.",
+          "default_order": "By hops from the group, then by principal key.",
           "filters": [
             {
               "name": "host",
@@ -32033,14 +33326,34 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "offset",
             "total": "lower_bound"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "depth",
+            "direction": "minus_prefix",
+            "keys": [
+              "depth",
+              "principal",
+              "sid",
+              "kind",
+              "chain",
+              "via_foreign_security_principal"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -32084,6 +33397,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: counterpart_key, principal, edge_kind, first_observed_at, last_observed_at, is_foreign_security_principal; a leading '-' reverses it. Default: counterpart_key. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- edge_kind: directory_group_member, primary_group, local_group_member, well_known_implicit; is_foreign_security_principal: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -32111,6 +33443,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -32244,14 +33577,34 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "keyset",
             "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "counterpart_key",
+            "direction": "minus_prefix",
+            "keys": [
+              "counterpart_key",
+              "principal",
+              "edge_kind",
+              "first_observed_at",
+              "last_observed_at",
+              "is_foreign_security_principal"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -32673,7 +34026,7 @@
             }
           },
           {
-            "description": "A SID prefix (S-1-...) or the start of a name. Search (prefix match on sid, display_name, sam_account_name, user_principal_name, last_known_name). Names case-insensitive; a DOMAIN\\name term is matched on the name after the last backslash, and a term with nothing after its last backslash (a bare DOMAIN\\) is matched whole as a literal prefix, as /api/v1/search matches it; a term starting S-1- is upper-cased and matched against the SID. Enforced length 1 to 256 characters; a term outside it is refused with 422.",
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on sid, display_name, sam_account_name, user_principal_name, last_known_name). Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -32687,7 +34040,7 @@
                   "type": "null"
                 }
               ],
-              "description": "A SID prefix (S-1-...) or the start of a name.",
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
               "title": "Q"
             }
           },
@@ -32701,6 +34054,25 @@
               "description": "groups: leave out machine-local groups, the ones that exist on one computer (BUILTIN\\Administrators on a file server). Active Directory groups of every scope stay, Domain Local included: that is a domain group's scope, not a local group.",
               "title": "Exclude Local",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: principal_key, name, sam_account_name, user_principal_name, sid, enabled, direct_group_count, direct_member_count, kind, group_scope; a leading '-' reverses it. Default: principal_key. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- sid: numeric sub-authorities (S-1-5-21-...-512 before -1104); enabled: false, true; kind: user, managed_service_account, domain_group, local_group, computer, well_known, foreign_security_principal, unresolved (a label order, not a privilege order); group_scope: global, domain_local, universal, builtin_local, unknown.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
             }
           },
           {
@@ -32731,6 +34103,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -32810,7 +34183,7 @@
             "bearer": []
           }
         ],
-        "summary": "The users or the groups ADG has observed, searchable by SID or name prefix",
+        "summary": "The users or the groups ADG has observed, searchable by a part of a SID or name",
         "tags": [
           "graph"
         ],
@@ -32840,7 +34213,13 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "keyset",
@@ -32855,15 +34234,33 @@
               "user_principal_name",
               "last_known_name"
             ],
-            "match": "prefix",
+            "match": "substring",
             "max_length": 256,
-            "min_length": 1,
-            "normalization": "Names case-insensitive; a DOMAIN\\name term is matched on the name after the last backslash, and a term with nothing after its last backslash (a bare DOMAIN\\) is matched whole as a literal prefix, as /api/v1/search matches it; a term starting S-1- is upper-cased and matched against the SID.",
+            "min_length": 2,
+            "normalization": "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed.",
             "param": "q",
             "screening": null,
             "visible_fields_only": true
           },
-          "sort": null,
+          "sort": {
+            "default": "principal_key",
+            "direction": "minus_prefix",
+            "keys": [
+              "principal_key",
+              "name",
+              "sam_account_name",
+              "user_principal_name",
+              "sid",
+              "enabled",
+              "direct_group_count",
+              "direct_member_count",
+              "kind",
+              "group_scope"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -33062,6 +34459,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: counterpart_key, principal, edge_kind, first_observed_at, last_observed_at, is_foreign_security_principal, depth, sid, kind, chain, via_foreign_security_principal; a leading '-' reverses it. Default: counterpart_key. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- edge_kind: directory_group_member, primary_group, local_group_member, well_known_implicit; is_foreign_security_principal: false, true; sid: numeric sub-authorities (S-1-5-21-...-512 before -1104); kind: user, managed_service_account, domain_group, local_group, computer, well_known, foreign_security_principal, unresolved (a label order, not a privilege order); chain: the chain compared label by label from the queried principal; a chain that is a prefix of another sorts first; via_foreign_security_principal: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -33089,6 +34505,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -33288,7 +34705,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "direct: by group key, then by edge key. effective: the traversal's own order.",
+          "default_order": "direct: by group key, then by edge key. effective: by hops, then by principal key.",
           "filters": [
             {
               "name": "host",
@@ -33336,14 +34753,39 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "offset",
             "total": "lower_bound"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "counterpart_key",
+            "direction": "minus_prefix",
+            "keys": [
+              "counterpart_key",
+              "principal",
+              "edge_kind",
+              "first_observed_at",
+              "last_observed_at",
+              "is_foreign_security_principal",
+              "depth",
+              "sid",
+              "kind",
+              "chain",
+              "via_foreign_security_principal"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -33618,6 +35060,44 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: share, server, name, share_type, local_path, description, concurrent_user_limit, caching_mode, is_special, is_hidden, is_administrative, carries_file_permissions; a leading '-' reverses it. Default: share. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- share: server, then share name; share_type: disk, print, ipc, device, unknown; is_special: false, true; is_hidden: false, true; is_administrative: false, true; carries_file_permissions: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Order of the entries inside each share: a key of the share ACL list (GET /shares/{share}/acl), with a leading `-` for descending. Default: the ACL's own evaluation order. It does not change which shares are listed or their order. One of: order_index, ace_type, trustee, trustee_sid, first_observed_at, last_observed_at, right, access_mask, permission, -order_index, -ace_type, -trustee, -trustee_sid, -first_observed_at, -last_observed_at, -right, -access_mask, -permission. Any other value is refused with 422.",
+            "in": "query",
+            "name": "ace_sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order of the entries inside each share: a key of the share ACL list (GET /shares/{share}/acl), with a leading `-` for descending. Default: the ACL's own evaluation order. It does not change which shares are listed or their order.",
+              "title": "Ace Sort"
+            }
+          },
+          {
             "description": "Items per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -33645,6 +35125,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -33730,8 +35211,15 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "By share key.",
-          "filters": [],
+          "default_order": "By share (server, then name); the entries inside each share keep the ACL's own order unless ace_sort says otherwise.",
+          "filters": [
+            {
+              "name": "ace_sort",
+              "repeatable": false,
+              "restricted": false,
+              "values": "closed"
+            }
+          ],
           "incomplete_signals": [
             {
               "pointer": "/coverage"
@@ -33741,14 +35229,40 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "keyset",
             "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "share",
+            "direction": "minus_prefix",
+            "keys": [
+              "share",
+              "server",
+              "name",
+              "share_type",
+              "local_path",
+              "description",
+              "concurrent_user_limit",
+              "caching_mode",
+              "is_special",
+              "is_hidden",
+              "is_administrative",
+              "carries_file_permissions"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -35731,6 +37245,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: order_index, ace_type, trustee, trustee_sid, first_observed_at, last_observed_at, access_mask, rights, ace_flags, source, inherited_from, is_inheritable, applies_to_this_object; a leading '-' reverses it. Default: order_index. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- order_index: canonical ACE order; ace_type: deny, allow (the canonical evaluation order, not a severity); trustee_sid: numeric sub-authorities; rights: numeric access mask (the named rights render it); deterministic only; source: explicit, inherited; is_inheritable: false, true; applies_to_this_object: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -35758,6 +37291,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -35869,14 +37403,41 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
+            "style": "keyset",
             "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "order_index",
+            "direction": "minus_prefix",
+            "keys": [
+              "order_index",
+              "ace_type",
+              "trustee",
+              "trustee_sid",
+              "first_observed_at",
+              "last_observed_at",
+              "access_mask",
+              "rights",
+              "ace_flags",
+              "source",
+              "inherited_from",
+              "is_inheritable",
+              "applies_to_this_object"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -36158,6 +37719,44 @@
             }
           },
           {
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on rule title, rule_id, resource_key, share_key, principal_key). Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: severity, title, where, confidence, first_detected_at, last_evaluated_at, resolved_at, occurrence_count, evidence_count, rule_id, status; a leading '-' reverses it. Default: severity. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- severity: critical, high, medium, low, informational (the rule's assigned severity); confidence: confirmed, probable, possible (how firmly the engine established it); status: open, resolved (lifecycle).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page.",
             "in": "query",
             "name": "limit",
@@ -36177,14 +37776,14 @@
             }
           },
           {
-            "description": "next_cursor from the previous page, unmodified. A malformed one is refused with 422 invalid_cursor.",
+            "description": "next_cursor from the previous page, unmodified. A malformed one is refused with 422 invalid_cursor; so is one issued for another list, filter, sort or caller, and one whose position no longer exists (reason stale: start again at page 1).",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 512,
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -36269,7 +37868,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "Most severe first, then most confident, then first detected.",
+          "default_order": "Most severe first, then most confident, then first detected, then by finding key.",
           "filters": [
             {
               "name": "status",
@@ -36331,14 +37930,55 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
+            "style": "keyset",
             "total": "exact_visible"
           },
-          "search": null,
-          "sort": null,
+          "search": {
+            "cap": null,
+            "fields": [
+              "rule title",
+              "rule_id",
+              "resource_key",
+              "share_key",
+              "principal_key"
+            ],
+            "match": "substring",
+            "max_length": 256,
+            "min_length": 2,
+            "normalization": "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed.",
+            "param": "q",
+            "screening": null,
+            "visible_fields_only": true
+          },
+          "sort": {
+            "default": "severity",
+            "direction": "minus_prefix",
+            "keys": [
+              "severity",
+              "title",
+              "where",
+              "confidence",
+              "first_detected_at",
+              "last_evaluated_at",
+              "resolved_at",
+              "occurrence_count",
+              "evidence_count",
+              "rule_id",
+              "status"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -36655,6 +38295,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: started_at, completed_at, status, incremental, collector, collector_host, method, collector_version, target, mode, job, batch_count_received, observation_count_applied, affirmation_count_applied, error_count, downgrade_reason; a leading '-' reverses it. Default: -started_at. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- status: failed, partial, canceled, running, pending, succeeded (attention first; not a severity); incremental: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page.",
             "in": "query",
             "name": "limit",
@@ -36681,6 +38340,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -36766,7 +38426,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "Newest run first, then by run id.",
+          "default_order": "Newest run first, then by run id (descending).",
           "filters": [
             {
               "name": "collector",
@@ -36783,14 +38443,44 @@
           ],
           "incomplete_signals": [],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
+            "style": "keyset",
             "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "-started_at",
+            "direction": "minus_prefix",
+            "keys": [
+              "started_at",
+              "completed_at",
+              "status",
+              "incremental",
+              "collector",
+              "collector_host",
+              "method",
+              "collector_version",
+              "target",
+              "mode",
+              "job",
+              "batch_count_received",
+              "observation_count_applied",
+              "affirmation_count_applied",
+              "error_count",
+              "downgrade_reason"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       },
@@ -37443,7 +39133,7 @@
         "operationId": "search_api_v1_search_get",
         "parameters": [
           {
-            "description": "A SID, a UNC path, a share name, or the start of a display name. Search (prefix match on sid, display_name, sam_account_name, user_principal_name, last_known_name, server_key, dns_host_name, share_name, path). Case-insensitive. The term is first read by shape (a SID, a UNC path, a server, or a name) and only the matching categories are searched; the answer's interpretation says which. A SID-shaped term is matched exactly against sid, not as a prefix (use /api/v1/principals?q= for a SID prefix); path is matched on the case-folded path. Enforced length 2 to 512 characters; a term outside it is refused with 422. At most 10 hits per category; /truncated names a category that had more.",
+            "description": "A SID, a UNC path, a share name, or the start of a display name. Search (substring match on sid, display_name, sam_account_name, user_principal_name, last_known_name, server_key, dns_host_name, share_name, path). Case-insensitive. The term is first read by shape (a SID, a UNC path, a server, or a name) and only the matching categories are searched; the answer's interpretation says which. A SID-shaped term is matched exactly against sid, not as part of one (use /api/v1/principals?q= for part of a SID); a name is matched as a substring; a UNC path is matched from its start, on the case-folded path. Enforced length 2 to 512 characters; a term outside it is refused with 422. At most 10 hits per category; /truncated names a category that had more.",
             "in": "query",
             "name": "q",
             "required": true,
@@ -37453,6 +39143,25 @@
               "minLength": 1,
               "title": "Q",
               "type": "string"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: name, identifier, detail; a leading '-' reverses it. Default: name. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- identifier: the key that addresses the hit.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
             }
           },
           {
@@ -37530,7 +39239,7 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "By category; inside one, identities by display name and the rest by key.",
+          "default_order": "Each category sorted by the chosen key (default name), then cut to the cap; match_counts states each searched category's total.",
           "filters": [],
           "incomplete_signals": [
             {
@@ -37567,15 +39276,26 @@
               "share_name",
               "path"
             ],
-            "match": "prefix",
+            "match": "substring",
             "max_length": 512,
             "min_length": 2,
-            "normalization": "Case-insensitive. The term is first read by shape (a SID, a UNC path, a server, or a name) and only the matching categories are searched; the answer's interpretation says which. A SID-shaped term is matched exactly against sid, not as a prefix (use /api/v1/principals?q= for a SID prefix); path is matched on the case-folded path.",
+            "normalization": "Case-insensitive. The term is first read by shape (a SID, a UNC path, a server, or a name) and only the matching categories are searched; the answer's interpretation says which. A SID-shaped term is matched exactly against sid, not as part of one (use /api/v1/principals?q= for part of a SID); a name is matched as a substring; a UNC path is matched from its start, on the case-folded path.",
             "param": "q",
             "screening": null,
             "visible_fields_only": false
           },
-          "sort": null,
+          "sort": {
+            "default": "name",
+            "direction": "minus_prefix",
+            "keys": [
+              "name",
+              "identifier",
+              "detail"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -37585,6 +39305,44 @@
         "description": "Query parameter names this operation does not read are ignored (C8).",
         "operationId": "list_servers_api_v1_servers_get",
         "parameters": [
+          {
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on server_key, name, dns_host_name, netbios_name, operating_system). Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: server_key, name, dns_host_name, netbios_name, computer_sid, domain_sid, is_domain_member, operating_system, share_count; a leading '-' reverses it. Default: server_key. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- computer_sid: numeric sub-authorities; domain_sid: numeric sub-authorities; is_domain_member: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
           {
             "description": "Items per page (default 100).",
             "in": "query",
@@ -37613,6 +39371,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -37709,14 +39468,53 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "keyset",
             "total": "exact_visible"
           },
-          "search": null,
-          "sort": null,
+          "search": {
+            "cap": null,
+            "fields": [
+              "server_key",
+              "name",
+              "dns_host_name",
+              "netbios_name",
+              "operating_system"
+            ],
+            "match": "substring",
+            "max_length": 256,
+            "min_length": 2,
+            "normalization": "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed.",
+            "param": "q",
+            "screening": null,
+            "visible_fields_only": true
+          },
+          "sort": {
+            "default": "server_key",
+            "direction": "minus_prefix",
+            "keys": [
+              "server_key",
+              "name",
+              "dns_host_name",
+              "netbios_name",
+              "computer_sid",
+              "domain_sid",
+              "is_domain_member",
+              "operating_system",
+              "share_count"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -37849,6 +39647,44 @@
             }
           },
           {
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on name, unc_path, description, local_path). Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: share, server, name, share_type, local_path, description, concurrent_user_limit, caching_mode, is_special, is_hidden, is_administrative, carries_file_permissions; a leading '-' reverses it. Default: share. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- share: server, then share name; share_type: disk, print, ipc, device, unknown; is_special: false, true; is_hidden: false, true; is_administrative: false, true; carries_file_permissions: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -37876,6 +39712,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -37972,14 +39809,303 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
             "style": "keyset",
             "total": "exact_visible"
           },
-          "search": null,
-          "sort": null,
+          "search": {
+            "cap": null,
+            "fields": [
+              "name",
+              "unc_path",
+              "description",
+              "local_path"
+            ],
+            "match": "substring",
+            "max_length": 256,
+            "min_length": 2,
+            "normalization": "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed.",
+            "param": "q",
+            "screening": null,
+            "visible_fields_only": true
+          },
+          "sort": {
+            "default": "share",
+            "direction": "minus_prefix",
+            "keys": [
+              "share",
+              "server",
+              "name",
+              "share_type",
+              "local_path",
+              "description",
+              "concurrent_user_limit",
+              "caching_mode",
+              "is_special",
+              "is_hidden",
+              "is_administrative",
+              "carries_file_permissions"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
+          "unknown_names": "ignored"
+        }
+      }
+    },
+    "/api/v1/shares": {
+      "get": {
+        "description": "Query parameter names this operation does not read are ignored (C8).",
+        "operationId": "list_all_shares_api_v1_shares_get",
+        "parameters": [
+          {
+            "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging. Search (substring match on name). The term is read as /search reads it (the answer's interpretation says how). A plain name is a case-insensitive substring of the share name; a server (\\\\fs01) matches every share on it; \\\\fs01\\fin matches that server's shares whose name starts with fin; a SID names no share and matches none (q_note says so). The same predicate as the shares category of /search. Enforced length 2 to 256 characters; a term outside it is refused with 422.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search: a case-insensitive substring of the list's documented fields, 2 to 256 characters (a shorter or blank one is refused with 422). It combines with every filter, the sort and paging.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Only shares published by this server (its host name, case-insensitive). A value that matches nothing returns an empty list. A host name, case-insensitive; one with no shares gives an empty list.",
+            "in": "query",
+            "name": "server",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only shares published by this server (its host name, case-insensitive).",
+              "title": "Server"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: key, server_key, name, share_type, local_path, description, concurrent_user_limit, caching_mode, is_special, is_hidden, is_administrative, carries_file_permissions, unc_path; a leading '-' reverses it. Default: key. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- key: server, then share name; share_type: disk, print, ipc, device, unknown; is_special: false, true; is_hidden: false, true; is_administrative: false, true; carries_file_permissions: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "Items per page (default 100).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Items per page (default 100).",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "Opaque cursor from a previous response's next_cursor.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opaque cursor from a previous response's next_cursor.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllSharesResponse"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbmError"
+                }
+              }
+            },
+            "description": "q outside 2 to 256 characters, a server that is not a host name, an unknown sort key, or a cursor issued for another query.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbmError"
+                }
+              }
+            },
+            "description": "query_timeout (C18): The request took too long and was stopped. A change it asked for may or may not have been made: read it again before retrying.",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Shares of every server",
+        "tags": [
+          "resources"
+        ],
+        "x-ebm-query": {
+          "contract": "ebm.query/1",
+          "default_order": "By share key (server, then name).",
+          "filters": [
+            {
+              "name": "server",
+              "no_match": "empty",
+              "repeatable": false,
+              "restricted": false,
+              "values": "open"
+            }
+          ],
+          "incomplete_signals": [
+            {
+              "pointer": "/coverage"
+            },
+            {
+              "route": "/api/v1/collection/status"
+            }
+          ],
+          "paging": {
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
+            "limit_default": 100,
+            "limit_max": 500,
+            "style": "keyset",
+            "total": "exact_visible"
+          },
+          "search": {
+            "cap": null,
+            "fields": [
+              "name"
+            ],
+            "match": "substring",
+            "max_length": 256,
+            "min_length": 2,
+            "normalization": "The term is read as /search reads it (the answer's interpretation says how). A plain name is a case-insensitive substring of the share name; a server (\\\\fs01) matches every share on it; \\\\fs01\\fin matches that server's shares whose name starts with fin; a SID names no share and matches none (q_note says so). The same predicate as the shares category of /search.",
+            "param": "q",
+            "screening": null,
+            "visible_fields_only": true
+          },
+          "sort": {
+            "default": "key",
+            "direction": "minus_prefix",
+            "keys": [
+              "key",
+              "server_key",
+              "name",
+              "share_type",
+              "local_path",
+              "description",
+              "concurrent_user_limit",
+              "caching_mode",
+              "is_special",
+              "is_hidden",
+              "is_administrative",
+              "carries_file_permissions",
+              "unc_path"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -38112,6 +40238,25 @@
             }
           },
           {
+            "description": "Order: a key, with a leading `-` for descending. One of: order_index, ace_type, trustee, trustee_sid, first_observed_at, last_observed_at, right, access_mask, permission; a leading '-' reverses it. Default: order_index. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- order_index: canonical ACE order; ace_type: deny, allow (the canonical evaluation order, not a severity); trustee_sid: numeric sub-authorities; right: levels (read, change, full) before masks; masks by numeric value; permission: read, change, full.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
+          {
             "description": "Items per page (default 100).",
             "in": "query",
             "name": "limit",
@@ -38139,6 +40284,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -38250,14 +40396,37 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
+            "style": "keyset",
             "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "order_index",
+            "direction": "minus_prefix",
+            "keys": [
+              "order_index",
+              "ace_type",
+              "trustee",
+              "trustee_sid",
+              "first_observed_at",
+              "last_observed_at",
+              "right",
+              "access_mask",
+              "permission"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
@@ -38279,6 +40448,25 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]+$",
               "title": "Share",
               "type": "string"
+            }
+          },
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: order_index, ace_type, trustee, trustee_sid, first_observed_at, last_observed_at, access_mask, rights, ace_flags, source, inherited_from, is_inheritable, applies_to_this_object; a leading '-' reverses it. Default: order_index. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- order_index: canonical ACE order; ace_type: deny, allow (the canonical evaluation order, not a severity); trustee_sid: numeric sub-authorities; rights: numeric access mask (the named rights render it); deterministic only; source: explicit, inherited; is_inheritable: false, true; applies_to_this_object: false, true.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
             }
           },
           {
@@ -38309,6 +40497,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -38420,23 +40609,69 @@
             }
           ],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 500,
-            "style": "offset",
+            "style": "keyset",
             "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "order_index",
+            "direction": "minus_prefix",
+            "keys": [
+              "order_index",
+              "ace_type",
+              "trustee",
+              "trustee_sid",
+              "first_observed_at",
+              "last_observed_at",
+              "access_mask",
+              "rights",
+              "ace_flags",
+              "source",
+              "inherited_from",
+              "is_inheritable",
+              "applies_to_this_object"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       }
     },
     "/api/v1/simulations": {
       "get": {
-        "description": "Every proposal anybody has stored. Keyset-paged on ``(created_at, simulation_id)``. Query parameter names this operation does not read are ignored (C8).",
+        "description": "Every proposal anybody has stored, newest first unless asked otherwise. Query parameter names this operation does not read are ignored (C8).",
         "operationId": "list_simulations_api_v1_simulations_get",
         "parameters": [
+          {
+            "description": "Order: a key, with a leading `-` for descending. One of: name, description, created_by, created_at, updated_at, change_count, baseline_kind, baseline_at, baseline_captured_at, baseline; a leading '-' reverses it. Default: -created_at. A missing value sorts last in both directions, and equal values are ordered by the record key. Any other value is refused with 422 invalid_sort. Documented orders (presentation only, never a risk or privilege order) -- baseline: fresh, stale (against the collection state now).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 65,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Order: a key, with a leading `-` for descending.",
+              "title": "Sort"
+            }
+          },
           {
             "description": "Items per page.",
             "in": "query",
@@ -38464,6 +40699,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -38549,18 +40785,42 @@
         ],
         "x-ebm-query": {
           "contract": "ebm.query/1",
-          "default_order": "Newest simulation first, then by simulation id.",
+          "default_order": "Newest simulation first, then by simulation id (descending).",
           "filters": [],
           "incomplete_signals": [],
           "paging": {
-            "cursor_binding": [],
+            "cursor_binding": [
+              "list",
+              "query",
+              "caller",
+              "role_set",
+              "sort"
+            ],
             "limit_default": 100,
             "limit_max": 200,
             "style": "keyset",
-            "total": "absent"
+            "total": "exact_visible"
           },
           "search": null,
-          "sort": null,
+          "sort": {
+            "default": "-created_at",
+            "direction": "minus_prefix",
+            "keys": [
+              "name",
+              "description",
+              "created_by",
+              "created_at",
+              "updated_at",
+              "change_count",
+              "baseline_kind",
+              "baseline_at",
+              "baseline_captured_at",
+              "baseline"
+            ],
+            "nulls": "last",
+            "param": "sort",
+            "tiebreak": "the record key, in the sort's direction"
+          },
           "unknown_names": "ignored"
         }
       },
@@ -39807,11 +42067,13 @@
     "forbidden",
     "internal_error",
     "invalid_cursor",
+    "invalid_sort",
     "method_not_allowed",
     "not_found",
     "not_implemented",
     "query_timeout",
     "service_unavailable",
+    "sort_not_available",
     "unauthenticated",
     "validation_failed"
   ]

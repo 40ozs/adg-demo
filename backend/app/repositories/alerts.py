@@ -28,7 +28,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Final, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -54,9 +54,23 @@ from app.alerts import (
 )
 from app.alerts.model import TRIGGER_LIFECYCLE
 from app.domain import DomainValidationError
+from app.listing import (
+    SORT_ORDERS,
+    Fetched,
+    Listing,
+    ListRequest,
+    count_rows,
+    fetch_page,
+    rank,
+    sort_key,
+    text_ci,
+    uuid_key,
+)
 from app.models.schema import alert_deliveries, alert_events, alert_watches, alerts
 
 __all__ = [
+    "ALERTS",
+    "ALERT_EVENTS",
     "AlertRepository",
     "RecordedAlert",
     "SqlAlertOutbox",
@@ -65,6 +79,179 @@ __all__ = [
     "WatchRepository",
     "stored_alert",
 ]
+
+
+_A = alerts.c
+#: The alert feed's sort keys. State is a presentation order of lifecycle, not a priority: a
+#: transient alert is a notice (it never resolves), a stateful one is open or resolved.
+_ALERT_STATE = sa.case(
+    (_A.lifecycle == "transient", SORT_ORDERS["alert_state"].index("notice")),
+    (_A.status == "open", SORT_ORDERS["alert_state"].index("open")),
+    (_A.status == "resolved", SORT_ORDERS["alert_state"].index("resolved")),
+    else_=None,
+)
+ALERTS = Listing(
+    id="alerts.feed",
+    route="/api/v1/alerts",
+    key=_A.alert_key,
+    key_name="alert_key",
+    default="-last_raised_at",
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "state",
+                _ALERT_STATE,
+                "int",
+                column="lifecycle, status",
+                missing="never missing",
+                nullable=False,
+                order="open, notice, resolved (lifecycle; a transient alert is a notice)",
+                sql="CASE lifecycle=transient -> notice, status open|resolved",
+            ),
+            sort_key(
+                "summary",
+                text_ci(_A.summary),
+                "text",
+                column="summary",
+                missing="never missing (NOT NULL)",
+                nullable=False,
+            ),
+            sort_key(
+                "watch_label",
+                text_ci(_A.watch_label),
+                "text",
+                column="watch_label",
+                missing="estate-wide alerts (no watch) sort last",
+            ),
+            sort_key(
+                "last_raised_at",
+                _A.last_raised_at,
+                "timestamp",
+                column="last_raised_at",
+                missing="never missing",
+                nullable=False,
+            ),
+            sort_key(
+                "first_raised_at",
+                _A.first_raised_at,
+                "timestamp",
+                column="first_raised_at",
+                missing="never missing",
+                nullable=False,
+            ),
+            sort_key(
+                "last_notified_at",
+                _A.last_notified_at,
+                "timestamp",
+                column="last_notified_at",
+                missing="never notified sorts last",
+            ),
+            sort_key(
+                "occurrence_count",
+                _A.occurrence_count,
+                "int",
+                column="occurrence_count",
+                missing="never missing",
+                nullable=False,
+            ),
+            sort_key(
+                "suppressed_total",
+                _A.suppressed_total,
+                "int",
+                column="suppressed_total",
+                missing="never missing",
+                nullable=False,
+            ),
+            sort_key(
+                "trigger",
+                text_ci(_A.trigger),
+                "text",
+                column="trigger",
+                missing="never missing",
+                nullable=False,
+            ),
+        )
+    },
+)
+del _A
+
+_E = alert_events.c
+_EVENT_NEVER = "never missing (NOT NULL)"
+#: One alert's occurrences (``GET /alerts/{key}``): newest first, the event id breaking ties
+#: in the same direction. A page, not a cap of 100: an alert that fires daily has more.
+ALERT_EVENTS: Final = Listing(
+    id="alerts.events",
+    route="/api/v1/alerts/{key}",
+    key=_E.event_id,
+    key_name="event_id",
+    default="-occurred_at",
+    parse_key=uuid_key,
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "occurred_at",
+                _E.occurred_at,
+                "timestamp",
+                column="occurred_at",
+                missing=_EVENT_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "recorded_at",
+                _E.recorded_at,
+                "timestamp",
+                column="recorded_at",
+                missing=_EVENT_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "transition",
+                rank(_E.transition, SORT_ORDERS["alert_transition"]),
+                "int",
+                column="transition",
+                missing=_EVENT_NEVER,
+                nullable=False,
+                order=", ".join(SORT_ORDERS["alert_transition"]) + " (lifecycle)",
+            ),
+            sort_key(
+                "notified",
+                _E.notified,
+                "bool",
+                column="notified",
+                missing=_EVENT_NEVER,
+                nullable=False,
+                order="false (held back), true (delivered)",
+            ),
+            sort_key(
+                "folds",
+                _E.folds,
+                "int",
+                column="folds",
+                missing=_EVENT_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "suppression_reason",
+                rank(_E.suppression_reason, SORT_ORDERS["suppression_reason"]),
+                "int",
+                column="suppression_reason",
+                missing="an occurrence that was delivered has no reason, and sorts last",
+                order=", ".join(SORT_ORDERS["suppression_reason"]),
+            ),
+            sort_key(
+                "summary",
+                text_ci(_E.summary),
+                "text",
+                column="summary",
+                missing=_EVENT_NEVER,
+                nullable=False,
+            ),
+        )
+    },
+)
+del _E
 
 
 class WatchConflict(DomainValidationError):
@@ -424,6 +611,7 @@ class AlertRepository:
         return frozenset(row.alert_key for row in rows)
 
     async def events_for(self, key: str, *, limit: int = 100) -> tuple[Mapping[str, Any], ...]:
+        """The newest ``limit`` occurrences, for a caller with no request (workers, tests)."""
         rows = (
             await self._session.execute(
                 sa.select(alert_events)
@@ -433,6 +621,16 @@ class AlertRepository:
             )
         ).all()
         return tuple(dict(row._mapping) for row in rows)
+
+    async def events_page(
+        self, key: str, *, limit: int, request: ListRequest
+    ) -> tuple[Fetched, int]:
+        """One page of an alert's occurrences in the request's order, and how many it has."""
+        base = sa.select(alert_events).where(alert_events.c.alert_key == key)
+        return (
+            await fetch_page(self._session, request, base, limit=limit),
+            await count_rows(self._session, base),
+        )
 
     async def deliveries_for(self, key: str) -> tuple[Mapping[str, Any], ...]:
         rows = (

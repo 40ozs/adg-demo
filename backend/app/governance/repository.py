@@ -27,6 +27,7 @@ import datetime as dt
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Final, cast
 from uuid import UUID, uuid4
 
@@ -76,6 +77,18 @@ from app.governance.model import (
 )
 from app.history.model import Certainty, ObjectVersion
 from app.history.repository import VersionReader, as_row
+from app.listing import (
+    SORT_ORDERS,
+    Listing,
+    ListRequest,
+    count_rows,
+    fetch_page,
+    numeric_sid,
+    rank,
+    sort_key,
+    text_ci,
+    uuid_key,
+)
 from app.models.schema import (
     governance_audit_events,
     object_versions,
@@ -90,7 +103,10 @@ from app.models.schema import (
 from app.repositories.resources import ntfs_ace_record, share_ace_record
 
 __all__ = [
+    "CAMPAIGNS",
+    "ITEMS",
     "MAX_SCOPE_TARGETS",
+    "CampaignPage",
     "GovernanceRepository",
     "ItemPage",
     "ScopeTooLarge",
@@ -148,6 +164,205 @@ class ItemPage:
     items: tuple[ReviewItem, ...]
     has_more: bool
     total: int | None
+    next_key: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignPage:
+    items: tuple[ReviewCampaign, ...]
+    has_more: bool
+    total: int
+    next_key: UUID | None = None
+
+
+_NEVER = "never missing (NOT NULL)"
+_K = review_campaigns.c
+CAMPAIGNS: Final = Listing(
+    id="governance.campaigns",
+    route="/api/v1/governance/campaigns",
+    key=_K.campaign_id,
+    key_name="campaign_id",
+    default="-created_at",
+    parse_key=uuid_key,
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "name", text_ci(_K.name), "text", column="name", missing=_NEVER, nullable=False
+            ),
+            sort_key(
+                "focus", text_ci(_K.focus), "text", column="focus", missing=_NEVER, nullable=False
+            ),
+            sort_key(
+                "status",
+                rank(_K.status, SORT_ORDERS["campaign_status"]),
+                "int",
+                column="status",
+                missing=_NEVER,
+                nullable=False,
+                order=", ".join(SORT_ORDERS["campaign_status"])
+                + " (lifecycle position, not priority)",
+            ),
+            sort_key(
+                "baseline_at",
+                _K.baseline_at,
+                "timestamp",
+                column="baseline_at",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "due_at", _K.due_at, "timestamp", column="due_at", missing="no due date sorts last"
+            ),
+            sort_key(
+                "item_count",
+                _K.item_count,
+                "int",
+                column="item_count",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "comment_requirement",
+                text_ci(_K.comment_requirement),
+                "text",
+                column="comment_requirement",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "generated_at",
+                _K.generated_at,
+                "timestamp",
+                column="generated_at",
+                missing="not generated yet sorts last",
+            ),
+            sort_key(
+                "activated_at",
+                _K.activated_at,
+                "timestamp",
+                column="activated_at",
+                missing="not activated sorts last",
+            ),
+            sort_key(
+                "closed_at",
+                _K.closed_at,
+                "timestamp",
+                column="closed_at",
+                missing="not closed sorts last",
+            ),
+            sort_key(
+                "created_by_subject",
+                text_ci(_K.created_by_subject),
+                "text",
+                column="created_by_subject",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "created_at",
+                _K.created_at,
+                "timestamp",
+                column="created_at",
+                missing=_NEVER,
+                nullable=False,
+            ),
+        )
+    },
+)
+
+_I = review_items.c
+ITEMS: Final = Listing(
+    id="governance.items",
+    route="/api/v1/governance/campaigns/{campaign_id}/items",
+    key=_I.item_id,
+    key_name="item_id",
+    default="target",
+    parse_key=uuid_key,
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "target",
+                _I.target_key,
+                "text",
+                column="target_key",
+                missing=_NEVER,
+                nullable=False,
+                order="the stored (case-folded) key",
+            ),
+            sort_key(
+                "principal",
+                text_ci(_I.principal_display_name, _I.principal_sid),
+                "text",
+                column="principal_display_name, principal_sid",
+                missing=_NEVER + " (an undescribed principal sorts by its SID)",
+                nullable=False,
+            ),
+            sort_key(
+                "principal_sid",
+                numeric_sid(_I.principal_sid),
+                "array",
+                column="principal_sid",
+                missing="not a well-formed SID sorts last",
+                order="numeric sub-authorities",
+            ),
+            sort_key(
+                "focus", text_ci(_I.focus), "text", column="focus", missing=_NEVER, nullable=False
+            ),
+            sort_key(
+                "target_kind",
+                text_ci(_I.target_kind),
+                "text",
+                column="target_kind",
+                missing=_NEVER,
+                nullable=False,
+            ),
+            sort_key(
+                "grants",
+                func.jsonb_array_length(_I.grants),
+                "int",
+                column="grants",
+                missing=_NEVER,
+                nullable=False,
+                sql="jsonb_array_length(grants)",
+            ),
+            sort_key(
+                "certainty",
+                rank(_I.certainty, SORT_ORDERS["item_certainty"]),
+                "int",
+                column="certainty",
+                missing=_NEVER,
+                nullable=False,
+                order=", ".join(SORT_ORDERS["item_certainty"]) + " (the order the schema declares)",
+            ),
+            sort_key(
+                "status",
+                rank(_I.status, SORT_ORDERS["item_status"]),
+                "int",
+                column="status",
+                missing=_NEVER,
+                nullable=False,
+                order=", ".join(SORT_ORDERS["item_status"]),
+            ),
+            sort_key(
+                "decided_at",
+                _I.decided_at,
+                "timestamp",
+                column="decided_at",
+                missing="undecided sorts last",
+            ),
+            sort_key(
+                "created_at",
+                _I.created_at,
+                "timestamp",
+                column="created_at",
+                missing=_NEVER,
+                nullable=False,
+            ),
+        )
+    },
+)
 
 
 class GovernanceRepository:
@@ -620,13 +835,14 @@ class GovernanceRepository:
         status: CampaignStatus | None = None,
         reviewer_subject: str | None = None,
         limit: int = 100,
-        offset: int = 0,
-    ) -> tuple[tuple[ReviewCampaign, ...], bool]:
-        statement = select(review_campaigns)
+        request: ListRequest | None = None,
+    ) -> CampaignPage:
+        """Campaigns in the request's order (default newest first)."""
+        clauses: list[Any] = []
         if status is not None:
-            statement = statement.where(review_campaigns.c.status == status.value)
+            clauses.append(review_campaigns.c.status == status.value)
         if reviewer_subject is not None:
-            statement = statement.where(
+            clauses.append(
                 review_campaigns.c.campaign_id.in_(
                     select(review_assignments.c.campaign_id).where(
                         review_assignments.c.reviewer_subject == reviewer_subject,
@@ -634,17 +850,21 @@ class GovernanceRepository:
                     )
                 )
             )
-        statement = (
-            statement.order_by(review_campaigns.c.created_at.desc(), review_campaigns.c.campaign_id)
-            .offset(offset)
-            .limit(limit + 1)
+        base = select(review_campaigns)
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(CAMPAIGNS),
+            base,
+            filters=clauses,
+            limit=limit,
         )
-        rows = (await self._session.execute(statement)).all()
-        kept = rows[:limit]
-        scopes = await self._scopes_for_many([row.campaign_id for row in kept])
-        return (
-            tuple(_campaign(row, scopes.get(row.campaign_id, ())) for row in kept),
-            len(rows) > limit,
+        rows = [SimpleNamespace(**row) for row in fetched.rows]
+        scopes = await self._scopes_for_many([row.campaign_id for row in rows])
+        return CampaignPage(
+            items=tuple(_campaign(row, scopes.get(row.campaign_id, ())) for row in rows),  # type: ignore[arg-type]
+            has_more=fetched.has_more,
+            total=await count_rows(self._session, base, clauses),
+            next_key=fetched.next_key,
         )
 
     async def _scopes_for_many(
@@ -924,7 +1144,35 @@ class GovernanceRepository:
         target_key: str | None = None,
         limit: int = 100,
         offset: int = 0,
+        request: ListRequest | None = None,
     ) -> ItemPage:
+        """One page of items: keyset in the request's order, or by offset in the default order.
+
+        The offset form is for the drift report, which pages the same order internally and
+        has no caller to bind a cursor to; the API always passes a ``request``.
+        """
+        if request is not None:
+            clauses = _item_clauses(
+                status=status,
+                assignment_ids=assignment_ids,
+                unassigned_only=unassigned_only,
+                principal_key=principal_key,
+                target_key=target_key,
+            )
+            base = select(review_items).where(review_items.c.campaign_id == campaign_id)
+            fetched = await fetch_page(
+                self._session,
+                request,
+                base,
+                filters=clauses,
+                limit=min(limit, _ITEM_FETCH_CEILING),
+            )
+            return ItemPage(
+                items=tuple(_item(SimpleNamespace(**row)) for row in fetched.rows),  # type: ignore[arg-type]
+                has_more=fetched.has_more,
+                total=await count_rows(self._session, base, clauses),
+                next_key=fetched.next_key,
+            )
         statement = select(review_items).where(review_items.c.campaign_id == campaign_id)
         statement = _item_filters(
             statement,
@@ -1360,26 +1608,30 @@ def decision_events_statement(item_id: UUID, decision_ids: Sequence[UUID]) -> Se
     )
 
 
-def _item_filters(
-    statement: Select[Any],
+def _item_clauses(
     *,
     status: ReviewItemStatus | None,
     assignment_ids: Sequence[UUID] | None,
     unassigned_only: bool,
     principal_key: str | None,
     target_key: str | None,
-) -> Select[Any]:
+) -> list[Any]:
+    clauses: list[Any] = []
     if status is not None:
-        statement = statement.where(review_items.c.status == status.value)
+        clauses.append(review_items.c.status == status.value)
     if unassigned_only:
-        statement = statement.where(review_items.c.assignment_id.is_(None))
+        clauses.append(review_items.c.assignment_id.is_(None))
     elif assignment_ids is not None:
-        statement = statement.where(review_items.c.assignment_id.in_(list(assignment_ids)))
+        clauses.append(review_items.c.assignment_id.in_(list(assignment_ids)))
     if principal_key is not None:
-        statement = statement.where(review_items.c.principal_key == principal_key)
+        clauses.append(review_items.c.principal_key == principal_key)
     if target_key is not None:
-        statement = statement.where(review_items.c.target_key == target_key.casefold())
-    return statement
+        clauses.append(review_items.c.target_key == target_key.casefold())
+    return clauses
+
+
+def _item_filters(statement: Select[Any], **filters: Any) -> Select[Any]:
+    return statement.where(*_item_clauses(**filters))
 
 
 def _scope_predicate(scope: CampaignScope) -> Any:

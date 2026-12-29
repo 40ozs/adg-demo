@@ -24,8 +24,8 @@ export default async function SettingsPage() {
     return (
       <>
         <h1>Settings</h1>
-        <div className="banner banner-warning" role="alert">
-          <h2>Your account cannot see this</h2>
+        <div className="banner banner-error" role="alert">
+          <h2>Your account cannot see settings</h2>
           <p>
             Settings requires the <code>settings:read</code> capability, which the auditor
             and admin roles grant. This account holds:{" "}
@@ -44,6 +44,7 @@ export default async function SettingsPage() {
   return (
     <>
       <h1>Settings</h1>
+      <p className="muted">How this deployment signs people in.</p>
 
       {!config.ok ? (
         <div className="banner banner-error" role="alert">
@@ -85,6 +86,7 @@ export default async function SettingsPage() {
               of it — the same table the backend enforces with.
             </p>
             <SortableTable
+      id="settings-roles"
               caption="A reserved role is provisioned for a future capability and grants nothing."
               columns={[{ label: "Role" }, { label: "State" }, { label: "Capabilities" }]}
               rows={config.data.roles.map((role) => ({
@@ -107,9 +109,7 @@ export default async function SettingsPage() {
         <h2>This account</h2>
         <dl className="facts">
           <dt>Subject</dt>
-          <dd>
-            <code>{viewer.principal.subject}</code>
-          </dd>
+          <dd>{viewer.principal.subject}</dd>
           <dt>Roles</dt>
           <dd>{viewer.principal.roles.join(", ") || "none"}</dd>
           <dt>Capabilities</dt>

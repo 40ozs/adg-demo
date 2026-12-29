@@ -58,17 +58,26 @@ from app.api.deps import PRINTABLE_IDENTIFIER, Session
 from app.api.pagination import (
     MAX_LIMIT,
     PageInfo,
-    decode_offset_cursor,
-    encode_offset_cursor,
     normalize_limit,
 )
 from app.auth.dependencies import CurrentPrincipal, requires
 from app.auth.roles import Capability
 from app.config import Settings, get_settings
 from app.domain import DomainValidationError
+from app.listing import (
+    ListRequest,
+    SearchQuery,
+    SortQuery,
+    count_rows,
+    fetch_page,
+    search_term,
+    substring,
+)
 from app.models.schema import alert_deliveries
 from app.models.schema import alerts as alerts_table
 from app.repositories.alerts import (
+    ALERT_EVENTS,
+    ALERTS,
     AlertRepository,
     StoredAlert,
     WatchConflict,
@@ -275,10 +284,16 @@ class DeliveryView(BaseModel):
 
 
 class AlertDetailView(BaseModel):
-    """One alert, every occurrence of it, and where each one went."""
+    """One alert, its occurrences (a page of them), and where each one went."""
 
     alert: AlertView
     events: list[AlertEventView]
+    events_page: PageInfo = Field(
+        description=(
+            "Where this page of occurrences sits in all of them: pass its next_cursor back, "
+            "with the same sort, as ?cursor=. total is exact."
+        )
+    )
     deliveries: list[DeliveryView]
 
 
@@ -502,25 +517,35 @@ async def delete_watch(watch_id: UUID, session: Session) -> None:
 )
 async def list_alerts(
     session: Session,
+    caller: CurrentPrincipal,
     status_: Annotated[
         list[str] | None, Query(alias="status", description="open or resolved.")
     ] = None,
     trigger: Annotated[list[str] | None, Query(alias="trigger")] = None,
     watch_id: Annotated[UUID | None, Query()] = None,
     since: Annotated[AwareDatetime | None, Query()] = None,
+    q: SearchQuery = None,
+    sort: SortQuery = None,
     limit: Annotated[int | None, Query(ge=1, le=MAX_LIMIT)] = None,
-    cursor: Annotated[str | None, Query(max_length=512)] = None,
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
 ) -> AlertsResponse:
-    """Alerts, newest first.
+    """Alerts, newest first by default; sortable by any column.
 
     Unlike the risk report, the default here is **every status**. A transient alert never
     resolves, so filtering to open alerts by default would be a filter that does nothing for
     three of the four triggers while looking like it does something.
     """
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
+    term = search_term(q)
     statuses = _parse_set(status_, AlertStatus, "status")
     triggers = _parse_set(trigger, AlertTrigger, "trigger")
+    filters = {
+        "status": sorted(item.value for item in statuses),
+        "trigger": sorted(item.value for item in triggers),
+        "watch_id": str(watch_id) if watch_id else None,
+        "since": since.isoformat() if since else None,
+        "q": term,
+    }
 
     clauses: list[Any] = []
     if statuses:
@@ -531,39 +556,34 @@ async def list_alerts(
         clauses.append(alerts_table.c.watch_id == watch_id)
     if since is not None:
         clauses.append(alerts_table.c.last_raised_at >= since)
-
-    rows = (
-        await session.execute(
-            sa.select(alerts_table)
-            .where(*clauses)
-            .order_by(alerts_table.c.last_raised_at.desc(), alerts_table.c.alert_key.asc())
-            .limit(page_size + 1)
-            .offset(offset)
-        )
-    ).all()
-    has_more = len(rows) > page_size
-    total = int(
-        (
-            await session.execute(
-                sa.select(sa.func.count()).select_from(alerts_table).where(*clauses)
+    if term:
+        clauses.append(
+            substring(
+                term,
+                alerts_table.c.summary,
+                alerts_table.c.watch_label,
+                alerts_table.c.trigger,
+                alerts_table.c.resource_key,
+                alerts_table.c.share_key,
+                alerts_table.c.principal_key,
             )
-        ).scalar_one()
-    )
+        )
+
+    request = ListRequest.build(ALERTS, sort=sort, cursor=cursor, caller=caller, filters=filters)
+    base = sa.select(alerts_table)
+    fetched = await fetch_page(session, request, base, filters=clauses, limit=page_size)
     return AlertsResponse(
-        filters={
-            "status": sorted(item.value for item in statuses),
-            "trigger": sorted(item.value for item in triggers),
-            "watch_id": str(watch_id) if watch_id else None,
-            "since": since.isoformat() if since else None,
-        },
-        items=[_alert_view(stored_alert(row)) for row in rows[:page_size]],
+        filters=filters,
+        items=[_alert_view(stored_alert(row)) for row in fetched.rows],
         status_counts=await _counts(session, alerts_table.c.status, AlertStatus, clauses),
         trigger_counts=await _counts(session, alerts_table.c.trigger, AlertTrigger, clauses),
         page=PageInfo(
             limit=page_size,
-            has_more=has_more,
-            next_cursor=encode_offset_cursor(offset + page_size) if has_more else None,
-            total=total,
+            has_more=fetched.has_more,
+            next_cursor=(
+                None if fetched.next_key is None else request.cursor_for(fetched.next_key)
+            ),
+            total=await count_rows(session, base, clauses),
         ),
     )
 
@@ -649,9 +669,16 @@ async def drain_queue(
     dependencies=[READ],
     responses={404: {"description": "No such alert."}},
 )
-async def get_alert(key: AlertKeyPath, session: Session) -> AlertDetailView:
-    """The alert, its whole event history including the suppressed occurrences, and its
-    deliveries.
+async def get_alert(
+    key: AlertKeyPath,
+    session: Session,
+    caller: CurrentPrincipal,
+    sort: SortQuery = None,
+    limit: Annotated[int | None, Query(ge=1, le=MAX_LIMIT)] = None,
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
+) -> AlertDetailView:
+    """The alert, its event history including the suppressed occurrences (paged, with a
+    total), and its deliveries.
 
     The suppressed events are the point of this route. Without them, an operator asking "why
     was I not told about the other four changes" has no answer, and a cooldown becomes
@@ -661,11 +688,23 @@ async def get_alert(key: AlertKeyPath, session: Session) -> AlertDetailView:
     record = await repository.get(key)
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No alert {key}.")
-    events = await repository.events_for(key)
+    page_size = normalize_limit(limit)
+    request = ListRequest.build(
+        ALERT_EVENTS, sort=sort, cursor=cursor, caller=caller, path={"key": key}
+    )
+    fetched, total = await repository.events_page(key, limit=page_size, request=request)
     deliveries = await repository.deliveries_for(key)
     return AlertDetailView(
         alert=_alert_view(record),
-        events=[_event_view(row) for row in events],
+        events=[_event_view(row) for row in fetched.rows],
+        events_page=PageInfo(
+            limit=page_size,
+            has_more=fetched.has_more,
+            next_cursor=(
+                None if fetched.next_key is None else request.cursor_for(fetched.next_key)
+            ),
+            total=total,
+        ),
         deliveries=[_delivery_view(row) for row in deliveries],
     )
 

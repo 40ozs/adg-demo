@@ -77,12 +77,16 @@ EVERY_MODE_PATHS: Final = frozenset({"/api/v1/demo/info", "/api/v1/demo/capabili
 scenarios_router = APIRouter(prefix="/api/v1/demo", tags=["demo"])
 
 _VISITOR_DESCRIPTION: Final = (
-    "The default visitor: read-only, chosen for you by 'Explore the demo'."
+    "The default visitor: a real viewer-level account that 'Explore the demo' signs you in as. "
+    "This public demo is read-only."
 )
-_PERSONA_DESCRIPTION: Final = "Optional demo persona; read-only in this public demo."
+_PERSONA_DESCRIPTION: Final = (
+    "A demo account: signing in as it creates a real session with the roles listed. "
+    "This public demo is read-only."
+)
 PERSONA_NOTICE: Final = (
-    "Personas are presentation only: choosing or naming one grants nothing. Every request is "
-    "authorized from its own session and roles."
+    "Each demo account signs in with its own roles. Every request is authorized from that "
+    "account's own session and roles; naming a persona grants nothing."
 )
 
 
@@ -355,7 +359,7 @@ def persona_list(settings: Settings) -> dict[str, Any]:
 @scenarios_router.get(
     "/personas",
     response_model=None,
-    summary="Demo personas, presentation only (ebm.persona/1)",
+    summary="Demo accounts and their roles (ebm.persona/1)",
     dependencies=[Depends(refuse_query)],
     responses=_response("EbmPersonaList"),
 )

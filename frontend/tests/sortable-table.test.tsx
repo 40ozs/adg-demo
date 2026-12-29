@@ -14,7 +14,8 @@ const ROWS = [
 function table() {
   render(
     <SortableTable
-      caption="Sorting orders the rows on this page."
+      id="rows"
+      caption="Rows"
       columns={[
         { label: "Name" },
         { label: "Hops", type: "number" },
@@ -43,10 +44,10 @@ const order = () =>
 const header = (name: string) => screen.getByRole("columnheader", { name: new RegExp(`^${name}`) });
 
 describe("a sortable table", () => {
-  it("starts in the server's order with no column marked sorted", () => {
+  it("starts in the order the page gave, with no column marked sorted", () => {
     table();
     expect(order().map(([name]) => name)).toEqual(["beta", "Alpha", "gamma"]);
-    expect(document.querySelectorAll("th[aria-sort]")).toHaveLength(0);
+    expect(document.querySelectorAll("th[aria-sort='ascending'], th[aria-sort='descending']")).toHaveLength(0);
   });
 
   it("ascends on the first activation and descends on the second", async () => {
@@ -72,7 +73,8 @@ describe("a sortable table", () => {
       ["gamma", "100"],
     ]);
     // Only the sorted column carries the state.
-    expect(header("Name")).not.toHaveAttribute("aria-sort");
+    expect(header("Name")).toHaveAttribute("aria-sort", "none");
+    expect(header("Hops")).toHaveAttribute("aria-sort", "ascending");
   });
 
   it("puts a blank date last", async () => {
@@ -85,12 +87,55 @@ describe("a sortable table", () => {
     table();
     const user = userEvent.setup();
 
-    await user.tab();
+    // The toolbar (Sort, Columns) comes first in the tab order, then the headers.
+    while (document.activeElement !== within(header("Name")).getByRole("button")) await user.tab();
     expect(within(header("Name")).getByRole("button")).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(header("Name")).toHaveAttribute("aria-sort", "ascending");
     await user.keyboard(" ");
     expect(header("Name")).toHaveAttribute("aria-sort", "descending");
+  });
+
+  it("keeps the sort in the address, under the table's own prefix, so back and reload restore it", async () => {
+    table();
+    await userEvent.setup().click(within(header("Hops")).getByRole("button"));
+    expect(window.location.hash).toBe("#rows.sort=hops");
+  });
+
+  it("restores a sort from the address", () => {
+    window.history.replaceState(null, "", "/#rows.sort=-hops");
+    table();
+    expect(order().map(([name]) => name)).toEqual(["gamma", "beta", "Alpha"]);
+  });
+
+  it("offers no sort at all when it cannot prove it holds the whole set", () => {
+    render(
+      <SortableTable
+        id="cut"
+        caption="Cut short"
+        complete={false}
+        columns={[{ label: "Name" }, { label: "Hops", type: "number" }]}
+        rows={ROWS.map((row) => ({ key: row.key, sort: [row.name, row.hops], cells: [row.name, row.hops] }))}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Hops" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Not sortable: this answer is as long as the API/)).toBeInTheDocument();
+  });
+
+  it("can hide an optional column, and remembers it for this table", async () => {
+    render(
+      <SortableTable
+        id="optional"
+        caption="Optional"
+        columns={[{ label: "Name" }, { label: "Hops", type: "number", hidden: true }]}
+        rows={ROWS.map((row) => ({ key: row.key, sort: [row.name, row.hops], cells: [row.name, row.hops] }))}
+      />,
+    );
+    expect(screen.queryByRole("columnheader", { name: /Hops/ })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Columns"));
+    await user.click(screen.getByRole("checkbox", { name: /Hops/ }));
+    expect(screen.getByRole("columnheader", { name: /Hops/ })).toBeInTheDocument();
   });
 
   it("offers no sort on a column of actions", () => {

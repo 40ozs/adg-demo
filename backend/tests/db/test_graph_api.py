@@ -560,22 +560,25 @@ class TestPrincipalDirectory:
         ("kind", "q", "expected"),
         [
             ("users", "alice", [ALICE]),
+            # B3 (S-R6): a substring, and a DOMAIN\name term also matches on the name after the
+            # backslash (ADG stores no domain); a bare domain is matched as typed.
             ("users", "GPCORP\\Alice", [ALICE]),
-            # B19: a bare domain has no name part; it must not match every principal.
+            ("users", "GPCORP\\ali", [ALICE]),
+            ("users", "GPCORP\\Nobody", []),
             ("users", "GPCORP\\", []),
             ("groups", "GPCORP\\", []),
-            ("users", "\\", []),
             ("groups", "finance-t", [FINANCE_TEAM]),
             ("groups", "fin", [FINANCE_TEAM, FINANCE_RW]),
             ("users", ALICE, [ALICE]),
             ("users", ALICE.lower(), [ALICE]),
             ("groups", f"{DOMAIN_SID}-12", [FINANCE_TEAM, FINANCE_RW]),
             ("groups", ALICE, []),
-            ("users", "%", []),
-            ("users", "Smith", []),
+            ("users", "%%", []),
+            ("users", "ice", [ALICE]),
+            ("users", "Smith", [ALICE]),
         ],
     )
-    async def test_search_is_a_prefix_of_a_name_or_of_a_sid(
+    async def test_search_is_a_substring_of_a_name_or_of_a_sid(
         self, client: AsyncClient, kind: str, q: str, expected: list[str]
     ) -> None:
         await ingest_scenario(client, "03-nested-group-grant")
@@ -584,6 +587,12 @@ class TestPrincipalDirectory:
 
         assert [item["key"] for item in body["items"]] == expected
         assert body["page"]["total"] == len(expected)
+
+    @pytest.mark.parametrize("q", ["\\", "%", "a"])
+    async def test_a_one_character_search_is_refused(self, client: AsyncClient, q: str) -> None:
+        response = await client.get("/api/v1/principals", params={"kind": "users", "q": q})
+
+        assert response.status_code == 422
 
     async def test_paging_walks_every_user_exactly_once(self, client: AsyncClient) -> None:
         await replay(

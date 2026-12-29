@@ -37,10 +37,11 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from collections.abc import Sequence
-from typing import Annotated, Any, Literal
+from collections.abc import Callable, Sequence
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field, WithJsonSchema
 
@@ -53,10 +54,9 @@ from app.api.pagination import (
     MAX_LIMIT,
     InvalidCursor,
     PageInfo,
-    decode_keyset_cursor,
-    encode_keyset_cursor,
     normalize_limit,
 )
+from app.auth.dependencies import CurrentPrincipal
 from app.changes import (
     COMPARISON_WINDOW_MS,
     MAX_COMPARISON_WINDOW_MS,
@@ -80,12 +80,26 @@ from app.changes import (
     ScopeTarget,
     VersionCursor,
 )
-from app.changes.correlation import key_of
+from app.changes.correlation import correlate, key_of
 from app.changes.impact import AccessDelta, MembershipDelta
-from app.changes.service import COMPARISON_CEILING
+from app.changes.service import COMPARISON_CEILING, WindowTooLarge
 from app.contracts.v1.common import ObservationKind
 from app.domain import DomainValidationError
 from app.history.model import ChangeWindow, ObjectVersion
+from app.listing import (
+    SORT_ORDERS,
+    Listing,
+    ListRequest,
+    MemoryListing,
+    MemoryRequest,
+    SearchQuery,
+    SortNotAvailable,
+    SortQuery,
+    memory_key,
+    search_term,
+    sort_key,
+    which,
+)
 
 router = APIRouter(prefix="/api/v1/changes", tags=["changes"])
 
@@ -93,6 +107,106 @@ logger = logging.getLogger("adg.changes")
 impact_router = APIRouter(prefix="/api/v1/changes", tags=["changes"])
 
 __all__ = ["impact_router", "router"]
+
+
+# --------------------------------------------------------------------- ordering
+
+#: The time order streams the window (newest first by default); its cursor is the feed's own
+#: position. Never executed as SQL here: the repository reads ``object_versions`` directly.
+CHANGES_BY_TIME: Final = Listing(
+    id="changes.feed",
+    route="/api/v1/changes",
+    key=sa.column("id", sa.BigInteger()),
+    key_name="id",
+    default="-at",
+    note="A stream over the window; the cursor holds the position as (valid_from, version id).",
+    sorts={
+        "at": sort_key(
+            "at",
+            sa.column("valid_from", sa.DateTime(timezone=True)),
+            "timestamp",
+            column="valid_from",
+            missing="never missing",
+            nullable=False,
+            order="when the resulting version opened (not when the change happened)",
+        )
+    },
+)
+
+
+def _rank(order: str, *, skip_last: bool = False) -> Callable[[Any], int | None]:
+    names = SORT_ORDERS[order]
+
+    def read(value: Any) -> int | None:
+        index = names.index(value.value)
+        return None if skip_last and index == len(names) - 1 else index
+
+    return read
+
+
+def _rule(change: ObjectChange) -> str | None:
+    return min(change.rule_ids).casefold() if change.rule_ids else None
+
+
+CHANGES_BY_VALUE: Final = MemoryListing(
+    id="changes.window",
+    route="/api/v1/changes",
+    key=lambda change: f"{change.after.version_id or 0:020d}",
+    default="object",
+    sorts={
+        k.name: k
+        for k in (
+            memory_key(
+                "object",
+                lambda c: c.key.casefold(),
+                column="key",
+                missing="never missing",
+                order="the object key (case-folded); no display name is resolved here",
+            ),
+            memory_key(
+                "kind",
+                lambda c: c.kind.value,
+                column="kind",
+                missing="never missing",
+                order="by kind name",
+            ),
+            memory_key(
+                "action",
+                lambda c: _rank("change_action")(c.action),
+                column="action",
+                missing="never missing",
+                order=", ".join(SORT_ORDERS["change_action"]),
+            ),
+            memory_key(
+                "significance",
+                lambda c: _rank("change_significance", skip_last=True)(c.significance),
+                column="significance",
+                missing="undetermined (ADG could not classify it) sorts last",
+                order=", ".join(SORT_ORDERS["change_significance"][:-1]),
+            ),
+            memory_key(
+                "severity",
+                lambda c: _rank("change_severity")(c.severity),
+                column="severity",
+                missing="never missing",
+                order=", ".join(SORT_ORDERS["change_severity"]),
+            ),
+            memory_key(
+                "direction",
+                lambda c: _rank("change_direction", skip_last=True)(c.direction),
+                column="direction",
+                missing="undetermined sorts last",
+                order=", ".join(SORT_ORDERS["change_direction"][:-1]),
+            ),
+            memory_key(
+                "rule",
+                _rule,
+                column="rule_ids (the first by id)",
+                missing="a change no rule fired on sorts last",
+            ),
+        )
+    },
+)
 
 
 # ------------------------------------------------------------------- parameters
@@ -333,6 +447,8 @@ class AceEditView(BaseModel):
 
 class FiltersView(BaseModel):
     """The filter that produced this list, echoed back."""
+
+    q: str | None = None
 
     window_from: dt.datetime
     window_to: dt.datetime
@@ -590,6 +706,7 @@ class ImpactResponse(BaseModel):
 )
 async def list_changes(
     session: Session,
+    caller: CurrentPrincipal,
     window_from: FromQuery,
     window_to: ToQuery,
     server: ScopeQuery = None,
@@ -601,6 +718,8 @@ async def list_changes(
     action: ActionQuery = None,
     significance: SignificanceQuery = None,
     min_severity: SeverityQuery = ChangeSeverity.INFO,
+    q: SearchQuery = None,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> ChangesResponse:
@@ -618,9 +737,54 @@ async def list_changes(
         significance=significance,
         min_severity=min_severity,
         limit=size,
+        query=search_term(q),
     )
-    feed = await ChangeService(session).feed(filters, cursor=_cursor(cursor))
-    return _changes_response(feed, size)
+    echoed = _filters_view(filters).model_dump(mode="json")
+    service = ChangeService(session)
+    if which(CHANGES_BY_TIME, CHANGES_BY_VALUE, sort) is CHANGES_BY_TIME:
+        request = ListRequest.build(
+            CHANGES_BY_TIME, sort=sort, cursor=cursor, caller=caller, filters=echoed
+        )
+        feed = await service.feed(
+            filters, cursor=_position(request.after), ascending=not request.descending
+        )
+        summary = await service.summary(filters)
+        return _changes_response(
+            feed,
+            size,
+            next_cursor=(
+                request.cursor_for(feed.next_cursor.encode())
+                if feed.has_more and feed.next_cursor is not None
+                else None
+            ),
+            total=summary.returned,
+            truncated=summary.truncated,
+        )
+    ordering = MemoryRequest.build(
+        CHANGES_BY_VALUE, sort=sort, cursor=cursor, caller=caller, filters=echoed
+    )
+    try:
+        everything = await service.window(filters)
+    except WindowTooLarge as exc:
+        raise SortNotAvailable(
+            f"Ordering by {ordering.sort.name} classifies the whole window first, and this "
+            f"window holds more than {exc.scan_budget} versions. Sort by time instead, or "
+            "narrow the window or the scope.",
+            reason="window_too_large",
+            narrowing=["sort=-at", "a shorter from/to window", "server", "share", "directory"],
+            facts={"scan_budget": exc.scan_budget},
+        ) from exc
+    paged = ordering.page(everything, limit=size)
+    feed = ChangeFeed(
+        filters=filters,
+        changes=tuple(paged.items),
+        correlation=correlate(paged.items),
+        has_more=paged.has_more,
+        next_cursor=None,
+        scanned=len(everything),
+        scan_exhausted=False,
+    )
+    return _changes_response(feed, size, next_cursor=paged.next_cursor, total=paged.total)
 
 
 @router.get(
@@ -940,6 +1104,7 @@ def _filter(
     significance: Sequence[ChangeSignificance] | None,
     min_severity: ChangeSeverity,
     limit: int,
+    query: str | None = None,
 ) -> ChangeFilter:
     from app.changes import DEFAULT_ACTIONS
 
@@ -954,15 +1119,14 @@ def _filter(
         significance=_significance(significance),
         min_severity=min_severity,
         limit=limit,
+        query=query,
     )
 
 
-def _cursor(raw: str | None) -> VersionCursor | None:
+def _position(raw: str | None) -> VersionCursor | None:
     if raw is None:
         return None
-    # InvalidCursor reaches the app's handler: 422, the same detail, code invalid_cursor (C7).
-    decoded = decode_keyset_cursor(raw)
-    position = VersionCursor.decode(decoded or "")
+    position = VersionCursor.decode(raw)
     if position is None:
         raise InvalidCursor(
             "This cursor does not carry a position in the change feed. Cursors are "
@@ -973,6 +1137,7 @@ def _cursor(raw: str | None) -> VersionCursor | None:
 
 def _filters_view(filters: ChangeFilter) -> FiltersView:
     return FiltersView(
+        q=filters.query,
         window_from=filters.window_from,
         window_to=filters.window_to,
         scope_target=filters.scope.target.value if filters.scope else None,
@@ -1069,7 +1234,14 @@ def _rights(mask: RightsMask | None) -> RightsView | None:
     return render_rights(mask) if mask is not None else None
 
 
-def _changes_response(feed: ChangeFeed, limit: int) -> ChangesResponse:
+def _changes_response(
+    feed: ChangeFeed,
+    limit: int,
+    *,
+    next_cursor: str | None,
+    total: int,
+    truncated: bool = False,
+) -> ChangesResponse:
     return ChangesResponse(
         filters=_filters_view(feed.filters),
         changes=[_change_view(change, feed.correlation) for change in feed.changes],
@@ -1077,11 +1249,10 @@ def _changes_response(feed: ChangeFeed, limit: int) -> ChangesResponse:
         page=PageInfo(
             limit=limit,
             has_more=feed.has_more,
-            next_cursor=(
-                encode_keyset_cursor(feed.next_cursor.encode())
-                if feed.has_more and feed.next_cursor is not None
-                else None
-            ),
+            next_cursor=next_cursor,
+            total=total,
+            total_kind="lower_bound" if truncated else "exact",
+            truncation="summary_ceiling" if truncated else None,
         ),
         scanned=feed.scanned,
         scan_exhausted=feed.scan_exhausted,

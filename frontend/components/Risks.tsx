@@ -2,16 +2,16 @@ import type { JSX } from "react";
 import Link from "next/link";
 
 import { Badge, type BadgeTone } from "enterprise-ui";
+import { formatDataTime, relativeAge, type ReportingClock } from "@/lib/clock";
+import type { LegacyTone } from "@/lib/status";
 
 import type {
   FindingDetailView,
-  FindingSummaryView,
   RiskConfigurationView,
   RiskCoverageView,
   RiskRuleView,
 } from "@/lib/contracts";
 import {
-  ageWording,
   configurationNotice,
   confidenceWording,
   coverageNotice,
@@ -20,13 +20,13 @@ import {
   hiddenByStatus,
   recurrenceNotice,
   ruleTallies,
-  SEVERITIES,
   severityTiles,
   severityTone,
   subjectLabel,
 } from "@/lib/risks";
-import { Identifier } from "@/components/Facts";
-import { SortableTable } from "@/components/SortableTable";
+import { directoryHref, shareHref } from "@/lib/resources";
+import { principalHrefForKey } from "@/lib/identity";
+import { hrefWith } from "@/lib/paging";
 
 /**
  * Rendering a risk report so that an empty one cannot be mistaken for a clean estate.
@@ -45,10 +45,12 @@ import { SortableTable } from "@/components/SortableTable";
 
 /** `severityTone`'s three tones, onto enterprise-ui's `Badge` -- still three, not five: a
  * badge is a glance, not a scale (`lib/risks.ts`). */
-const BADGE_TONE: Record<"bad" | "warn" | "ok", BadgeTone> = {
+const BADGE_TONE: Record<LegacyTone, BadgeTone> = {
   bad: "danger",
   warn: "warning",
   ok: "success",
+  neutral: "neutral",
+  info: "info",
 };
 
 export function SeverityBadge({ severity }: { severity: string }): JSX.Element {
@@ -98,11 +100,12 @@ export function RiskSummaryStrip({
   severityCounts: Record<string, number>;
   ruleCounts: Record<string, number>;
   statusCounts: Record<string, number>;
-  shownStatuses: string[];
+  /** The statuses the list shows; omitted when the list says what its own filter hides (the client list does). */
+  shownStatuses?: string[];
   configuration: RiskConfigurationView;
   rules: RiskRuleView[];
 }): JSX.Element {
-  const hidden = hiddenByStatus(statusCounts, shownStatuses);
+  const hidden = shownStatuses === undefined ? 0 : hiddenByStatus(statusCounts, shownStatuses);
   const configured = configurationNotice(configuration);
   const tallies = ruleTallies(ruleCounts, rules);
   return (
@@ -145,139 +148,108 @@ export function RiskSummaryStrip({
   );
 }
 
-/** Confidence, strongest first, so that a sort by it is not alphabetical. */
-const CONFIDENCES = ["confirmed", "probable", "possible"];
-
-/** A word's place in a ranked list, as a sort value; a word not on it is blank. */
-function rank(ranked: readonly string[], word: string): number | null {
-  const index = ranked.indexOf(word);
-  return index === -1 ? null : index;
-}
-
-/** One page of findings, most consequential first. */
-export function FindingTable({
-  findings,
-  drawerHref,
-  openKey,
-}: {
-  findings: FindingSummaryView[];
-  drawerHref: (finding: FindingSummaryView) => string;
-  openKey: string | null;
-}): JSX.Element {
-  const now = new Date();
-  return (
-    <SortableTable
-      className="acl-table"
-      caption={
-        <>
-          Findings, most consequential first. Each row links to the records it was
-          matched on. Sorting orders the rows on this page.
-        </>
-      }
-      captionClassName="visually-hidden"
-      rowHeader={null}
-      columns={[
-        { label: "Severity", type: "number" },
-        { label: "Finding" },
-        { label: "Where" },
-        { label: "Confidence", type: "number" },
-        { label: "Seen", type: "date", className: "muted" },
-        { label: "Evidence", type: "number" },
-      ]}
-      rows={findings.map((finding) => ({
-        key: finding.key,
-        sort: [
-          rank(SEVERITIES, finding.severity),
-          finding.title,
-          subjectLabel(finding),
-          rank(CONFIDENCES, finding.confidence),
-          finding.first_detected_at,
-          finding.evidence_count,
-        ],
-        cells: [
-          <SeverityBadge key="severity" severity={finding.severity} />,
-          <>
-            {finding.title}
-            <br />
-            <span className="muted">{finding.rule_id}</span>
-            {finding.status === "resolved" && (
-              <>
-                {" "}
-                <Badge tone="success">resolved</Badge>
-              </>
-            )}
-          </>,
-          <>
-            <Identifier value={subjectLabel(finding)} />
-            {finding.subject.principal_key !== null && finding.subject.resource_key !== null && (
-              <>
-                <br />
-                <span className="muted for-principal">
-                  for <Identifier value={finding.subject.principal_key} />
-                </span>
-              </>
-            )}
-          </>,
-          <span key="confidence" title={confidenceWording(finding.confidence)}>
-            {finding.confidence}
-          </span>,
-          ageWording(finding, now),
-          openKey === finding.key ? (
-            <strong key="evidence">shown below</strong>
-          ) : (
-            <Link key="evidence" href={drawerHref(finding)}>
-              {finding.evidence_count} record(s)
-            </Link>
-          ),
-        ],
-      }))}
-    />
-  );
-}
-
 /**
- * The evidence drawer: the whole records, the timeline, and what to do about it.
+ * A finding's own page (`/risks/finding/<key>`): the whole records, the timeline, and what to do about it.
  *
- * `evidence` is the records themselves and not a rendering of them. "Everyone → Modify" is
- * a sentence; it cannot be rebuilt into facts, and an auditor asked to accept a finding on a
- * sentence is being asked to accept ADG's word for it. The whole records can be re-derived,
- * and `reproduces` says that they were.
+ * Order: the fact strip (severity, confidence, status, first seen and last confirmed at the data clock), the subject
+ * with links to the thing it is about, why it needs attention and the next permitted step (Investigate access, when
+ * the evidence names both a principal and a resource), what it was matched on, whether it still re-derives, history,
+ * what to do, and technical details last.
+ *
+ * `evidence` is the records themselves and not a rendering of them. "Everyone → Modify" is a sentence; it cannot be
+ * rebuilt into facts, and an auditor asked to accept a finding on a sentence is being asked to accept ADG's word for
+ * it. The whole records can be re-derived, and `reproduces` says that they were.
  */
-export function EvidenceDrawer({
+export function FindingDetail({
   detail,
-  closeHref,
+  clock,
 }: {
   detail: FindingDetailView;
-  closeHref: string;
+  clock: ReportingClock;
 }): JSX.Element {
   const { finding, rule } = detail;
   const recurrence = recurrenceNotice(finding);
+  const { resource_key: resource, share_key: share, principal_key: principal } = finding.subject;
   return (
-    <section className="card" aria-label="Evidence">
-      <h2>
-        <SeverityBadge severity={finding.severity} /> {finding.title}
-      </h2>
-      <p className="muted">
-        <code>{subjectLabel(finding)}</code> · <Link href={closeHref}>close</Link>
-      </p>
+    <article className="record" aria-label="Evidence">
+      <h1>{finding.title}</h1>
+      <ul className="filter-strip" role="list" aria-label="Facts">
+        <li>
+          Severity <SeverityBadge severity={finding.severity} />
+        </li>
+        <li title={confidenceWording(finding.confidence)}>Confidence {finding.confidence}</li>
+        <li>
+          Status {finding.status === "resolved" ? <Badge tone="neutral">resolved</Badge> : "open"}
+        </li>
+        <li>
+          First seen {formatDataTime(finding.first_detected_at)}
+          {relativeAge(finding.first_detected_at, clock) !== null && (
+            <span className="muted"> ({relativeAge(finding.first_detected_at, clock)})</span>
+          )}
+        </li>
+        <li>
+          Last confirmed {formatDataTime(finding.last_evaluated_at)}
+          {relativeAge(finding.last_evaluated_at, clock) !== null && (
+            <span className="muted"> ({relativeAge(finding.last_evaluated_at, clock)})</span>
+          )}
+        </li>
+      </ul>
 
-      <p>{rule.detects}</p>
-      <p className="verdict-note">{rule.matters_because}</p>
-      <p className="muted">{confidenceWording(finding.confidence)}</p>
-      {finding.qualifiers.length > 0 && (
-        <ul className="muted">
-          {finding.qualifiers.map((qualifier) => (
-            <li key={qualifier}>{qualifier}</li>
-          ))}
-        </ul>
-      )}
-      {recurrence !== null && (
-        <div className="banner banner-info" role="status">
-          <p>{recurrence}</p>
-        </div>
-      )}
+      <section className="card" aria-label="Subject">
+        <h2>What it is about</h2>
+        <p>
+          <code>{subjectLabel(finding)}</code>
+          {resource !== null && (
+            <>
+              {" "}
+              · <Link href={directoryHref(resource)}>Open this directory</Link>
+            </>
+          )}
+          {resource === null && share !== null && (
+            <>
+              {" "}
+              · <Link href={shareHref(share)}>Open this share</Link>
+            </>
+          )}
+          {principal !== null && (
+            <>
+              {" "}
+              · <Link href={principalHrefForKey(principal)}>Open this identity</Link>
+            </>
+          )}
+        </p>
+      </section>
 
-      <h3>What it was matched on</h3>
+      <section className="card" aria-label="Why this needs attention">
+        <h2>Why this needs attention</h2>
+        <p>{rule.detects}</p>
+        <p className="verdict-note">{rule.matters_because}</p>
+        <p className="muted">{confidenceWording(finding.confidence)}</p>
+        {finding.qualifiers.length > 0 && (
+          <ul className="muted">
+            {finding.qualifiers.map((qualifier) => (
+              <li key={qualifier}>{qualifier}</li>
+            ))}
+          </ul>
+        )}
+        {recurrence !== null && (
+          <div className="banner banner-info" role="status">
+            <p>{recurrence}</p>
+          </div>
+        )}
+        {principal !== null && resource !== null && (
+          <p>
+            <Link
+              className="button"
+              href={hrefWith("/access/investigate", { principal, resource })}
+            >
+              Investigate access
+            </Link>
+          </p>
+        )}
+      </section>
+
+      <h2>What it was matched on</h2>
       <p className="muted">
         The stored records themselves, not a summary of them — which is what makes this
         checkable rather than something to be taken on trust.
@@ -300,23 +272,23 @@ export function EvidenceDrawer({
         </details>
       ))}
 
-      <h3>Whether it still re-derives</h3>
+      <h2>Whether it still re-derives</h2>
       <p className={detail.reproduces ? "status-ok" : "status-warn"}>
         {detail.reproduction_note}
       </p>
 
-      <h3>History</h3>
+      <h2>History</h2>
       <ol className="acl-group">
         {detail.events.map((item) => (
           <li key={`${item.event_type}:${item.occurred_at}`}>
             <strong>{eventWording(item.event_type)}</strong>{" "}
-            <span className="muted">{item.occurred_at}</span>
+            <span className="muted">{formatDataTime(item.occurred_at)}</span>
             {item.severity !== null && <> · {item.severity}</>}
           </li>
         ))}
       </ol>
 
-      <h3>What to do about it</h3>
+      <h2>What to do about it</h2>
       <p>{rule.remediation.summary}</p>
       <ol>
         {rule.remediation.steps.map((step) => (
@@ -329,7 +301,33 @@ export function EvidenceDrawer({
           <p>{rule.remediation.caution}</p>
         </div>
       )}
-    </section>
+
+      <details className="card">
+        <summary>Technical details</summary>
+        <dl>
+          <div>
+            <dt>Finding key</dt>
+            <dd>
+              <code>{finding.key}</code>
+            </dd>
+          </div>
+          <div>
+            <dt>Rule</dt>
+            <dd>
+              <code>
+                {rule.rule_id}@{rule.version}
+              </code>
+            </dd>
+          </div>
+          <div>
+            <dt>Evidence digest</dt>
+            <dd>
+              <code>{finding.evidence_digest}</code>
+            </dd>
+          </div>
+        </dl>
+      </details>
+    </article>
   );
 }
 

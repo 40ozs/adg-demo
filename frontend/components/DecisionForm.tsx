@@ -24,7 +24,6 @@
  */
 
 import { useState, useTransition, type JSX } from "react";
-import Link from "next/link";
 
 import { recordBulkDecision, recordDecision, type ActionResult } from "@/app/governance/actions";
 import type { ItemView } from "@/lib/contracts";
@@ -35,7 +34,6 @@ import {
   commentRequired,
   decisionOption,
 } from "@/lib/governance";
-import { SortableTable } from "@/components/SortableTable";
 
 function Outcome({ result }: { result: ActionResult | null }): JSX.Element | null {
   if (result === null) {
@@ -238,117 +236,5 @@ export function BulkDecisionBar({
       </form>
       <Outcome result={result} />
     </section>
-  );
-}
-
-/**
- * The item list with its selection, kept here because the checkboxes and the bar share it.
- *
- * A server component cannot hold the selection, and lifting it to the page would make the
- * whole page a client component — which would mean fetching the items in the browser and
- * putting a token where the session design says one never goes.
- */
-export function SelectableItems({
-  campaignId,
-  items,
-  commentRequirement,
-  canDecide,
-}: {
-  campaignId: string;
-  items: readonly ItemView[];
-  commentRequirement: string;
-  canDecide: boolean;
-}): JSX.Element {
-  const [selected, setSelected] = useState<string[]>([]);
-
-  return (
-    <>
-      {canDecide ? (
-        <BulkDecisionBar
-          campaignId={campaignId}
-          items={items}
-          selected={selected}
-          commentRequirement={commentRequirement}
-        />
-      ) : null}
-      <SortableTable
-        className="acl-table"
-        caption={
-          <>
-            {items.length.toLocaleString()} items. Each is one grant — an identity and a
-            target — with every entry that creates it. Sorting orders the rows on this page.
-          </>
-        }
-        captionClassName="muted"
-        rowHeader={canDecide ? 1 : 0}
-        columns={[
-          ...(canDecide ? [{ label: "Select", sortable: false }] : []),
-          { label: "Identity" },
-          { label: "Target" },
-          { label: "Entries", type: "number" },
-          { label: "Certainty" },
-          { label: "Status" },
-        ]}
-        rows={items.map((item) => ({
-          key: item.item_id,
-          sort: [
-            ...(canDecide ? [null] : []),
-            item.principal_display_name ?? item.principal_sid,
-            item.target_path ?? item.target_key,
-            item.grants.length,
-            item.certainty,
-            item.status,
-          ],
-          cells: [
-            ...(canDecide
-              ? [
-                  <input
-                    key="select"
-                    type="checkbox"
-                    aria-label={`Select ${item.principal_display_name ?? item.principal_sid}`}
-                    checked={selected.includes(item.item_id)}
-                    onChange={(event) =>
-                      setSelected((current) =>
-                        event.target.checked
-                          ? [...current, item.item_id]
-                          : current.filter((id) => id !== item.item_id),
-                      )
-                    }
-                  />,
-                ]
-              : []),
-            <>
-              {/* No prefetch: a campaign lists up to 100 items, each its own page of reads. */}
-              <Link href={`/governance/items/${item.item_id}`} prefetch={false}>
-                {item.principal_display_name ?? item.principal_sid}
-              </Link>
-              {" "}
-              <a
-                className="muted"
-                href={`/governance/campaigns/${campaignId}?principal=${encodeURIComponent(
-                  item.principal_key,
-                )}`}
-                title="Every grant this identity has in this campaign"
-              >
-                (all theirs)
-              </a>
-            </>,
-            <a
-              key="target"
-              href={`/governance/campaigns/${campaignId}?target=${encodeURIComponent(
-                item.target_key,
-              )}`}
-              title={`Everyone named on ${item.target_path ?? item.target_key} in this campaign`}
-              className="identifier"
-            >
-              {item.target_path ?? item.target_key}
-            </a>,
-            item.grants.length,
-            item.certainty,
-            item.status,
-          ],
-        }))}
-      />
-    </>
   );
 }

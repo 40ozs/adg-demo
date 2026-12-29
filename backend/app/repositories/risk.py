@@ -50,6 +50,18 @@ from app.domain import (
     UnresolvedReason,
 )
 from app.domain.errors import DomainValidationError
+from app.listing import (
+    SORT_ORDERS,
+    Listing,
+    ListRequest,
+    Part,
+    count_rows,
+    fetch_page,
+    rank,
+    sort_key,
+    substring,
+    text_ci,
+)
 from app.models.current import (
     current_membership_edges,
     current_ntfs_aces,
@@ -73,6 +85,7 @@ from app.models.schema import (
 )
 from app.repositories.basis import CollectionBasisRepository
 from app.risk_engine import (
+    CATALOG,
     AceFacts,
     AclProvenanceFacts,
     Evidence,
@@ -85,6 +98,7 @@ from app.risk_engine import (
     RiskScope,
     RuleId,
     ShareFacts,
+    definition_for,
 )
 from app.risk_engine.findings import FindingSubject, finding_key, scope_covers
 from app.risk_engine.severity import (
@@ -1222,6 +1236,8 @@ class FindingQuery:
     #: finding nothing has re-examined in a month is a finding whose "still there" is a
     #: month old.
     last_seen_to: dt.datetime | None = None
+    #: A case-insensitive substring of the rule's title or id, or of the subject's keys.
+    search: str | None = None
 
     def __post_init__(self) -> None:
         if not self.statuses:
@@ -1300,6 +1316,7 @@ class FindingPage:
     status_counts: dict[RiskFindingStatus, int]
     coverage: FindingCoverage
     has_more: bool
+    next_cursor: str | None = None
 
 
 def _place_predicate(place_key: str) -> Any:
@@ -1346,6 +1363,20 @@ def _filters(query: FindingQuery) -> list[Any]:
         clauses.append(risk_findings.c.first_detected_at >= query.first_seen_from)
     if query.last_seen_to is not None:
         clauses.append(risk_findings.c.last_evaluated_at <= query.last_seen_to)
+    if query.search:
+        title = sa.case(
+            {r.value: definition_for(r).title for r in CATALOG}, value=risk_findings.c.rule_id
+        )
+        clauses.append(
+            substring(
+                query.search,
+                title,
+                risk_findings.c.rule_id,
+                risk_findings.c.resource_key,
+                risk_findings.c.share_key,
+                risk_findings.c.principal_key,
+            )
+        )
     return clauses
 
 
@@ -1366,6 +1397,132 @@ _CONFIDENCE_RANK = sa.case(
 )
 
 
+def _ordered(name: str) -> sa.ColumnElement[Any]:
+    return rank(getattr(risk_findings.c, name), SORT_ORDERS[name])
+
+
+def _rule_title() -> sa.ColumnElement[Any]:
+    return text_ci(
+        sa.case({r.value: definition_for(r).title for r in CATALOG}, value=risk_findings.c.rule_id)
+    )
+
+
+_C = risk_findings.c
+_NO_VALUE = "never missing (NOT NULL)"
+#: The findings list (PLAN §1, §2). The default, ``severity``, is the report's own order:
+#: most severe, then most confident, then longest-standing, then the key.
+FINDINGS: Final = Listing(
+    id="risks.findings",
+    route="/api/v1/risks/findings",
+    key=_C.finding_key,
+    key_name="finding_key",
+    default="severity",
+    sorts={
+        k.name: k
+        for k in (
+            sort_key(
+                "severity",
+                _ordered("severity"),
+                "int",
+                column="severity",
+                missing=_NO_VALUE,
+                nullable=False,
+                order="critical, high, medium, low, informational (the rule's assigned severity)",
+                then=(
+                    Part(sa.type_coerce(_ordered("confidence"), sa.BigInteger()), nullable=False),
+                    Part(_C.first_detected_at, nullable=False),
+                ),
+                sql="rank(severity), then rank(confidence), then first_detected_at",
+            ),
+            sort_key(
+                "title",
+                _rule_title(),
+                "text",
+                column="rule_id (catalogue title)",
+                missing=_NO_VALUE,
+                nullable=False,
+                sql="lower(CASE rule_id catalogue title)",
+            ),
+            sort_key(
+                "where",
+                text_ci(_C.resource_key, _C.share_key, _C.principal_key),
+                "text",
+                column="resource_key, share_key, principal_key",
+                missing=_NO_VALUE + " (a finding names a subject)",
+                nullable=False,
+                sql="lower(coalesce(resource_key, share_key, principal_key))",
+            ),
+            sort_key(
+                "confidence",
+                _ordered("confidence"),
+                "int",
+                column="confidence",
+                missing=_NO_VALUE,
+                nullable=False,
+                order="confirmed, probable, possible (how firmly the engine established it)",
+            ),
+            sort_key(
+                "first_detected_at",
+                _C.first_detected_at,
+                "timestamp",
+                column="first_detected_at",
+                missing=_NO_VALUE,
+                nullable=False,
+            ),
+            sort_key(
+                "last_evaluated_at",
+                _C.last_evaluated_at,
+                "timestamp",
+                column="last_evaluated_at",
+                missing=_NO_VALUE,
+                nullable=False,
+            ),
+            sort_key(
+                "resolved_at",
+                _C.resolved_at,
+                "timestamp",
+                column="resolved_at",
+                missing="open findings (no resolution) sort last",
+            ),
+            sort_key(
+                "occurrence_count",
+                _C.occurrence_count,
+                "int",
+                column="occurrence_count",
+                missing=_NO_VALUE,
+                nullable=False,
+            ),
+            sort_key(
+                "evidence_count",
+                sa.func.jsonb_array_length(_C.evidence),
+                "int",
+                column="evidence (records cited)",
+                missing=_NO_VALUE,
+                nullable=False,
+                sql="jsonb_array_length(evidence)",
+            ),
+            sort_key(
+                "rule_id",
+                text_ci(_C.rule_id),
+                "text",
+                column="rule_id",
+                missing=_NO_VALUE,
+                nullable=False,
+            ),
+            sort_key(
+                "status",
+                rank(_C.status, SORT_ORDERS["finding_status"]),
+                "int",
+                column="status",
+                missing=_NO_VALUE,
+                nullable=False,
+                order="open, resolved (lifecycle)",
+            ),
+        )
+    },
+)
+
+
 class RiskReportRepository:
     """The dashboard's reads: filtered pages, the counts beside them, and the coverage caveat.
 
@@ -1379,7 +1536,9 @@ class RiskReportRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def page(self, query: FindingQuery, *, limit: int, offset: int = 0) -> FindingPage:
+    async def page(
+        self, query: FindingQuery, *, limit: int, request: ListRequest | None = None
+    ) -> FindingPage:
         """One page of findings, the counts over the **whole** filtered set, and coverage.
 
         The counts are taken over the filter rather than over the page, which is the
@@ -1389,30 +1548,12 @@ class RiskReportRepository:
         after it.
         """
         clauses = _filters(query)
-        rows = (
-            await self._session.execute(
-                sa.select(risk_findings)
-                .where(*clauses)
-                .order_by(
-                    _SEVERITY_RANK.desc(),
-                    _CONFIDENCE_RANK.desc(),
-                    risk_findings.c.first_detected_at.asc(),
-                    risk_findings.c.finding_key.asc(),
-                )
-                .limit(limit + 1)
-                .offset(offset)
-            )
-        ).all()
-        has_more = len(rows) > limit
-        items = tuple(_stored(row) for row in rows[:limit])
-
-        total = int(
-            (
-                await self._session.execute(
-                    sa.select(sa.func.count()).select_from(risk_findings).where(*clauses)
-                )
-            ).scalar_one()
-        )
+        request = request or ListRequest.first_page(FINDINGS)
+        base = sa.select(risk_findings)
+        fetched = await fetch_page(self._session, request, base, filters=clauses, limit=limit)
+        items = tuple(_stored(row) for row in fetched.rows)
+        next_cursor = None if fetched.next_key is None else request.cursor_for(fetched.next_key)
+        total = await count_rows(self._session, base, clauses)
         return FindingPage(
             items=items,
             total=total,
@@ -1425,7 +1566,8 @@ class RiskReportRepository:
                 clauses[1:], risk_findings.c.status, RiskFindingStatus
             ),
             coverage=await self.coverage(),
-            has_more=has_more,
+            has_more=fetched.has_more,
+            next_cursor=next_cursor,
         )
 
     async def counts_by_severity(self, query: FindingQuery) -> dict[Severity, int]:

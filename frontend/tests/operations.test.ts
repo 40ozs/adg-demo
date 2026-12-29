@@ -17,11 +17,11 @@ import { describe, expect, it } from "vitest";
 
 import type {
   CollectionOperations,
-  CollectorErrorGroup,
   ObjectCounts,
   RunOutcome,
   ScopeOperations,
 } from "@/lib/contracts";
+import type { ReportingClock } from "@/lib/clock";
 import {
   ageInWords,
   completenessTone,
@@ -30,12 +30,13 @@ import {
   delivery,
   formatUtc,
   isAlarming,
-  orderedErrors,
   scopeSentence,
   tallyScopes,
 } from "@/lib/operations";
 
-const NOW = new Date("2026-09-14T12:00:00Z");
+/** The data clock the page words every age from (a demo's declared time). */
+const NOW: ReportingClock = { now: new Date("2026-09-14T12:00:00Z"), reference: null, basis: "dataset" };
+const NO_CLOCK: ReportingClock = { ...NOW, basis: "none" };
 
 function run(overrides: Partial<RunOutcome> = {}): RunOutcome {
   return {
@@ -109,8 +110,8 @@ describe("how a completeness verdict reads", () => {
     );
 
     expect(new Set(labels.map((tone) => tone.label)).size).toBe(4);
-    expect(completenessTone("complete").className).toBe("status-ok");
-    expect(completenessTone("none").className).toBe("status-bad");
+    expect(completenessTone("complete").className).toBe("status-neutral");
+    expect(completenessTone("none").className).toBe("status-warn");
   });
 
   it("never calls a scope with nothing collected 'empty'", () => {
@@ -150,17 +151,19 @@ describe("how old a run is, in words", () => {
   });
 
   it("counts hours up to two days", () => {
-    expect(ageInWords("2026-09-14T08:00:00Z", NOW)).toBe("4 hours ago");
-    expect(ageInWords("2026-09-14T11:00:00Z", NOW)).toBe("1 hour ago");
+    expect(ageInWords("2026-09-14T08:00:00Z", NOW)).toBe("4 hours before the data clock");
+    expect(ageInWords("2026-09-14T11:00:00Z", NOW)).toBe("1 hour before the data clock");
   });
 
   it("switches to days beyond that", () => {
-    expect(ageInWords("2026-09-10T12:00:00Z", NOW)).toBe("4 days ago");
+    expect(ageInWords("2026-09-10T12:00:00Z", NOW)).toBe("4 days before the data clock");
   });
 
   it("is null for an absent or unparseable time", () => {
     expect(ageInWords(null, NOW)).toBeNull();
     expect(ageInWords("nonsense", NOW)).toBeNull();
+    // No data clock: no relative age at all, never one measured from some other clock.
+    expect(ageInWords("2026-09-10T12:00:00Z", NO_CLOCK)).toBeNull();
   });
 });
 
@@ -182,15 +185,19 @@ describe("the sentence under a scope", () => {
     // older than it is sends somebody to look at a scan that is fine.
     const sentence = scopeSentence(scope(), NOW);
 
-    expect(sentence).toContain("3 hours ago");
+    expect(sentence).toContain("3 hours before the data clock");
     expect(sentence).toContain("nothing reported missing");
   });
 
-  it("says 'just now' for a scope that has only this moment finished", () => {
+  it("gives the absolute time, not an age, when nothing names the data's time", () => {
+    expect(scopeSentence(scope(), NO_CLOCK)).toMatch(/^Last read at 2026-\d\d-\d\d \d\d:\d\d:\d\d UTC, with nothing reported missing\.$/);
+  });
+
+  it("says 'within the hour' for a scope that has only this moment finished", () => {
     const fresh = run({ completed_at: "2026-09-14T11:59:00Z" });
 
     expect(scopeSentence(scope({ latest: fresh, last_success: fresh }), NOW)).toContain(
-      "just now",
+      "within the hour",
     );
   });
 });
@@ -247,7 +254,7 @@ describe("the object counts", () => {
 
     expect(rows.every((row) => row.concern !== null)).toBe(true);
     expect(rows.find((row) => row.key === "ntfs_aces")?.concern).toContain(
-      "grants nobody access",
+      "missing evidence, not a finding that nobody has access",
     );
   });
 
@@ -270,47 +277,6 @@ describe("the object counts", () => {
     const row = countRows(EMPTY_COUNTS).find((item) => item.key === "membership_edges");
 
     expect(row?.concern).toContain("access is under-reported");
-  });
-});
-
-describe("the error summary", () => {
-  const group = (overrides: Partial<CollectorErrorGroup>): CollectorErrorGroup => ({
-    code: "access_denied",
-    count: 1,
-    collectors: ["ntfs"],
-    latest_occurred_at: null,
-    sample_targets: [],
-    is_widespread: false,
-    ...overrides,
-  });
-
-  it("puts widespread codes first, however small their count", () => {
-    // The same failure across two collectors is rarely one bad object, and it is the one an
-    // operator should look at first even when something else is more numerous.
-    const ordered = orderedErrors([
-      group({ code: "path_too_long", count: 90 }),
-      group({ code: "access_denied", count: 2, is_widespread: true }),
-    ]);
-
-    expect(ordered.map((item) => item.code)).toEqual(["access_denied", "path_too_long"]);
-  });
-
-  it("orders by count within each band", () => {
-    const ordered = orderedErrors([
-      group({ code: "b", count: 1 }),
-      group({ code: "a", count: 9 }),
-    ]);
-
-    expect(ordered.map((item) => item.code)).toEqual(["a", "b"]);
-  });
-
-  it("does not mutate the array it was given", () => {
-    const input = [group({ code: "b" }), group({ code: "a", is_widespread: true })];
-    const before = input.map((item) => item.code);
-
-    orderedErrors(input);
-
-    expect(input.map((item) => item.code)).toEqual(before);
   });
 });
 
@@ -343,6 +309,7 @@ describe("whether the page reads as an alert", () => {
     scopes: [],
     counts: EMPTY_COUNTS,
     errors: [],
+    errors_page: { limit: 100, has_more: false, next_cursor: null, total: 0, total_kind: "exact", truncation: null },
     total_errors: 0,
   });
 

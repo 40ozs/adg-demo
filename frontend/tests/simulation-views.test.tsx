@@ -24,11 +24,12 @@ import {
   DeltaTable,
   ImpactPanel,
   SimulationNotice,
-  StoredSimulationsTable,
   TruncationPanel,
 } from "@/components/Simulation";
 import { SimulateLink } from "@/components/SimulateLink";
-import { NtfsAceTable } from "@/components/RawAcl";
+import { NtfsAclList } from "@/components/lists/AclLists";
+import { SimulationsList } from "@/components/lists/GovernanceLists";
+import { mockApi, pageOf } from "./list-support";
 import { ntfsAce } from "./factories";
 import {
   NOTICE,
@@ -300,17 +301,18 @@ describe("the baseline panel", () => {
 });
 
 describe("the proposals listing", () => {
-  it("marks a proposal whose baseline has moved", () => {
-    render(
-      <StoredSimulationsTable
-        simulations={[
-          storedSimulation({ name: "CHG-1", baseline: simBaseline({ stale: true }) }),
-          storedSimulation({ simulation_id: "other", name: "CHG-2" }),
-        ]}
-      />,
-    );
+  it("marks a proposal whose baseline has moved", async () => {
+    mockApi(() => ({
+      notice: "n",
+      simulations: [
+        storedSimulation({ name: "CHG-1", baseline: simBaseline({ stale: true }) }),
+        storedSimulation({ simulation_id: "other", name: "CHG-2" }),
+      ],
+      page: pageOf([]).page,
+    }));
+    render(<SimulationsList />);
 
-    expect(screen.getByText("the estate has moved since")).toBeInTheDocument();
+    expect(await screen.findByText("the estate has moved since")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "CHG-1" })).toBeInTheDocument();
   });
 });
@@ -325,20 +327,26 @@ describe("the Simulate action", () => {
   });
 });
 
+/** An NTFS ACL read through the list, as a page shows it. */
+async function renderNtfs(entries: ReturnType<typeof ntfsAce>[], resourceKey?: string) {
+  mockApi(() => ({ kind: "raw_ntfs_acl", resource_key: "r", resource: null, acl_hash: null, entries, page: pageOf([]).page }));
+  render(<NtfsAclList tableId="ntfs-acl" path="/api/v1/resources/r/acl" resourceKey={resourceKey} />);
+  await screen.findAllByRole("row");
+  await vi.waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(1));
+}
+
 describe("an ACL row", () => {
-  it("offers a simulate action naming that entry when the directory is known", () => {
-    render(
-      <NtfsAceTable entries={[ntfsAce({ ace_key: "ace-1" })]} resourceKey="\\\\FS01\\Finance" />,
-    );
+  it("offers a simulate action naming that entry when the directory is known", async () => {
+    await renderNtfs([ntfsAce({ ace_key: "ace-1" })], "\\\\FS01\\Finance");
 
     const link = screen.getByRole("link", { name: "Simulate removal" });
     expect(link.getAttribute("href")).toContain("kind=remove_ntfs_ace");
     expect(link.getAttribute("href")).toContain("ace_key=ace-1");
   });
 
-  it("offers none when the row cannot say which directory it came from", () => {
+  it("offers none when the row cannot say which directory it came from", async () => {
     // A row that could not name its own object must not propose to change one.
-    render(<NtfsAceTable entries={[ntfsAce({ ace_key: "ace-1" })]} />);
+    await renderNtfs([ntfsAce({ ace_key: "ace-1" })]);
 
     expect(screen.queryByRole("link", { name: "Simulate removal" })).toBeNull();
     expect(screen.queryByText("What if")).toBeNull();

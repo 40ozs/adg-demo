@@ -88,7 +88,7 @@ class PrincipalView(BaseModel):
     subject: str
     display_name: str | None
     email: str | None
-    source: Literal["oidc", "development", "collector_key"]
+    source: Literal["oidc", "development", "collector_key", "anonymous"]
     development: bool
     roles: list[str]
     capabilities: list[str] = Field(

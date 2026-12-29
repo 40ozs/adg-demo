@@ -386,7 +386,12 @@ class FakeResourceRepository(ResourceRepository):
         return found
 
     async def resources_named_by(
-        self, principal_keys: Sequence[str], *, limit: int = 100, after: str | None = None
+        self,
+        principal_keys: Sequence[str],
+        *,
+        limit: int = 100,
+        after: str | None = None,
+        scope: Any = None,
     ) -> Page[str]:
         named = set(principal_keys)
         candidates = {
@@ -398,7 +403,12 @@ class FakeResourceRepository(ResourceRepository):
         return _page(sorted(candidates), limit, after)
 
     async def shares_named_by(
-        self, principal_keys: Sequence[str], *, limit: int = 100, after: str | None = None
+        self,
+        principal_keys: Sequence[str],
+        *,
+        limit: int = 100,
+        after: str | None = None,
+        scope: Any = None,
     ) -> Page[str]:
         named = set(principal_keys)
         candidates = {

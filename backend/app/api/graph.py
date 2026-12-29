@@ -15,26 +15,29 @@ administrators into another's would invent access that nobody has.
 from __future__ import annotations
 
 import datetime as dt
-from typing import Annotated, Literal
+import re
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 
-from app.api.deps import PRINTABLE_IDENTIFIER, Session, TraversalBounds
+from app.api.deps import PRINTABLE_IDENTIFIER, Session, TraversalBounds, bounds_filters
 from app.api.ebm_explanations import ListCoverageField, list_coverage
-from app.api.pagination import (
-    DEFAULT_LIMIT,
-    MAX_LIMIT,
-    PageInfo,
-    decode_keyset_cursor,
-    decode_offset_cursor,
-    encode_keyset_cursor,
-    encode_offset_cursor,
-    normalize_limit,
-)
+from app.api.pagination import DEFAULT_LIMIT, MAX_LIMIT, PageInfo, normalize_limit
 from app.auth.dependencies import CurrentPrincipal
 from app.domain import GraphCycle, MembershipPath, PrincipalKind, Sid, TraversalLimits
+from app.listing import (
+    SORT_ORDERS,
+    ListRequest,
+    MemoryListing,
+    MemoryRequest,
+    SearchQuery,
+    SortNotAvailable,
+    SortQuery,
+    memory_key,
+    search_term,
+)
 from app.repositories import (
     AliasRecord,
     DirectEdgeRecord,
@@ -42,6 +45,7 @@ from app.repositories import (
     MembershipRepository,
     PrincipalRecord,
 )
+from app.repositories.membership import GROUP_MEMBERS, PRINCIPAL_GROUPS, PRINCIPALS
 from app.services.graph import (
     GROUP_KINDS,
     EffectiveMembership,
@@ -83,7 +87,8 @@ LimitQuery = Annotated[
 ]
 
 CursorQuery = Annotated[
-    str | None, Query(description="Opaque cursor from a previous response's next_cursor.")
+    str | None,
+    Query(max_length=2048, description="Opaque cursor from a previous response's next_cursor."),
 ]
 
 
@@ -214,8 +219,8 @@ class PrincipalListResponse(BaseModel):
     query: str | None = Field(
         default=None,
         description=(
-            "The search term, if any. A term starting S-1- is a SID prefix; anything else is "
-            "the start of a display, account, UPN or last known name, case-insensitive."
+            "The search term, if any: a case-insensitive substring of the SID, display name, "
+            "account name, UPN or last known name."
         ),
     )
     items: list[ListedPrincipalView]
@@ -280,7 +285,7 @@ class MembershipPathsResponse(BaseModel):
 @router.get(
     "/principals",
     response_model=PrincipalListResponse,
-    summary="The users or the groups ADG has observed, searchable by SID or name prefix",
+    summary="The users or the groups ADG has observed, searchable by a part of a SID or name",
     responses={422: {"description": "The search term cannot be used; the message says why."}},
 )
 async def list_principals(
@@ -294,10 +299,7 @@ async def list_principals(
             )
         ),
     ],
-    q: Annotated[
-        str | None,
-        Query(max_length=256, description="A SID prefix (S-1-...) or the start of a name."),
-    ] = None,
+    q: SearchQuery = None,
     exclude_local: Annotated[
         bool,
         Query(
@@ -309,6 +311,7 @@ async def list_principals(
             )
         ),
     ] = False,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> PrincipalListResponse:
@@ -316,17 +319,16 @@ async def list_principals(
     kinds = _DIRECTORY_KINDS[kind]
     if exclude_local:
         kinds = tuple(k for k in kinds if k is not PrincipalKind.LOCAL_GROUP)
-    term = None if q is None else q.strip()
-    if term == "":
-        # An absent q lists everything; a present blank one is refused, as /search refuses.
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A search term needs at least 1 character. Leave q out to list everything.",
-        )
+    term = search_term(q)
     page_size = normalize_limit(limit)
-    page = await repository.list_principals(
-        kinds, term=term, limit=page_size, after=decode_keyset_cursor(cursor)
+    request = ListRequest.build(
+        PRINCIPALS,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        filters={"kind": kind, "exclude_local": exclude_local, "q": term},
     )
+    page = await repository.list_principals(kinds, term=term, limit=page_size, request=request)
     return PrincipalListResponse(
         coverage=await list_coverage(session, caller),
         kind=kind,
@@ -335,7 +337,7 @@ async def list_principals(
         page=PageInfo(
             limit=page_size,
             has_more=page.has_more,
-            next_cursor=encode_keyset_cursor(page.next_key) if page.next_key else None,
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
             total=await repository.count_principals(kinds, term=term),
         ),
     )
@@ -376,13 +378,17 @@ async def group_members(
     session: Session,
     caller: CurrentPrincipal,
     host: HostQuery = None,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> DirectMembersResponse:
     repository = MembershipRepository(session)
     key, record = await resolve_principal(repository, identifier, host)
     page_size = normalize_limit(limit)
-    page = await repository.direct_members(key, limit=page_size, after=decode_keyset_cursor(cursor))
+    request = ListRequest.build(
+        GROUP_MEMBERS, sort=sort, cursor=cursor, caller=caller, path={"key": key}
+    )
+    page = await repository.direct_members(key, limit=page_size, request=request)
     return DirectMembersResponse(
         coverage=await list_coverage(session, caller),
         group=principal_summary(key, record),
@@ -390,7 +396,7 @@ async def group_members(
         page=PageInfo(
             limit=page_size,
             has_more=page.has_more,
-            next_cursor=encode_keyset_cursor(page.next_key) if page.next_key else None,
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
             total=await repository.count_direct(group_key=key),
         ),
     )
@@ -406,6 +412,7 @@ async def group_effective_members(
     identifier: IdentifierPath,
     session: Session,
     limits: TraversalBounds,
+    caller: CurrentPrincipal,
     host: HostQuery = None,
     include: Annotated[
         MemberInclusion,
@@ -417,6 +424,7 @@ async def group_effective_members(
             )
         ),
     ] = MemberInclusion.NON_GROUPS,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> EffectiveMembersResponse:
@@ -425,12 +433,25 @@ async def group_effective_members(
     result = await GraphService(repository).effective_members(key, limits)
 
     matching = [node for node in result.nodes if node.matches(include)]
-    items, page = _slice(matching, limit, cursor)
     labels = _traversal_labels(key, record, result)
+    request = MemoryRequest.build(
+        EFFECTIVE_MEMBERS,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        path={"key": key},
+        filters={"include": include.value, **bounds_filters(limits)},
+    )
+    items, page = _effective_page(
+        request,
+        [_effective_view(node, labels) for node in matching],
+        result,
+        normalize_limit(limit),
+    )
     return EffectiveMembersResponse(
         group=labels[key],
         include=include.value,
-        items=[_effective_view(node, labels) for node in items],
+        items=items,
         page=page,
         traversal=_traversal_view(result, limits),
         cycles=[_cycle_view(cycle) for cycle in result.cycles],
@@ -446,6 +467,7 @@ async def group_effective_members(
 async def principal_groups(
     identifier: IdentifierPath,
     session: Session,
+    caller: CurrentPrincipal,
     limits: TraversalBounds,
     host: HostQuery = None,
     scope: Annotated[
@@ -458,6 +480,7 @@ async def principal_groups(
             ),
         ),
     ] = "direct",
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> DirectGroupsResponse | EffectiveGroupsResponse:
@@ -466,26 +489,40 @@ async def principal_groups(
 
     if scope == "direct":
         page_size = normalize_limit(limit)
-        page = await repository.direct_groups(
-            key, limit=page_size, after=decode_keyset_cursor(cursor)
+        request = ListRequest.build(
+            PRINCIPAL_GROUPS, sort=sort, cursor=cursor, caller=caller, path={"key": key}
         )
+        page = await repository.direct_groups(key, limit=page_size, request=request)
         return DirectGroupsResponse(
             principal=principal_summary(key, record),
             items=[_direct_view(item) for item in page.items],
             page=PageInfo(
                 limit=page_size,
                 has_more=page.has_more,
-                next_cursor=encode_keyset_cursor(page.next_key) if page.next_key else None,
+                next_cursor=(None if page.next_key is None else request.cursor_for(page.next_key)),
                 total=await repository.count_direct(member_key=key),
             ),
         )
 
     result = await GraphService(repository).effective_groups(key, limits)
-    items, page_info = _slice(list(result.nodes), limit, cursor)
     labels = _traversal_labels(key, record, result)
+    memory = MemoryRequest.build(
+        EFFECTIVE_GROUPS,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        path={"key": key},
+        filters={"scope": "effective", **bounds_filters(limits)},
+    )
+    items, page_info = _effective_page(
+        memory,
+        [_effective_view(node, labels) for node in result.nodes],
+        result,
+        normalize_limit(limit),
+    )
     return EffectiveGroupsResponse(
         principal=labels[key],
-        items=[_effective_view(node, labels) for node in items],
+        items=items,
         page=page_info,
         traversal=_traversal_view(result, limits),
         cycles=[_cycle_view(cycle) for cycle in result.cycles],
@@ -789,23 +826,129 @@ def _traversal_view(result: EffectiveMembership, limits: TraversalLimits) -> Tra
     )
 
 
-def _slice(
-    nodes: list[ResolvedNode], limit: int | None, cursor: str | None
-) -> tuple[list[ResolvedNode], PageInfo]:
-    """Page a recursive result.
+_SID_PATTERN = re.compile(r"^S-1(-[0-9]{1,10})+$")
 
-    Offset-based, because the traversal produces the whole bounded set at once and there is
-    no index to seek into. The traversal is re-run for each page, so a membership change
-    between pages can shift the result — which is why the response's ``traversal`` block
-    travels with every page rather than only the first.
+
+def _label(principal: PrincipalSummary) -> str:
+    """The name a principal is shown under (display, account, UPN, last known, then the SID),
+    case-folded for ordering. The SID is the last resort, so a label is never missing."""
+    for name in (
+        principal.display_name,
+        principal.sam_account_name,
+        principal.user_principal_name,
+        principal.last_known_name,
+        principal.sid,
+    ):
+        if name:
+            return name.casefold()
+    return principal.key.casefold()
+
+
+def _sid_parts(principal: PrincipalSummary) -> tuple[int, ...] | None:
+    if not _SID_PATTERN.fullmatch(principal.sid):
+        return None
+    return tuple(int(part) for part in principal.sid.split("-")[1:])
+
+
+def _kind_rank(principal: PrincipalSummary) -> int | None:
+    kinds = SORT_ORDERS["principal_kind"]
+    return kinds.index(principal.kind) if principal.kind in kinds else None
+
+
+def _effective_listing(id_: str, route: str) -> MemoryListing:
+    """The effective-membership table (Group or Member, Hops, Shortest chain), sorted in
+    memory over the bounded traversal result. The default is the traversal's own order."""
+    never = "never missing"
+    return MemoryListing(
+        id=id_,
+        route=route,
+        key=lambda view: view.principal.key,
+        default="depth",
+        sorts={
+            k.name: k
+            for k in (
+                memory_key(
+                    "depth",
+                    lambda v: v.depth,
+                    column="depth (hops from the queried principal)",
+                    missing=never,
+                ),
+                memory_key(
+                    "principal",
+                    lambda v: _label(v.principal),
+                    column="display name, account name, UPN, last known name, SID",
+                    missing=never + " (an undescribed principal sorts by its SID)",
+                ),
+                memory_key(
+                    "sid",
+                    lambda v: _sid_parts(v.principal),
+                    column="sid",
+                    missing="text that is not a well-formed SID sorts last",
+                    order="numeric sub-authorities (S-1-5-21-...-512 before -1104)",
+                ),
+                memory_key(
+                    "kind",
+                    lambda v: _kind_rank(v.principal),
+                    column="kind",
+                    missing="a principal no run described (no kind) sorts last",
+                    order=", ".join(SORT_ORDERS["principal_kind"])
+                    + " (a label order, not a privilege order)",
+                ),
+                memory_key(
+                    "chain",
+                    lambda v: tuple(_label(p) for p in v.path_principals) or None,
+                    column="path_principals (the shortest chain)",
+                    missing="no chain sorts last",
+                    order="the chain compared label by label from the queried principal; a "
+                    "chain that is a prefix of another sorts first",
+                ),
+                memory_key(
+                    "via_foreign_security_principal",
+                    lambda v: v.via_foreign_security_principal,
+                    column="via_foreign_security_principal",
+                    missing=never,
+                    order="false, true",
+                ),
+            )
+        },
+    )
+
+
+EFFECTIVE_MEMBERS: Final = _effective_listing(
+    "identity.effective_members", "/api/v1/groups/{identifier}/effective-members"
+)
+EFFECTIVE_GROUPS: Final = _effective_listing(
+    "identity.effective_groups", "/api/v1/principals/{identifier}/groups"
+)
+
+
+def _effective_page(
+    request: MemoryRequest,
+    views: list[EffectiveMemberView],
+    result: EffectiveMembership,
+    limit: int,
+) -> tuple[list[EffectiveMemberView], PageInfo]:
+    """Order the complete bounded traversal result, then slice it (D-ADG-1, 4).
+
+    A traversal that stopped at a limit is a lower bound on membership: its total is stated as
+    one, and a sort other than the default is refused rather than presented as the order of
+    the whole set.
     """
-    page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
-    window = nodes[offset : offset + page_size]
-    has_more = offset + page_size < len(nodes)
-    return window, PageInfo(
-        limit=page_size,
-        has_more=has_more,
-        next_cursor=encode_offset_cursor(offset + page_size) if has_more else None,
-        total=len(nodes),
+    truncation = ",".join(reason.value for reason in result.truncation)
+    if truncation and not request.is_default:
+        raise SortNotAvailable(
+            "This traversal stopped at a limit, so the members it found are not the whole set "
+            "and sorting them by another key would present a partial list as a complete "
+            "ordering. Narrow the question, or raise a ceiling the response names.",
+            reason="truncated",
+            narrowing=["scope=direct", "include=users", "max_depth", "max_nodes", "max_edges"],
+        )
+    page = request.page(views, limit=limit, basis_note=truncation)
+    return page.items, PageInfo(
+        limit=limit,
+        has_more=page.has_more,
+        next_cursor=page.next_cursor,
+        total=page.total,
+        total_kind="lower_bound" if truncation else "exact",
+        truncation=truncation or None,
     )

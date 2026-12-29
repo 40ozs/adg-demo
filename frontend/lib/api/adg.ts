@@ -211,7 +211,7 @@ export async function fetchDemoPolicy(token: string): Promise<DemoPolicyEntry[]>
   return overview.ok ? overview.data.mutation_policy : [];
 }
 
-export function fetchPrincipal(token: string): Promise<ApiResult<Principal>> {
+export function fetchPrincipal(token: string | null): Promise<ApiResult<Principal>> {
   return apiRequest<Principal>("/auth/me", { token });
 }
 
@@ -243,7 +243,7 @@ export function developmentLogout(
   });
 }
 
-export function fetchCollectionStatus(token: string): Promise<ApiResult<CollectionStatus>> {
+export function fetchCollectionStatus(token: string | null): Promise<ApiResult<CollectionStatus>> {
   return apiRequest<CollectionStatus>("/api/v1/collection/status", { token });
 }
 
@@ -278,8 +278,8 @@ export function fetchScanRuns(
   return apiRequest<ScanRunList>("/api/v1/scan-runs", { token, query });
 }
 
-export function search(token: string, q: string): Promise<ApiResult<SearchResults>> {
-  return apiRequest<SearchResults>("/api/v1/search", { token, query: { q } });
+export function search(token: string, q: string, sort?: string): Promise<ApiResult<SearchResults>> {
+  return apiRequest<SearchResults>("/api/v1/search", { token, query: { q, ...(sort ? { sort } : {}) } });
 }
 
 export function fetchServers(
@@ -348,7 +348,7 @@ export function fetchResourceAcl(
 
 /* ------------------------------------------------------------------ identities */
 
-/** The users or the groups directory: one keyset page, narrowed by a SID or name prefix. */
+/** The users or the groups directory: one keyset page, narrowed by a substring of a SID or name (2 to 256 characters). */
 export function fetchPrincipals(
   token: string,
   kind: DirectoryKind,
@@ -495,7 +495,7 @@ export type ChangeQuery = {
 };
 
 export function fetchChanges(
-  token: string,
+  token: string | null,
   query: ChangeQuery & PageQuery,
 ): Promise<ApiResult<ChangesResponse>> {
   return apiRequest<ChangesResponse>("/api/v1/changes", { token, query });
@@ -509,7 +509,7 @@ export function fetchChanges(
  * from a quiet week.
  */
 export function fetchChangeSummary(
-  token: string,
+  token: string | null,
   query: ChangeQuery,
 ): Promise<ApiResult<ChangeSummaryResponse>> {
   return apiRequest<ChangeSummaryResponse>("/api/v1/changes/summary", { token, query });
@@ -717,7 +717,7 @@ export function submitBulkDecision(
 /* ------------------------------------------------------------------ risks and alerts */
 
 /** The dashboard header: counts, coverage and rule configuration in one call. */
-export function fetchRiskSummary(token: string): Promise<ApiResult<RiskSummaryResponse>> {
+export function fetchRiskSummary(token: string | null): Promise<ApiResult<RiskSummaryResponse>> {
   return apiRequest<RiskSummaryResponse>("/api/v1/risks/summary", { token });
 }
 
@@ -753,7 +753,7 @@ export function fetchFinding(
 }
 
 /** The rule catalog as configured, including the rules that are off. */
-export function fetchRiskRules(token: string): Promise<ApiResult<RiskRulesResponse>> {
+export function fetchRiskRules(token: string | null): Promise<ApiResult<RiskRulesResponse>> {
   return apiRequest<RiskRulesResponse>("/api/v1/risks/rules", { token });
 }
 
@@ -769,7 +769,8 @@ export function fetchAlert(
   token: string,
   key: string,
 ): Promise<ApiResult<AlertDetailResponse>> {
-  return apiRequest<AlertDetailResponse>(`/api/v1/alerts/${segment(key)}`, { token });
+  // The occurrences are a client list that reads its own pages; this read is for the alert and its deliveries.
+  return apiRequest<AlertDetailResponse>(`/api/v1/alerts/${segment(key)}`, { token, query: { limit: 1 } });
 }
 
 export function fetchWatches(token: string): Promise<ApiResult<WatchesResponse>> {

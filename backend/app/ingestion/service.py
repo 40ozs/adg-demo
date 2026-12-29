@@ -74,6 +74,17 @@ from app.history.writer import (
 )
 from app.ingestion.checkpoints import CheckpointAdvance, CheckpointStore
 from app.ingestion.plan import BatchPlan, plan_batch, source_fingerprint
+from app.listing import (
+    SORT_ORDERS,
+    Listing,
+    ListRequest,
+    count_rows,
+    fetch_page,
+    rank,
+    sort_key,
+    text_ci,
+    uuid_key,
+)
 from app.models.schema import (
     collector_sources,
     membership_edges,
@@ -357,6 +368,141 @@ class RunSummary:
     downgrade_reason: str | None
 
 
+_R = scan_runs.c
+_C = collector_sources.c
+_RUN_KEYS = (
+    sort_key(
+        "started_at",
+        _R.started_at,
+        "timestamp",
+        column="started_at",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "completed_at",
+        _R.completed_at,
+        "timestamp",
+        column="completed_at",
+        missing="a run still in progress sorts last",
+    ),
+    sort_key(
+        "status",
+        rank(_R.status, SORT_ORDERS["scan_status"]),
+        "int",
+        column="status",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+        order=", ".join(SORT_ORDERS["scan_status"]) + " (attention first; not a severity)",
+    ),
+    sort_key(
+        "incremental",
+        _R.incremental,
+        "bool",
+        column="incremental",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+        order="false, true",
+    ),
+    sort_key(
+        "collector",
+        text_ci(_C.collector),
+        "text",
+        column="collector_sources.collector",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "collector_host",
+        text_ci(_C.collector_host),
+        "text",
+        column="collector_sources.collector_host",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "method",
+        text_ci(_C.method),
+        "text",
+        column="collector_sources.method",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "collector_version",
+        text_ci(_C.collector_version),
+        "text",
+        column="collector_sources.collector_version",
+        missing="not reported sorts last",
+    ),
+    sort_key(
+        "target",
+        text_ci(_C.target),
+        "text",
+        column="collector_sources.target",
+        missing="no declared target sorts last",
+    ),
+    sort_key(
+        "mode",
+        text_ci(_R.mode),
+        "text",
+        column="mode",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key("job", text_ci(_R.job), "text", column="job", missing="no job sorts last"),
+    sort_key(
+        "batch_count_received",
+        _R.batch_count_received,
+        "int",
+        column="batch_count_received",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "observation_count_applied",
+        _R.observation_count_applied,
+        "int",
+        column="observation_count_applied",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "affirmation_count_applied",
+        _R.affirmation_count_applied,
+        "int",
+        column="affirmation_count_applied",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "error_count",
+        _R.error_count,
+        "int",
+        column="error_count",
+        missing="never missing (NOT NULL)",
+        nullable=False,
+    ),
+    sort_key(
+        "downgrade_reason",
+        text_ci(_R.downgrade_reason),
+        "text",
+        column="downgrade_reason",
+        missing="no downgrade sorts last",
+    ),
+)
+#: ``/api/v1/scan-runs``: newest first unless asked otherwise.
+SCAN_RUNS: Final = Listing(
+    id="collectors.scan_runs",
+    route="/api/v1/scan-runs",
+    key=_R.run_id,
+    key_name="run_id",
+    default="-started_at",
+    sorts={key.name: key for key in _RUN_KEYS},
+    parse_key=uuid_key,
+)
+
+
 @dataclass(frozen=True, slots=True)
 class RunListPage:
     """One page of runs, newest first, plus the exact total."""
@@ -364,6 +510,7 @@ class RunListPage:
     items: tuple[RunSummary, ...]
     total: int
     has_more: bool
+    next_key: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1725,15 +1872,15 @@ class IngestionService:
         self,
         *,
         limit: int,
-        offset: int = 0,
+        request: ListRequest | None = None,
         collector: str | None = None,
         status: ScanStatus | None = None,
     ) -> RunListPage:
-        """Runs newest first, for the Collectors view.
+        """Runs in the request's order (default newest first), for the Collectors view.
 
-        Offset paging rather than keyset: this list is ordered by ``started_at`` for a
-        human scrolling recent history, the table is small next to the observation tables,
-        and an exact total is worth having on the page that answers "has anything run?".
+        Keyset on the sort expression and the run id (which breaks ties, so two runs started
+        in the same millisecond do not swap places), with the exact total beside it: the page
+        that answers "has anything run?" is worth the count.
         """
         conditions = []
         if collector is not None:
@@ -1741,32 +1888,21 @@ class IngestionService:
         if status is not None:
             conditions.append(scan_runs.c.status == status.value)
 
-        joined = scan_runs.join(collector_sources, scan_runs.c.source_id == collector_sources.c.id)
-        total = (
-            await self._session.execute(select(func.count()).select_from(joined).where(*conditions))
-        ).scalar_one()
-
-        rows = (
-            (
-                await self._session.execute(
-                    select(scan_runs, collector_sources)
-                    .select_from(joined)
-                    .where(*conditions)
-                    # run_id breaks ties so that two runs started in the same millisecond
-                    # do not swap places between pages.
-                    .order_by(scan_runs.c.started_at.desc(), scan_runs.c.run_id.desc())
-                    .limit(limit + 1)
-                    .offset(offset)
-                )
-            )
-            .mappings()
-            .all()
+        base = select(scan_runs, collector_sources).select_from(
+            scan_runs.join(collector_sources, scan_runs.c.source_id == collector_sources.c.id)
         )
-        has_more = len(rows) > limit
+        fetched = await fetch_page(
+            self._session,
+            request or ListRequest.first_page(SCAN_RUNS),
+            base,
+            filters=conditions,
+            limit=limit,
+        )
         return RunListPage(
-            items=tuple(_run_summary(row) for row in rows[:limit]),
-            total=int(total),
-            has_more=has_more,
+            items=tuple(_run_summary(row) for row in fetched.rows),
+            total=await count_rows(self._session, base, conditions),
+            has_more=fetched.has_more,
+            next_key=fetched.next_key,
         )
 
     async def latest_run_per_scope(self) -> tuple[RunSummary, ...]:

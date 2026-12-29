@@ -21,7 +21,8 @@ import type { PrincipalAccessView, ResourceAccessView } from "@/lib/contracts";
 import type { AccessExplanationResponse } from "@/lib/derived";
 
 import { AccessGraph } from "@/components/AccessGraph";
-import { PrincipalAccessTable, ResourceAccessTable } from "@/components/EffectiveAccess";
+import { ReachList, ResourcePrincipalsList } from "@/components/lists/AccessLists";
+import { mockApi, pageOf } from "./list-support";
 import {
   CautionPanel,
   ExplanationHeader,
@@ -29,7 +30,7 @@ import {
   RemovalPanel,
   VerdictPanel,
 } from "@/components/Explanation";
-import { ExplainLauncher } from "@/components/ExplainLauncher";
+import { AccessComposer } from "@/components/AccessComposer";
 import { ExplanationExplorer } from "@/components/ExplanationExplorer";
 import { ExplanationExport } from "@/components/ExplanationExport";
 import {
@@ -376,6 +377,17 @@ describe("the routes", () => {
     expect(screen.getByText("Not every route")).toBeInTheDocument();
     expect(screen.getByText(/absence of one here is not evidence there is none/)).toBeInTheDocument();
   });
+
+  it("offers no sort over a route list that is not every route, and does over a complete one", () => {
+    // A sort over a partial list would be a current-page-only order (D-ADG-1); /access/paths is not paged by any screen.
+    const { unmount } = render(<ExplanationExplorer explanation={{ ...twoRoutes(), complete: false }} />);
+    const routes = within(screen.getByRole("heading", { name: "Routes" }).closest("div") as HTMLElement);
+    expect(routes.queryByRole("button", { name: /^Route/ })).not.toBeInTheDocument();
+    unmount();
+    render(<ExplanationExplorer explanation={twoRoutes()} />);
+    const complete = within(screen.getByRole("heading", { name: "Routes" }).closest("div") as HTMLElement);
+    expect(complete.getByRole("button", { name: /^Route/ })).toBeInTheDocument();
+  });
 });
 
 describe("the diagram", () => {
@@ -476,17 +488,19 @@ describe("the export", () => {
 
 describe("asking the question", () => {
   it("is a plain GET form, so the answer is addressable afterwards", () => {
-    const { container } = render(<ExplainLauncher />);
+    const { container } = render(<AccessComposer />);
     const form = container.querySelector("form");
 
     expect(form).toHaveAttribute("method", "get");
-    expect(form).toHaveAttribute("action", "/access/explain");
+    // One composer: the question goes to /access, and the view travels with it.
+    expect(form).toHaveAttribute("action", "/access");
+    expect(form?.querySelector('input[name="view"]')).toHaveValue("answer");
   });
 
   it("requires both halves of the question", () => {
     // An access route that answers about everybody when a parameter is omitted is the
     // Cartesian product of the estate wearing a query string.
-    render(<ExplainLauncher />);
+    render(<AccessComposer />);
 
     expect(screen.getByLabelText("Identity")).toBeRequired();
     expect(screen.getByLabelText("Directory")).toBeRequired();
@@ -494,14 +508,14 @@ describe("asking the question", () => {
   });
 
   it("offers the access path, because a share ACL does not apply to local access", () => {
-    render(<ExplainLauncher />);
+    render(<AccessComposer />);
 
     expect(screen.getByLabelText("Access path")).toHaveValue("remote_smb");
     expect(screen.getByRole("option", { name: /On the console/ })).toBeInTheDocument();
   });
 
   it("keeps what was already asked", () => {
-    render(<ExplainLauncher principal="S-1-5-18" resource="\\\\FS01\\Finance" host="fs01" />);
+    render(<AccessComposer principal="S-1-5-18" resource="\\\\FS01\\Finance" host="fs01" />);
 
     expect(screen.getByLabelText("Identity")).toHaveValue("S-1-5-18");
     expect(screen.getByLabelText("Host (optional)")).toHaveValue("fs01");
@@ -542,6 +556,7 @@ describe("reaching the explanation from a finding", () => {
     resource: resource(),
     share: share(),
     access: true,
+    outcome: "granted",
     rights: rights(),
     certainty: "certain",
     limiting_layer: "ntfs",
@@ -551,6 +566,7 @@ describe("reaching the explanation from a finding", () => {
   const principalRow = (): PrincipalAccessView => ({
     principal: TEAM,
     access: true,
+    outcome: "granted",
     rights: rights(),
     certainty: "certain",
     limiting_layer: "ntfs",
@@ -558,22 +574,36 @@ describe("reaching the explanation from a finding", () => {
     via: [],
   });
 
-  it("links from a reachable directory to the derivation for that pair", () => {
-    render(
-      <ResourceAccessTable items={[resourceRow()]} subject="directory" explainFor={ALICE_SID} />,
-    );
+  const principalsResponse = () => ({
+    resource: resource(),
+    share: share(),
+    access_path: "remote_smb",
+    enumeration: { complete: true, trustees_truncated: false, unenumerable_trustees: [] },
+    findings: [],
+    ...pageOf([principalRow()]),
+  });
 
-    const link = screen.getByRole("link", { name: "Explain" });
+  it("links from a reachable directory to the derivation for that pair", async () => {
+    mockApi(() => ({
+      subject: TEAM,
+      access_path: "remote_smb",
+      token: { subject: TEAM, assumption: "authenticated_user", access_path: "remote_smb", membership_complete: true, entries: [] },
+      ...pageOf([resourceRow()]),
+    }));
+    render(<ReachList principalKey={ALICE_SID} subject="directory" />);
+
+    const link = await screen.findByRole("link", { name: "Explain" });
     expect(link).toHaveAttribute(
       "href",
       `/access/explain?principal=${ALICE_SID}&resource=${encodeURIComponent(RESOURCE_KEY)}`,
     );
   });
 
-  it("links from a principal on an ACL to the derivation for that pair", () => {
-    render(<PrincipalAccessTable items={[principalRow()]} explainOn={RESOURCE_KEY} />);
+  it("links from a principal on an ACL to the derivation for that pair", async () => {
+    mockApi(principalsResponse);
+    render(<ResourcePrincipalsList resourceKey={RESOURCE_KEY} explainOn={RESOURCE_KEY} />);
 
-    const link = screen.getByRole("link", { name: "Explain" });
+    const link = await screen.findByRole("link", { name: "Explain" });
     // The principal's storage key, not its bare SID: a local group's SID means different
     // things on different servers, and the key is what the API is anchored on.
     expect(link).toHaveAttribute(
@@ -582,17 +612,13 @@ describe("reaching the explanation from a finding", () => {
     );
   });
 
-  it("offers no link at all when the caller did not say whose answer it is", () => {
+  it("offers no link from a principal list without a directory", async () => {
     // A link built from a guess would explain the wrong pair, which is worse than no link.
-    render(<ResourceAccessTable items={[resourceRow()]} subject="directory" />);
+    mockApi(principalsResponse);
+    render(<ResourcePrincipalsList resourceKey={RESOURCE_KEY} />);
 
+    await screen.findByRole("row", { name: /Finance-Team/ });
     expect(screen.queryByRole("link", { name: "Explain" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Why" })).not.toBeInTheDocument();
-  });
-
-  it("offers no link from a principal table without a directory", () => {
-    render(<PrincipalAccessTable items={[principalRow()]} />);
-
-    expect(screen.queryByRole("link", { name: "Explain" })).not.toBeInTheDocument();
   });
 });

@@ -1,11 +1,16 @@
 import type { JSX } from "react";
 
-import { fetchCollectionOperations, fetchScanRuns } from "@/lib/api/adg";
+import { fetchCollectionOperations, fetchRuntime } from "@/lib/api/adg";
+import { fetchReportingClock } from "@/lib/reporting-clock";
 import { currentViewer } from "@/lib/auth/current";
 import { StateMessage } from "@/components/Banners";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
+import { ErrorGroupsList } from "@/components/lists/ErrorGroupsList";
+import { ScanRunsList } from "@/components/lists/ScanRunsList";
 import { SortableTable, type SortableRow } from "@/components/SortableTable";
 import { classify } from "@/lib/state";
+import type { ReportingClock } from "@/lib/clock";
+import { rankOf } from "@/lib/sort-orders";
 import type { RunOutcome, ScopeOperations } from "@/lib/contracts";
 import {
   completenessTone,
@@ -14,7 +19,6 @@ import {
   delivery,
   formatUtc,
   isAlarming,
-  orderedErrors,
   scopeSentence,
   tallyScopes,
 } from "@/lib/operations";
@@ -51,10 +55,7 @@ export default async function CollectorsPage() {
   }
 
   const token = viewer.session.accessToken;
-  const [operations, runs] = await Promise.all([
-    fetchCollectionOperations(token),
-    fetchScanRuns(token, { limit: 25 }),
-  ]);
+  const operations = await fetchCollectionOperations(token);
 
   if (!operations.ok) {
     return (
@@ -70,20 +71,13 @@ export default async function CollectorsPage() {
   const report = operations.data;
   // One instant for every row on the page. Two rows computed from two different "now"s can
   // disagree by a minute and read as a bug.
-  const now = new Date();
+  const clock = await fetchReportingClock(fetchRuntime(), new Date());
   const tally = tallyScopes(report.scopes);
-
-  const runState = classify(runs, {
-    isEmpty: (data) => data.items.length === 0,
-    // The coverage shape `classify` wants is the same `health` and `summary` this report
-    // carries, so the empty state is worded from the same verdict rather than a second one.
-    coverage: { health: report.health, summary: report.summary, concerns: [], collectors: [] },
-    subject: "scan runs",
-  });
 
   return (
     <>
       <h1>Collectors</h1>
+      <p className="muted">What each collection scope last read, whether it completed, and what is unobserved.</p>
 
       <div
         className={
@@ -122,6 +116,8 @@ export default async function CollectorsPage() {
         </p>
       ) : (
         <SortableTable
+      id="collector-coverage"
+          ownsPage
           caption={
             <>
               One row per collector and target. A collector kind that scans four servers
@@ -131,160 +127,69 @@ export default async function CollectorsPage() {
           }
           columns={[
             { label: "Scope" },
-            { label: "Completeness" },
+            { label: "Completeness", type: "number" },
             { label: "Last successful scan", type: "date" },
             { label: "Last failed scan", type: "date" },
             { label: "Delivered", type: "number", className: "muted" },
           ]}
-          rows={report.scopes.map((scope) => scopeRow(scope, now))}
+          rows={report.scopes.map((scope) => scopeRow(scope, clock))}
         />
       )}
 
       <h2>What is stored</h2>
-      <div className="table-scroll">
-        <table>
-          <caption>
-            What the collectors actually wrote. A run that succeeded and stored nothing
-            reports success everywhere else in ADG; this is where it shows.
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col">Object</th>
-              <th scope="col">Stored</th>
-              <th scope="col">Note</th>
-            </tr>
-          </thead>
-          <tbody>
-            {countRows(report.counts).map((row) => (
-              <tr key={row.key}>
-                <th scope="row">{row.label}</th>
-                <td className={row.concern ? "status-warn" : undefined}>{row.value}</td>
-                <td className="muted">{row.concern ?? ""}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <SortableTable
+        id="collector-stored-counts"
+        caption={
+          <>
+            What the collectors actually wrote. A run that succeeded and stored nothing reports success everywhere else
+            in ADG; this is where it shows.
+          </>
+        }
+        columns={[{ label: "Object" }, { label: "Stored", type: "number" }, { label: "Note", className: "muted" }]}
+        rows={countRows(report.counts).map((row) => ({
+          key: row.key,
+          sort: [row.label, row.value, row.concern],
+          cells: [row.label, <span key="v" className={row.concern ? "status-warn" : undefined}>{row.value}</span>, row.concern ?? "—"],
+        }))}
+      />
 
       <h2>Reported errors</h2>
-      {report.errors.length === 0 ? (
+      {(report.errors_page.total ?? report.errors.length) === 0 ? (
         <p className="muted">
           No collector reported a failure. That is not the same as complete coverage — a
           scope that has never run reports nothing at all.
         </p>
       ) : (
-        <SortableTable
-          caption={
-            <>
-              {report.total_errors} reported failure(s), grouped by code. Widespread codes
-              come first: the same failure on many targets is rarely a problem with one
-              object.
-            </>
-          }
-          columns={[
-            { label: "Code" },
-            { label: "Count", type: "number" },
-            { label: "Collectors" },
-            { label: "Most recent", type: "date" },
-            { label: "Examples", className: "muted" },
-          ]}
-          rows={orderedErrors(report.errors).map((group) => ({
-            key: group.code,
-            sort: [
-              group.code,
-              group.count,
-              group.collectors.join(", "),
-              group.latest_occurred_at,
-              group.sample_targets.join(", ") || null,
-            ],
-            cells: [
-              <>
-                <code>{group.code}</code>
-                {group.is_widespread && <div className="badge badge-deny">widespread</div>}
-              </>,
-              group.count,
-              group.collectors.join(", "),
-              formatUtc(group.latest_occurred_at),
-              group.sample_targets.length === 0 ? (
-                "—"
-              ) : (
-                <ul key="examples" className="via-list">
-                  {group.sample_targets.map((target) => (
-                    <li key={target}>
-                      <code>{target}</code>
-                    </li>
-                  ))}
-                </ul>
-              ),
-            ],
-          }))}
-        />
+        <>
+          <p className="muted">
+            {report.total_errors} reported failure(s), grouped by code. The same failure on many targets
+            (&quot;widespread&quot;) is rarely a problem with one object. The server orders and pages every code.
+          </p>
+          <p className="muted">
+            A code such as <code>access_denied</code> is a collector that could not read something. It makes the evidence
+            incomplete; it is not a finding about anyone&apos;s access, and what it could not read is unknown, not empty.
+          </p>
+          <ErrorGroupsList />
+        </>
       )}
 
       <h2>Run history</h2>
-      <StateMessage state={runState} />
-
-      {runState.kind === "ready" && (
-        <SortableTable
-          caption={
-            <>
-              {runState.data.page.total ?? runState.data.items.length} run(s), newest first.
-              {runState.data.page.has_more && " More pages are available through the API."}{" "}
-              Sorting orders the rows on this page.
-            </>
-          }
-          rowHeader={null}
-          columns={[
-            { label: "Started", type: "date" },
-            { label: "Collector" },
-            { label: "Host" },
-            { label: "Status" },
-            { label: "Observations", type: "number" },
-            { label: "Errors", type: "number" },
-            { label: "Target", className: "muted" },
-          ]}
-          rows={runState.data.items.map((run) => ({
-            key: run.run_id,
-            sort: [
-              run.started_at,
-              run.collector,
-              run.collector_host,
-              run.status,
-              run.observation_count_applied,
-              run.error_count,
-              run.target,
-            ],
-            cells: [
-              formatUtc(run.started_at),
-              run.collector,
-              run.collector_host,
-              <span key="status" className={statusClass(run.status)}>
-                {run.status}
-                {run.downgrade_reason && (
-                  <>
-                    {" "}
-                    <span className="muted">({run.downgrade_reason})</span>
-                  </>
-                )}
-              </span>,
-              run.observation_count_applied,
-              run.error_count,
-              run.target ?? "—",
-            ],
-          }))}
-        />
-      )}
+      <p className="muted">
+        Every run, newest first. The server orders the whole history by any column; the scope table above is the
+        summary, this is the audit trail.
+      </p>
+      <ScanRunsList />
     </>
   );
 }
 
-function scopeRow(scope: ScopeOperations, now: Date): SortableRow {
+function scopeRow(scope: ScopeOperations, clock: ReportingClock): SortableRow {
   const tone = completenessTone(scope.completeness);
   return {
     key: `${scope.collector}|${scope.target ?? ""}`,
     sort: [
       scope.label,
-      tone.label,
+      rankOf("completeness", scope.completeness),
       ranAt(scope.last_success),
       ranAt(scope.last_failure),
       scope.latest.observations_applied,
@@ -292,7 +197,7 @@ function scopeRow(scope: ScopeOperations, now: Date): SortableRow {
     cells: [
       <>
         {scope.label}
-        <div className="ace-notes muted">{scopeSentence(scope, now)}</div>
+        <div className="ace-notes muted">{scopeSentence(scope, clock)}</div>
       </>,
       <>
         <span className={tone.className}>{tone.label}</span>
@@ -339,14 +244,4 @@ function RunCell({ run, absent }: { run: RunOutcome | null; absent: string }): J
       </div>
     </>
   );
-}
-
-function statusClass(status: string): string {
-  if (status === "succeeded") {
-    return "status-ok";
-  }
-  if (status === "failed") {
-    return "status-bad";
-  }
-  return "status-warn";
 }

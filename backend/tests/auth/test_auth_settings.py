@@ -204,6 +204,62 @@ class TestAReleaseDeploymentOffersNoPrivilegedAccount:
 
         assert [user.username for user in settings.development_users] == ["viewer", "planner"]
 
+    #: The account list of the I-ADG review stack (I-ADG-PACKET.md section 2), verbatim.
+    REVIEW_STACK = (
+        "viewer:viewer:Development Viewer,auditor:auditor:Development Auditor,"
+        "admin:admin:Development Administrator,reviewer:reviewer:Development Reviewer,"
+        "governance:governance_admin:Development Governance Administrator,"
+        "planner:remediation_planner:Development Remediation Planner,"
+        "approver:remediation_approver:Development Remediation Approver"
+    )
+
+    def test_the_seven_account_review_stack_list_is_refused_under_a_release_record(
+        self, tmp_path: Path
+    ) -> None:
+        """A-1: the review stack runs without a release record because its list holds ``admin``.
+        With one, startup refuses it, and names the one account that makes it unacceptable."""
+        with pytest.raises(ValidationError) as refused:
+            self._demo(tmp_path, record=True, dev_auth_users=self.REVIEW_STACK)
+
+        message = str(refused.value)
+        assert "ADG_DEMO_RELEASE_RECORD is set" in message
+        assert "offers admin, which holds 'admin' or 'collectors:ingest'" in message
+        for accepted in ("viewer", "auditor", "reviewer", "governance", "planner", "approver"):
+            assert f"offers {accepted}" not in message and f", {accepted}," not in message
+
+    def test_the_same_list_without_a_release_record_is_accepted(self, tmp_path: Path) -> None:
+        settings = self._demo(tmp_path, record=False, dev_auth_users=self.REVIEW_STACK)
+
+        assert [user.username for user in settings.development_users] == [
+            "viewer",
+            "auditor",
+            "admin",
+            "reviewer",
+            "governance",
+            "planner",
+            "approver",
+        ]
+
+    def test_a_release_accepts_the_other_six_with_the_viewer_first(self, tmp_path: Path) -> None:
+        """Only ``admin`` (it holds ``collectors:ingest``) is refused; the order is free except
+        that the first account is the visitor and must be viewer-level."""
+        six = ",".join(
+            item for item in self.REVIEW_STACK.split(",") if not item.startswith("admin:")
+        )
+        settings = self._demo(tmp_path, record=True, dev_auth_users=six)
+
+        assert [user.username for user in settings.development_users] == [
+            "viewer",
+            "auditor",
+            "reviewer",
+            "governance",
+            "planner",
+            "approver",
+        ]
+        assert settings.visitor_account == "viewer"
+        with pytest.raises(ValidationError, match=r"account \(auditor\) is the account"):
+            self._demo(tmp_path, record=True, dev_auth_users="auditor:auditor,viewer:viewer")
+
     def test_a_checkout_demo_keeps_the_default_list(self, tmp_path: Path) -> None:
         settings = self._demo(tmp_path, record=False)
 

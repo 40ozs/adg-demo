@@ -18,7 +18,7 @@ import pytest
 from app import OPENAPI_VERSION
 from app.api import DEMO_PUBLIC_PATHS, PUBLIC_PATHS
 from app.api.errors import MESSAGES, REQUEST_ID_PATTERN
-from app.contracts.ebm import COMPONENTS, READINESS, schemas
+from app.contracts.ebm import COMPONENTS, DESCRIPTION_OVERRIDES, READINESS, schemas
 from app.contracts.openapi import DEMO_SNAPSHOT_PATH, SNAPSHOT_PATH
 from app.contracts.query import PAGING
 from tests.support.ebm import errors
@@ -48,6 +48,19 @@ def _load(path: Any) -> dict[str, Any]:
 
 
 DOCUMENTS = {"production": _load(SNAPSHOT_PATH), "demo": _load(DEMO_SNAPSHOT_PATH)}
+
+
+def _differences(a: Any, b: Any, path: tuple[str, ...]) -> list[tuple[str, ...]]:
+    """Every path at which two JSON documents differ (a key on one side only counts)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        found: list[tuple[str, ...]] = []
+        for key in sorted(set(a) | set(b)):
+            if key not in a or key not in b:
+                found.append((*path, key))
+            else:
+                found += _differences(a[key], b[key], (*path, key))
+        return found
+    return [] if a == b else [path]
 
 
 def _operations(document: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
@@ -82,7 +95,50 @@ class TestConventions:
                 continue
             expected = copy.deepcopy(schemas()[schema])
             expected.pop("$schema", None)
-            assert found[component] == (expected["$defs"][pointer] if pointer else expected)
+            expected = expected["$defs"][pointer] if pointer else expected
+            # The declared exception (A-6): ADG's own words for a few description strings,
+            # and nothing else. Every other keyword is compared as before.
+            for path, text in DESCRIPTION_OVERRIDES.get(component, {}).items():
+                node = expected
+                for key in path:
+                    node = node[key]
+                node["description"] = text
+            assert found[component] == expected
+
+    def test_only_the_declared_description_strings_differ_from_the_vendored_schemas(
+        self, name: str
+    ) -> None:
+        """What differs from the vendored file, found by a walk and not by the table above:
+        exactly the declared paths, and at each of them only a ``description`` string."""
+        found = DOCUMENTS[name]["components"]["schemas"]
+        for component, (schema, pointer) in COMPONENTS.items():
+            if component not in found:
+                continue
+            vendored = copy.deepcopy(schemas()[schema])
+            vendored.pop("$schema", None)
+            vendored = vendored["$defs"][pointer] if pointer else vendored
+            differing = _differences(vendored, found[component], ())
+            declared = {(*path, "description") for path in DESCRIPTION_OVERRIDES.get(component, {})}
+            assert set(differing) <= declared, (component, sorted(set(differing) - declared))
+            assert all(path[-1] == "description" for path in differing), component
+
+    def test_the_persona_wording_says_what_adg_does(self, name: str) -> None:
+        """A-6: a persona entry labels a real account; with passwordless_demo it is a real
+        session with the listed roles. The shared ``presentation_only: const true`` stays."""
+        found = DOCUMENTS[name]["components"]["schemas"]
+        if "EbmPersona" not in found:
+            return
+        persona = found["EbmPersona"]
+        assert persona["properties"]["presentation_only"]["const"] is True
+        assert persona["required"] == schemas()["persona"]["required"]
+        for text in (
+            persona["description"],
+            persona["properties"]["presentation_only"]["description"],
+            found["EbmPersonaList"]["properties"]["notice"]["description"],
+        ):
+            assert "real" in text and "grants nothing" in text
+            assert "fictional" not in text and "presentation state only" not in text
+        assert "passwordless_demo" in persona["description"]
 
     def test_every_urn_reference_resolves_to_an_embedded_component(self, name: str) -> None:
         """§8: the embedded schemas plus every schema they reference, resolvable by ``$id``."""
@@ -172,7 +228,13 @@ class TestQueryDeclarations:
             names = [f["name"] for f in declaration["filters"]]
             if declaration["search"] is not None:
                 names.append(declaration["search"]["param"])
-            assert declaration["sort"] is None, path  # ADG has fixed orders (D-23)
+            sort = declaration["sort"]
+            if sort is not None:  # a sortable list names its one sort parameter (UIUXSEQ-01)
+                names.append(sort["param"])
+                assert sort["direction"] == "minus_prefix", path
+                assert sort["default"].lstrip("-") in sort["keys"], path
+                assert len(sort["keys"]) == len(set(sort["keys"])), path
+                assert sort["nulls"] == "last", path
             assert len(names) == len(set(names)), path
             documented = {p["name"] for p in _query_parameters(operation)} - PAGING
             assert set(names) == documented, path
@@ -186,7 +248,13 @@ class TestQueryDeclarations:
             parameters = {p["name"]: p for p in _query_parameters(operation)}
             paged = paging["style"] in ("keyset", "offset")
             assert ("cursor" in parameters) == paged, path
-            assert paging["cursor_binding"] == [], path  # unbound position cursors (E9)
+            if declaration["sort"] is None:
+                assert paging["cursor_binding"] == [], path  # unbound position cursors (E9)
+            elif paging["style"] == "bounded":  # sorted, then cut to a cap: no cursor to bind
+                assert paging["cursor_binding"] == [], path
+            else:  # a sortable list's cursor is bound to what it was issued for
+                assert paging["cursor_binding"] == ["list", "query", "caller", "role_set", "sort"]
+                assert paged, path
             limit = parameters.get("limit")
             if limit is None:
                 assert paging["limit_default"] is paging["limit_max"] is None, path
@@ -289,13 +357,11 @@ NOT_COLLECTIONS = {
         "/api/v1/access/principals/{identifier}/resources/{resource}": _ONE_ANSWER,
         "/api/v1/access/paths/principals/{identifier}/resources/{resource}": _ONE_ANSWER,
         "/api/v1/alerts/deliveries": _STATUS,
-        "/api/v1/alerts/{key}": _ONE_OBJECT,
         # Coordinator decision (R2): compare is an operation (C10 operation member), not a
         # collection, so it carries no x-ebm-query.
         "/api/v1/changes/compare": "an operation (C10), not a collection",
         "/api/v1/changes/impact": _ONE_ANSWER,
         "/api/v1/collection/coverage": _STATUS,
-        "/api/v1/collection/operations": _STATUS,
         "/api/v1/collection/status": _STATUS,
         "/api/v1/demo/capabilities": _STATUS,
         "/api/v1/explanations/access": _ONE_ANSWER,

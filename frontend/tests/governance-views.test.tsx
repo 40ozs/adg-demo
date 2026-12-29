@@ -17,10 +17,11 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { DecisionForm, SelectableItems } from "@/components/DecisionForm";
+import { DecisionForm } from "@/components/DecisionForm";
+import { CampaignItemsList, CampaignsList } from "@/components/lists/GovernanceLists";
+import { mockApi } from "./list-support";
 import {
   CampaignProgress,
-  CampaignTable,
   DecisionHistory,
   DriftNotice,
   DriftSummary,
@@ -337,6 +338,7 @@ describe("the reviewer table", () => {
 
     const row = screen.getByRole("row", { name: /Alice/ });
     expect(within(row).getByText(/overdue/)).toBeTruthy();
+    expect(within(row).getByText(/overdue/).className).toContain("status-warn"); // owner rule f: overdue is a warning
     expect(within(row).getByText("Was due 2026-03-10")).toBeTruthy();
   });
 });
@@ -374,65 +376,47 @@ describe("scopes in words", () => {
     expect(screen.getByText("Identity: Jane Doe")).toBeTruthy();
   });
 
-  it("names an identity scope in a campaign row from the API, on one compact line", () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    render(
-      <CampaignTable
-        campaigns={[
-          campaign({
+  it("names an identity scope in a campaign row from the API, on one compact line", async () => {
+    mockApi(() => ({ items: [campaign({
             focus: "principal",
             scopes: [{ kind: "principal", key: SID, display_name: "sec-share-design-read-only" }],
-          }),
-        ]}
-      />,
-    );
+          })], page: { limit: 25, has_more: false, next_cursor: null, total: 1, total_kind: "exact" } }));
+    render(<CampaignsList />);
 
-    const row = screen.getByRole("row", { name: /Finance recertification/ });
+    const row = await screen.findByRole("row", { name: /Finance recertification/ });
     const line = within(row).getByText(/Identity: sec-share-design-read-only/);
     expect(line.textContent).toBe("By identity · Identity: sec-share-design-read-only");
     expect(row.textContent).not.toContain(SID);
     expect(row.textContent).not.toContain("name not loaded");
     expect(row.querySelectorAll(".muted")).toHaveLength(1);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
   });
 
-  it("keeps the explicit fallback when the API has no name", () => {
-    render(
-      <CampaignTable
-        campaigns={[
-          campaign({
+  it("keeps the explicit fallback when the API has no name", async () => {
+    mockApi(() => ({ items: [campaign({
             focus: "principal",
             scopes: [
               { kind: "principal", key: SID, display_name: null },
               { kind: "principal", key: "S-1-5-21-1-2-3-1002", display_name: "Jane Doe" },
             ],
-          }),
-        ]}
-      />,
-    );
+          })], page: { limit: 25, has_more: false, next_cursor: null, total: 1, total_kind: "exact" } }));
+    render(<CampaignsList />);
 
     expect(
-      screen.getByText(`By identity · Identity: ${SID} (name not loaded), Identity: Jane Doe`),
+      await screen.findByText(`By identity · Identity: ${SID} (name not loaded), Identity: Jane Doe`),
     ).toBeTruthy();
   });
 
-  it("labels every scope kind in a campaign row", () => {
-    render(
-      <CampaignTable
-        campaigns={[
-          campaign({
+  it("labels every scope kind in a campaign row", async () => {
+    mockApi(() => ({ items: [campaign({
             scopes: [
               { kind: "share", key: "fs01|finance" },
               { kind: "directory_tree", key: "\\\\fs01\\finance\\close" },
             ],
-          }),
-        ]}
-      />,
-    );
+          })], page: { limit: 25, has_more: false, next_cursor: null, total: 1, total_kind: "exact" } }));
+    render(<CampaignsList />);
 
     expect(
-      screen.getByText(/Share: fs01\|finance, Directory tree: \\\\fs01\\finance\\close/),
+      await screen.findByText(/Share: fs01\|finance, Directory tree: \\\\fs01\\finance\\close/),
     ).toBeTruthy();
   });
 });
@@ -572,25 +556,26 @@ describe("the decision form", () => {
   });
 });
 
-describe("the campaign's item table", () => {
-  it("opens an item by client navigation, unprefetched, at the item's own URL", () => {
-    // ADG-UX-NAV-07: a plain <a> here reloaded the whole document on every item opened.
-    render(
-      <SelectableItems campaignId="c1" items={[item()]} commentRequirement="standard" canDecide={false} />,
-    );
+const itemsApi = (items: ItemView[]) =>
+  mockApi(() => ({ items, page: { limit: 25, has_more: false, next_cursor: null, total: items.length, total_kind: "exact" } }));
 
-    const link = screen.getByRole("link", { name: "CONTOSO\\alice" });
+describe("the campaign's item table", () => {
+  it("opens an item by client navigation, unprefetched, at the item's own URL", async () => {
+    // ADG-UX-NAV-07: a plain <a> here reloaded the whole document on every item opened.
+    itemsApi([item()]);
+    render(<CampaignItemsList campaignId="c1" commentRequirement="standard" canDecide={false} fixed={{}} />);
+
+    const link = await screen.findByRole("link", { name: "CONTOSO\\alice" });
     expect(link).toHaveAttribute("href", "/governance/items/i1");
     // The next/link mock marks prefetch={false}; a plain anchor carries no such mark.
     expect(link).toHaveAttribute("data-prefetch", "off");
   });
 
-  it("keeps the identity and target filters on the campaign's own URL", () => {
-    render(
-      <SelectableItems campaignId="c1" items={[item()]} commentRequirement="standard" canDecide={false} />,
-    );
+  it("keeps the identity and target filters on the campaign's own URL", async () => {
+    itemsApi([item()]);
+    render(<CampaignItemsList campaignId="c1" commentRequirement="standard" canDecide={false} fixed={{}} />);
 
-    expect(screen.getByRole("link", { name: "(all theirs)" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "(all theirs)" })).toHaveAttribute(
       "href",
       "/governance/campaigns/c1?principal=S-1-5-21-1-2-3-1001",
     );

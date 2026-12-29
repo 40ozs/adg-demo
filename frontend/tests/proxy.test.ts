@@ -39,23 +39,18 @@ describe("what the proxy forwards", () => {
   });
 
   it("keeps a share key, which carries a pipe and no separator", () => {
+    // Each segment is encoded again on the way out, as the server-side client encodes a key.
     expect(proxyTarget(["api", "v1", "shares", "fs01|finance"])).toBe(
-      "api/v1/shares/fs01|finance",
+      "api/v1/shares/fs01%7Cfinance",
     );
   });
 
-  it("refuses a UNC resource key, because a backslash is a separator here", () => {
-    // Not an arbitrary restriction, and worth its own test so that nobody relaxes it.
-    // `new URL()` rewrites a backslash to a forward slash in the path of an http: URL, so a
-    // segment carrying one escapes exactly as a `/` would. The consequence is that a
-    // directory cannot be addressed through this proxy as a path segment at all —
-    // percent-encoding does not help, because Next.js decodes each segment before the rule
-    // sees it and the raw backslash goes back into the URL string.
-    //
-    // Nothing calls the proxy today; every page fetches server-side, where the key is
-    // encoded once and never decoded again. Whoever adds the first browser-side call for a
-    // directory needs a query parameter, not a path segment.
-    expect(proxyTarget(["api", "v1", "resources", "\\\\fs01\\finance"])).toBeNull();
+  it("carries a UNC resource key, encoding the backslashes again so the URL keeps them", () => {
+    // Next.js hands the route the decoded segment; `new URL()` would turn a raw backslash into a slash, so the
+    // segment goes out as %5C, which is how the server-side client addresses every directory.
+    const target = proxyTarget(["api", "v1", "resources", "\\\\fs01\\finance\\Payroll"]);
+    expect(target).toBe("api/v1/resources/%5C%5Cfs01%5Cfinance%5CPayroll");
+    expect(new URL(`http://api.test/${target ?? ""}`).pathname).toBe("/api/v1/resources/%5C%5Cfs01%5Cfinance%5CPayroll");
   });
 });
 
@@ -87,11 +82,21 @@ describe("what the proxy refuses", () => {
     expect(proxyTarget(["api", "v1", "", "servers"])).toBeNull();
   });
 
-  it("refuses a separator hidden inside one segment", () => {
-    // `%2F` and `%5C` decode to separators before this function ever sees them, so a single
-    // segment can carry a whole path. Checking the joined string alone would miss it.
+  it("refuses a forward slash and a control character inside a segment", () => {
+    expect(proxyTarget(["api", "v1", "servers/fs01"])).toBeNull();
+    expect(proxyTarget(["api", "v1", "servers", "fs01\u0000"])).toBeNull();
+    expect(proxyTarget(["api", "v1", "servers", "fs01\n"])).toBeNull();
+  });
+
+  it("refuses a slash hidden inside one segment", () => {
+    // `%2F` decodes to a separator before this function ever sees it, so a single segment can
+    // carry a whole path. Checking the joined string alone would miss it.
     expect(proxyTarget(["api", "v1", "../../auth/config"])).toBeNull();
-    expect(proxyTarget(["api", "v1", "..\\..\\auth"])).toBeNull();
+  });
+
+  it("keeps a backslash as data: it is encoded, so it can never become a separator", () => {
+    // `..\..\auth` is one literal name to the API (`%5C` is not a separator), not a traversal.
+    expect(proxyTarget(["api", "v1", "..\\..\\auth"])).toBe("api/v1/..%5C..%5Cauth");
   });
 
   it("refuses a segment that would make the joined path look allowed", () => {
@@ -311,6 +316,112 @@ describe("what the proxy answers", () => {
     vi.mocked(currentSession).mockResolvedValue(null);
     await expectEnvelope(await proxied("/api/adg/api/v1/servers"), 401, "unauthenticated");
     expect(upstream).not.toHaveBeenCalled();
+  });
+});
+
+/** The segments as Next.js hands them to the route: percent-decoded, one per path part. */
+function decoded(path: string): Promise<Response> {
+  const segments = new URL(`http://app${path}`).pathname.split("/").slice(3).map((s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  });
+  return proxy.GET(new Request(`http://app${path}`), { params: Promise.resolve({ path: segments }) });
+}
+
+describe("encoded identifiers and UNC paths", () => {
+  const upstream = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    vi.stubEnv("ADG_INTERNAL_API_URL", "http://api.test");
+    vi.stubGlobal("fetch", upstream);
+    vi.mocked(currentSession).mockResolvedValue(SESSION);
+    upstream.mockResolvedValue(Response.json({ items: [] }));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    upstream.mockReset();
+  });
+
+  it("forwards a UNC directory key with its backslashes encoded, once", async () => {
+    await decoded("/api/adg/api/v1/resources/%5C%5Cfs01%5Cfinance%5CPayroll");
+    const sent = new URL(String(upstream.mock.calls[0][0]));
+    expect(sent.pathname).toBe("/api/v1/resources/%5C%5Cfs01%5Cfinance%5CPayroll");
+  });
+
+  it("forwards a share key's pipe and a space", async () => {
+    await decoded("/api/adg/api/v1/shares/fs01%7Cfinance%20share");
+    expect(new URL(String(upstream.mock.calls[0][0])).pathname).toBe("/api/v1/shares/fs01%7Cfinance%20share");
+  });
+
+  it("does not decode a double-encoded escape into a traversal", async () => {
+    await decoded("/api/adg/api/v1/servers/%252e%252e");
+    expect(new URL(String(upstream.mock.calls[0][0])).pathname).toBe("/api/v1/servers/%252e%252e");
+  });
+
+  it.each([
+    ["a lone percent", "/api/adg/api/v1/servers/fs%"],
+    ["a percent with one hex digit", "/api/adg/api/v1/servers/fs%4"],
+    ["non-hex escape digits", "/api/adg/api/v1/servers/fs%zz"],
+    ["an invalid UTF-8 sequence", "/api/adg/api/v1/servers/%C3%28"],
+  ])("refuses %s with 400 and forwards nothing", async (_, path) => {
+    await expectEnvelope(await decoded(path), 400, "validation_failed");
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a dot segment", "/api/adg/api/v1/%2e%2e/auth/config"],
+    ["a encoded parent segment", "/api/adg/api/v1/%2E%2E%2Fauth%2Fconfig"],
+    ["an empty segment", "/api/adg/api/v1//servers"],
+    ["a path outside the allow-list", "/api/adg/auth/config"],
+    ["an encoded NUL", "/api/adg/api/v1/servers/%00"],
+  ])("refuses %s and forwards nothing", async (_, path) => {
+    const response = await decoded(path);
+    expect([400, 404]).toContain(response.status);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("refuses without reading the session when the path is wrong", async () => {
+    vi.mocked(currentSession).mockClear();
+    await decoded("/api/adg/api/v1/servers/%zz");
+    expect(currentSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("what the proxy sends upstream", () => {
+  const upstream = vi.fn<typeof fetch>();
+  beforeEach(() => {
+    vi.stubEnv("ADG_INTERNAL_API_URL", "http://api.test");
+    vi.stubGlobal("fetch", upstream);
+    vi.mocked(currentSession).mockResolvedValue(SESSION);
+    upstream.mockResolvedValue(Response.json({ items: [] }));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    upstream.mockReset();
+  });
+
+  it("forwards only the session's token, never the browser's cookie or authorization", async () => {
+    await proxied("/api/adg/api/v1/servers", {
+      headers: {
+        Cookie: "adg_session=browser-cookie; other=1",
+        Authorization: "Bearer attacker-token",
+        "X-Forwarded-For": "203.0.113.9",
+        "X-Api-Key": "k",
+        Origin: "http://evil.test",
+        "X-Request-ID": "caller-id",
+      },
+    });
+    const sent = upstream.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(sent.Authorization).toBe("Bearer t");
+    expect(Object.keys(sent).map((k) => k.toLowerCase()).sort()).toEqual(["accept", "authorization", "x-request-id"]);
+  });
+
+  it("is GET only", () => {
+    expect(Object.keys(proxy).sort()).toEqual(["GET"]);
   });
 });
 

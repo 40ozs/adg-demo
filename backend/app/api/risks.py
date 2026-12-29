@@ -64,8 +64,6 @@ from app.api.deps import PRINTABLE_IDENTIFIER, RequestSettings, Session
 from app.api.pagination import (
     MAX_LIMIT,
     PageInfo,
-    decode_offset_cursor,
-    encode_offset_cursor,
     normalize_limit,
 )
 from app.auth.dependencies import CurrentPrincipal, requires
@@ -73,7 +71,9 @@ from app.auth.roles import Capability
 from app.config import Settings, get_settings
 from app.domain import DomainValidationError
 from app.domain.coverage import DOMAIN_WIDE_COLLECTORS, interpret_totals
+from app.listing import ListRequest, SearchQuery, SortQuery, search_term
 from app.repositories.risk import (
+    FINDINGS,
     FindingCoverage,
     FindingQuery,
     RiskFindingRepository,
@@ -480,7 +480,7 @@ LastSeenQuery = Annotated[
     ),
 ]
 LimitQuery = Annotated[int | None, Query(ge=1, le=MAX_LIMIT)]
-CursorQuery = Annotated[str | None, Query(max_length=512)]
+CursorQuery = Annotated[str | None, Query(max_length=2048)]
 
 
 # ------------------------------------------------------------------------- routes
@@ -609,6 +609,7 @@ async def risk_evaluations(
 async def risk_findings(
     session: Session,
     settings: SettingsDep,
+    caller: CurrentPrincipal,
     status_: StatusQuery = None,
     severity: SeverityQuery = None,
     confidence: ConfidenceQuery = None,
@@ -617,6 +618,8 @@ async def risk_findings(
     principal: PrincipalQuery = None,
     first_seen_from: FirstSeenQuery = None,
     last_seen_to: LastSeenQuery = None,
+    q: SearchQuery = None,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> FindingsResponse:
@@ -631,7 +634,6 @@ async def risk_findings(
     caller cannot detect.
     """
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
     try:
         query = FindingQuery(
             statuses=_statuses(status_),
@@ -642,13 +644,17 @@ async def risk_findings(
             principal_key=principal,
             first_seen_from=first_seen_from,
             last_seen_to=last_seen_to,
+            search=search_term(q),
         )
     except DomainValidationError as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
         ) from error
 
-    result = await RiskReportRepository(session).page(query, limit=page_size, offset=offset)
+    request = ListRequest.build(
+        FINDINGS, sort=sort, cursor=cursor, caller=caller, filters=_echo(query)
+    )
+    result = await RiskReportRepository(session).page(query, limit=page_size, request=request)
     return FindingsResponse(
         filters=_echo(query),
         coverage=_coverage_view(result.coverage),
@@ -660,7 +666,7 @@ async def risk_findings(
         page=PageInfo(
             limit=page_size,
             has_more=result.has_more,
-            next_cursor=(encode_offset_cursor(offset + page_size) if result.has_more else None),
+            next_cursor=result.next_cursor,
             total=result.total,
         ),
     )
@@ -764,6 +770,7 @@ def _echo(query: FindingQuery) -> dict[str, Any]:
         "principal": query.principal_key,
         "first_seen_from": (query.first_seen_from.isoformat() if query.first_seen_from else None),
         "last_seen_to": query.last_seen_to.isoformat() if query.last_seen_to else None,
+        "q": query.search,
     }
 
 

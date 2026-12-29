@@ -53,7 +53,7 @@ export function DemoEnvironmentIndicator({
   return (
     <details className="demo-indicator">
       <summary aria-label="Demo environment: synthetic enterprise data. Show details.">
-        <strong>Demo environment</strong>
+        <strong>DEMO ENVIRONMENT</strong>
         <span className="demo-indicator-detail">
           Synthetic enterprise data{dataset ? ` · ${dataset.company_name}` : ""}
         </span>
@@ -96,6 +96,24 @@ export function DemoEnvironmentIndicator({
         )}
       </div>
     </details>
+  );
+}
+
+/**
+ * The environment label's full wording, for the Menu panel below 768 px, where the header keeps only the short label.
+ * Same words and the same outlined label style as the header's; the panel with the facts stays one click away on the
+ * header's label.
+ */
+export function DemoEnvironmentWording({ runtime }: { runtime: RuntimeInfo }): JSX.Element | null {
+  if (runtime.runtime_mode !== "demo") {
+    return null;
+  }
+  const dataset = runtime.dataset;
+  return (
+    <p className="nav-env">
+      <strong>DEMO ENVIRONMENT</strong>
+      <span>Synthetic enterprise data{dataset ? ` · ${dataset.company_name}` : ""}</span>
+    </p>
   );
 }
 
@@ -167,11 +185,7 @@ export function StateMessage<T>({ state }: { state: ViewState<T> }): JSX.Element
       <div className="banner banner-warning" role="alert">
         <h2>{state.headline}</h2>
         <p>{state.explanation}</p>
-        <p>
-          <Link className="button" href="/login">
-            Sign in
-          </Link>
-        </p>
+        <p className="muted">Sign in from the header.</p>
       </div>
     );
   }
@@ -179,8 +193,23 @@ export function StateMessage<T>({ state }: { state: ViewState<T> }): JSX.Element
   return (
     <div className="banner banner-error" role="alert">
       <h2>{state.headline}</h2>
-      <p>{state.explanation}</p>
+      <p>{state.kind === "error" && state.object !== undefined ? withIdentifier(state.explanation, state.object) : state.explanation}</p>
     </div>
+  );
+}
+
+/** A sentence with one technical identifier in it: the identifier is set in the fixed-width font and wraps inside its box. */
+function withIdentifier(text: string, identifier: string): JSX.Element {
+  const at = text.indexOf(identifier);
+  if (at < 0 || identifier === "") {
+    return <>{text}</>;
+  }
+  return (
+    <>
+      {text.slice(0, at)}
+      <code>{identifier}</code>
+      {text.slice(at + identifier.length)}
+    </>
   );
 }
 

@@ -147,8 +147,9 @@ class ChangeRepository:
         scope: ChangeScope | None = None,
         cursor: VersionCursor | None = None,
         limit: int = 100,
+        ascending: bool = False,
     ) -> WindowedVersions:
-        """Versions that opened in ``[window_from, window_to)``, newest first.
+        """Versions that opened in ``[window_from, window_to)``, newest first (or oldest first).
 
         Half-open at the top for the same reason a version's interval is: two adjacent
         windows must partition the timeline, and a closed upper bound would report the
@@ -156,14 +157,16 @@ class ChangeRepository:
         """
         bounded = max(1, min(limit, MAX_PAGE))
         statement = self._window(window_from, window_to, kinds=kinds, scope=scope)
+        position = tuple_(object_versions.c.valid_from, object_versions.c.id)
         if cursor is not None:
-            statement = statement.where(
-                tuple_(object_versions.c.valid_from, object_versions.c.id)
-                < tuple_(literal(cursor.valid_from), literal(cursor.version_id))
-            )
-        statement = statement.order_by(
-            object_versions.c.valid_from.desc(), object_versions.c.id.desc()
-        ).limit(bounded + 1)
+            after = tuple_(literal(cursor.valid_from), literal(cursor.version_id))
+            statement = statement.where(position > after if ascending else position < after)
+        order = (
+            (object_versions.c.valid_from.asc(), object_versions.c.id.asc())
+            if ascending
+            else (object_versions.c.valid_from.desc(), object_versions.c.id.desc())
+        )
+        statement = statement.order_by(*order).limit(bounded + 1)
         rows = (await self._session.execute(statement)).mappings().all()
         has_more = len(rows) > bounded
         kept = tuple(version_from_row(row) for row in rows[:bounded])

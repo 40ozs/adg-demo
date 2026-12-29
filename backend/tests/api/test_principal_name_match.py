@@ -1,5 +1,7 @@
 r"""B19 ``CORP\``: the principal-name match behind ``/principals`` and ``/search``.
 
+A substring since B3 (S-R6).
+
 Hermetic: the statements are compiled for PostgreSQL and their LIKE patterns read back, so
 this runs without a database. ``tests/db/test_graph_api.py`` and ``test_search_api.py``
 hold the same cases against a real PostgreSQL.
@@ -43,28 +45,30 @@ class _CapturingSession:
 @pytest.mark.parametrize(
     ("term", "expected"),
     [
-        # A bare domain is matched whole (escaped backslash), never as the empty prefix "%".
-        ("CORP\\", {"CORP\\\\%"}),
-        ("CORP\\\\", {"CORP\\\\\\\\%"}),
-        # A lone backslash meets /principals' min_length 1; it once matched every principal.
-        ("\\", {"\\\\%"}),
-        # Unchanged: the account name after the domain, and a plain name.
-        ("GPCORP\\Alice", {"Alice%"}),
-        ("alice", {"alice%"}),
+        # A bare domain is matched whole (escaped backslash), never as the empty pattern "%%".
+        ("CORP\\", {"%CORP\\\\%"}),
+        ("CORP\\\\", {"%CORP\\\\\\\\%"}),
+        # A lone backslash once matched every principal.
+        ("\\", {"%\\\\%"}),
+        # B3 (S-R6): a substring as typed, and also the part after the backslash (ADG stores
+        # the account name, not the domain in front of it), as before B3.
+        ("GPCORP\\Alice", {"%GPCORP\\\\Alice%", "%Alice%"}),
+        ("alice", {"%alice%"}),
+        ("50%_off", {"%50\\%\\_off%"}),
     ],
 )
 def test_principals_name_match_never_matches_everything(term: str, expected: set[str]) -> None:
     patterns = like_patterns(_listing_filter([PrincipalKind.USER], term))
 
-    assert "%" not in patterns
+    assert not patterns & {"%", "%%"}
     assert patterns == expected
 
 
-async def test_search_name_match_keeps_the_domain_as_a_literal_prefix() -> None:
+async def test_search_name_match_is_a_substring_and_keeps_the_domain_literal() -> None:
     session = _CapturingSession()
     query = interpret_query("CORP\\")
 
     await SearchRepository(session).principals_by_name(query.text)  # type: ignore[arg-type]
 
     (statement,) = session.statements
-    assert like_patterns(statement) == {"CORP\\\\%"}
+    assert like_patterns(statement) == {"%CORP\\\\%"}

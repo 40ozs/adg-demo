@@ -52,10 +52,10 @@ time-to-live anywhere. ADR-0017 and :mod:`app.api.caching`.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Sequence
-from typing import Annotated, Any, Literal
+from collections.abc import Callable, Sequence
+from typing import Annotated, Any, Final, Literal
 
-from fastapi import APIRouter, Header, Path, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -111,28 +111,49 @@ from app.api.caching import (
     current_validator,
     not_modified,
 )
-from app.api.deps import PRINTABLE_IDENTIFIER, Session, TraversalBounds
+from app.api.deps import PRINTABLE_IDENTIFIER, Session, TraversalBounds, bounds_filters
 from app.api.ebm_explanations import ListCoverageField, list_coverage
 from app.api.graph import PrincipalSummary, principal_summary, resolve_principal
 from app.api.pagination import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     PageInfo,
-    decode_keyset_cursor,
     decode_offset_cursor,
-    encode_keyset_cursor,
     encode_offset_cursor,
     normalize_limit,
 )
 from app.auth.dependencies import CurrentPrincipal
 from app.auth.principal import AuthenticatedPrincipal
-from app.domain import DomainValidationError, PrincipalKind, TraversalLimits, parse_unc_path
+from app.domain import (
+    DomainValidationError,
+    PrincipalKind,
+    TraversalLimits,
+    UncPath,
+    parse_unc_path,
+)
 from app.domain.basis import CollectionBasis
-from app.repositories import MembershipRepository, PrincipalRecord, ResourceRepository
+from app.listing import (
+    SORT_ORDERS,
+    ListRequest,
+    MemoryListing,
+    MemoryRequest,
+    SortQuery,
+    memory_key,
+    which,
+)
+from app.repositories import (
+    CandidateScope,
+    MembershipRepository,
+    PrincipalRecord,
+    ResourceRepository,
+)
 from app.repositories.provenance import ObservedRecord, ProvenanceRepository
+from app.repositories.resources import ACCESS_RESOURCES, ACCESS_SHARES
 from app.services.access import (
     AccessService,
+    EvaluateAllLimits,
     PrincipalAccess,
+    Reached,
     ResolvedAccess,
     ResolvedExplanation,
     ResourceAccessPage,
@@ -177,6 +198,43 @@ HostQuery = Annotated[
     Query(
         max_length=255,
         description="Host that scopes a local group, when the identifier is a bare SID.",
+    ),
+]
+
+ServerQuery = Annotated[
+    str | None,
+    Query(
+        max_length=255,
+        description=(
+            "Narrow the candidates to one file server (its name, case-insensitive). Applied "
+            "before the candidates are counted or evaluated, so it lowers the count the "
+            "evaluate-all limit sees. It is part of the cursor: a cursor issued under a "
+            "server is refused under another or under none."
+        ),
+    ),
+]
+
+PathPrefixQuery = Annotated[
+    str | None,
+    Query(
+        max_length=1024,
+        description=(
+            "Narrow the candidates to one directory and everything beneath it, as a UNC path "
+            "(\\\\FS01\\Finance\\HR, case-insensitive; at least \\\\server\\share). Applied "
+            "before the candidates are counted or evaluated. Part of the cursor."
+        ),
+    ),
+]
+
+ShareNameQuery = Annotated[
+    str | None,
+    Query(
+        max_length=255,
+        description=(
+            "Narrow the candidates to the shares whose name starts with this text "
+            "(case-insensitive; no path separators). Combine it with server= for one server's "
+            "shares. Applied before the candidates are counted or evaluated. Part of the cursor."
+        ),
     ),
 ]
 
@@ -928,6 +986,10 @@ class PrincipalAccessView(BaseModel):
 
     principal: PrincipalSummary
     access: bool
+    outcome: AccessOutcome = Field(
+        description="granted, denied, no_grant or indeterminate: what the verdict is, so a "
+        "list can be ordered and read by it. `access` is true only for granted."
+    )
     rights: RightsView
     certainty: AccessCertainty
     limiting_layer: LimitingLayer
@@ -974,6 +1036,10 @@ class ResourceAccessView(BaseModel):
     resource: ResourceRef
     share: ShareRef | None = None
     access: bool
+    outcome: AccessOutcome = Field(
+        description="granted, denied, no_grant or indeterminate: what the verdict is, so a "
+        "list can be ordered and read by it. `access` is true only for granted."
+    )
     rights: RightsView
     certainty: AccessCertainty
     limiting_layer: LimitingLayer
@@ -989,6 +1055,161 @@ class PrincipalResourcesResponse(BaseModel):
     items: list[ResourceAccessView] = Field(default_factory=list)
     page: PageInfo
     coverage: ListCoverageField = None
+
+
+# ------------------------------------------------- ordering the effective-access lists
+
+_UNDECIDED = "an answer the engine could not settle sorts last"
+
+
+def _outcome_rank(access: Any) -> int | None:
+    """granted, denied, no_grant; indeterminate is "could not settle", so it is missing."""
+    outcome = classify_access(access).outcome.value
+    order = SORT_ORDERS["access_outcome"][:3]
+    return order.index(outcome) if outcome in order else None
+
+
+def _certainty_rank(access: Any) -> int | None:
+    return SORT_ORDERS["certainty"].index(access.certainty.value)
+
+
+def _rights_value(access: Any) -> int | None:
+    """The numeric mask; MAXIMUM_ALLOWED has no fixed rights set, so it is missing."""
+    return None if access.rights.is_indeterminate else int(access.rights.value)
+
+
+def _layer_rank(access: Any) -> int | None:
+    layer = access.limiting_layer.value
+    order = SORT_ORDERS["limiting_layer"][:4]
+    return order.index(layer) if layer in order else None
+
+
+def _engine_keys(read: Callable[[Any], Any]) -> list[Any]:
+    """Access, Rights and Narrower layer (and Certainty) as the engine states them.
+
+    ``read`` takes the list's item and returns its :class:`EffectiveAccess` (or ``None``).
+    Presentation orders (D-ADG-5): Access by outcome, Rights by numeric mask, Narrower layer
+    both, smb_share, ntfs, none. None of them is a risk ranking.
+    """
+
+    def over(rank: Callable[[Any], Any]) -> Callable[[Any], Any]:
+        return lambda item: None if read(item) is None else rank(read(item))
+
+    return [
+        memory_key(
+            "access",
+            over(_outcome_rank),
+            column="verdict outcome",
+            missing=_UNDECIDED + " (indeterminate)",
+            order=", ".join(SORT_ORDERS["access_outcome"][:3]),
+            evaluates=True,
+        ),
+        memory_key(
+            "rights",
+            over(_rights_value),
+            column="effective rights mask",
+            missing=_UNDECIDED + " (MAXIMUM_ALLOWED)",
+            order="numeric mask value",
+            evaluates=True,
+        ),
+        memory_key(
+            "layer",
+            over(_layer_rank),
+            column="limiting layer",
+            missing="not compared (unknown) sorts last",
+            order=", ".join(SORT_ORDERS["limiting_layer"][:4]),
+            evaluates=True,
+        ),
+        memory_key(
+            "certainty",
+            over(_certainty_rank),
+            column="certainty",
+            missing="never missing",
+            order=", ".join(SORT_ORDERS["certainty"]),
+            evaluates=True,
+        ),
+    ]
+
+
+def _resolved_listing(id_: str, route: str, key: Callable[[Any], str]) -> MemoryListing:
+    keys = _engine_keys(lambda item: item.access)
+    return MemoryListing(
+        id=id_, route=route, key=key, sorts={k.name: k for k in keys}, default="access"
+    )
+
+
+ACCESS_RESOURCES_EVALUATED: Final = _resolved_listing(
+    "access.principal_resources.evaluated",
+    "/api/v1/access/principals/{identifier}/resources",
+    lambda item: item.access.resource_key,
+)
+ACCESS_SHARES_EVALUATED: Final = _resolved_listing(
+    "access.principal_shares.evaluated",
+    "/api/v1/access/principals/{identifier}/shares",
+    lambda item: item.access.share_key or item.access.resource_key,
+)
+
+
+def _label_of(item: Reached) -> str:
+    record = item.principal
+    for name in (
+        record.display_name if record else None,
+        record.sam_account_name if record else None,
+        record.user_principal_name if record else None,
+        record.last_known_name if record else None,
+        record.sid if record else None,
+    ):
+        if name:
+            return name.casefold()
+    return item.key.casefold()
+
+
+def _through(item: Reached) -> str | None:
+    """The trustee that put the principal on the ACL (the first by storage key); none when the
+    ACL names the principal itself."""
+    keys = [entry.key.casefold() for entry in item.via]
+    return min(keys) if keys else None
+
+
+RESOURCE_PRINCIPALS: Final = MemoryListing(
+    id="access.resource_principals",
+    route="/api/v1/access/resources/{resource}/principals",
+    key=lambda item: item.key,
+    default="key",
+    sorts={
+        k.name: k
+        for k in (
+            memory_key(
+                "key",
+                lambda item: item.key,
+                column="principal key",
+                missing="never missing",
+                order="the principal's storage key",
+            ),
+            memory_key(
+                "identity",
+                _label_of,
+                column="display name, account name, UPN, last known name, SID",
+                missing="never missing (an undescribed principal sorts by its key)",
+            ),
+            memory_key(
+                "through",
+                _through,
+                column="via (the ACL trustee that reaches the principal, by storage key)",
+                missing="a principal the ACL names itself has no group and sorts last",
+            ),
+            *_engine_keys(lambda item: item.access),
+        )
+    },
+)
+
+
+def evaluate_all_limits() -> EvaluateAllLimits:
+    """The evaluate-all cap and budget. A dependency so a test can set them for one app."""
+    return EvaluateAllLimits()
+
+
+EvaluateAll = Annotated[EvaluateAllLimits, Depends(evaluate_all_limits)]
 
 
 # ----------------------------------------------------------------- endpoints
@@ -1353,9 +1574,12 @@ async def access_path_page(
 async def resource_principals(
     resource: ResourcePath,
     session: Session,
+    caller: CurrentPrincipal,
     limits: TraversalBounds,
+    evaluate_all: EvaluateAll,
     access_path: PathQuery = AccessPath.REMOTE_SMB,
     members: InclusionQuery = MemberInclusion.NON_GROUPS,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> ResourcePrincipalsResponse:
@@ -1365,22 +1589,36 @@ async def resource_principals(
     every principal in the domain: a principal's rights here depend only on which of this
     ACL's trustees it belongs to.
 
-    Paged by offset, because the list is recomputed per page out of a traversal rather than
-    read from an index — the same trade the recursive membership endpoints make, and for
-    the same reason. Read ``enumeration.complete`` before treating the listing as everybody.
+    Paged by offset and a digest of the ordering, because the list is recomputed per page out
+    of a traversal rather than read from an index. Ordering by what the engine says (access,
+    rights, certainty, layer) runs the unchanged engine over every candidate, bounded by the
+    evaluate-all cap. Read ``enumeration.complete`` before treating the listing as everybody.
     """
     membership = MembershipRepository(session, edge_fetch_limit=limits.max_edges + 1)
     service = AccessService(ResourceRepository(session), membership)
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
+    resource_key = _resource_key(resource)
+    ordering = MemoryRequest.build(
+        RESOURCE_PRINCIPALS,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        path={"resource": resource_key},
+        filters={
+            "access_path": access_path.value,
+            "members": members.value,
+            **bounds_filters(limits),
+        },
+    )
 
     result = await service.effective_principals(
-        _resource_key(resource),
+        resource_key,
         path=access_path,
         limits=limits,
         inclusion=members,
         limit=page_size,
-        offset=offset,
+        ordering=ordering,
+        evaluate_all=evaluate_all,
     )
     return ResourcePrincipalsResponse(
         resource=_resource_ref_from(result),
@@ -1399,10 +1637,10 @@ async def resource_principals(
         page=PageInfo(
             limit=page_size,
             has_more=result.has_more,
-            next_cursor=(
-                encode_offset_cursor(offset + len(result.items)) if result.has_more else None
-            ),
+            next_cursor=result.next_cursor,
             total=result.total,
+            total_kind="exact" if result.complete else "lower_bound",
+            truncation=None if result.complete else "unenumerated_trustees",
         ),
     )
 
@@ -1421,9 +1659,13 @@ async def principal_resources(
     session: Session,
     caller: CurrentPrincipal,
     limits: TraversalBounds,
+    evaluate_all: EvaluateAll,
     host: HostQuery = None,
+    server: ServerQuery = None,
+    path_prefix: PathPrefixQuery = None,
     access_path: PathQuery = AccessPath.REMOTE_SMB,
     assumption: AssumptionQuery = None,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> PrincipalResourcesResponse:
@@ -1449,6 +1691,10 @@ async def principal_resources(
         cursor=cursor,
         caller=caller,
         shares=False,
+        sort=sort,
+        evaluate_all=evaluate_all,
+        server=server,
+        prefix=path_prefix,
     )
 
 
@@ -1467,9 +1713,13 @@ async def principal_shares(
     session: Session,
     caller: CurrentPrincipal,
     limits: TraversalBounds,
+    evaluate_all: EvaluateAll,
     host: HostQuery = None,
+    server: ServerQuery = None,
+    share: ShareNameQuery = None,
     access_path: PathQuery = AccessPath.REMOTE_SMB,
     assumption: AssumptionQuery = None,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> PrincipalResourcesResponse:
@@ -1490,6 +1740,10 @@ async def principal_shares(
         cursor=cursor,
         caller=caller,
         shares=True,
+        sort=sort,
+        evaluate_all=evaluate_all,
+        server=server,
+        prefix=share,
     )
 
 
@@ -1505,22 +1759,62 @@ async def _principal_resource_page(
     cursor: str | None,
     shares: bool,
     caller: AuthenticatedPrincipal,
+    sort: str | None,
+    evaluate_all: EvaluateAllLimits,
+    server: str | None,
+    prefix: str | None,
 ) -> PrincipalResourcesResponse:
     """The body both listing routes share; only the candidate source differs."""
+    scope = _candidate_scope(server, prefix, shares=shares)
     membership = MembershipRepository(session, edge_fetch_limit=limits.max_edges + 1)
     key, record = await resolve_principal(membership, identifier, host)
     service = AccessService(ResourceRepository(session), membership)
     page_size = normalize_limit(limit)
-
-    result: SubjectAccessPage = await service.accessible_resources(
-        key,
-        shares=shares,
-        path=access_path,
-        limits=limits,
-        assumption=assumption,
-        limit=page_size,
-        after=decode_keyset_cursor(cursor),
-    )
+    sql_listing = ACCESS_SHARES if shares else ACCESS_RESOURCES
+    evaluated_listing = ACCESS_SHARES_EVALUATED if shares else ACCESS_RESOURCES_EVALUATED
+    chosen = which(sql_listing, evaluated_listing, sort)
+    path = {"identifier": key}
+    filters: dict[str, Any] = {
+        "access_path": access_path.value,
+        "assumption": assumption.value if assumption is not None else None,
+        **bounds_filters(limits),
+    }
+    if scope is not None:
+        # Only a narrowing that is there joins the digest, so an un-narrowed cursor is unchanged.
+        for name, value in (("server", scope.server), (_prefix_name(shares), scope.prefix)):
+            if value is not None:
+                filters[name] = value
+    if chosen is sql_listing:
+        request = ListRequest.build(
+            sql_listing, sort=sort, cursor=cursor, caller=caller, path=path, filters=filters
+        )
+        result: SubjectAccessPage = await service.accessible_resources(
+            key,
+            shares=shares,
+            path=access_path,
+            limits=limits,
+            assumption=assumption,
+            limit=page_size,
+            request=request,
+            scope=scope,
+        )
+        next_cursor = None if result.next_key is None else request.cursor_for(result.next_key)
+    else:
+        ordering = MemoryRequest.build(
+            evaluated_listing, sort=sort, cursor=cursor, caller=caller, path=path, filters=filters
+        )
+        result = await service.accessible_resources(
+            key,
+            shares=shares,
+            path=access_path,
+            limits=limits,
+            assumption=assumption,
+            limit=page_size,
+            ordering=ordering,
+            evaluate_all=evaluate_all,
+            scope=scope,
+        )
+        next_cursor = result.next_key
     return PrincipalResourcesResponse(
         coverage=await list_coverage(session, caller),
         subject=principal_summary(key, record),
@@ -1530,15 +1824,45 @@ async def _principal_resource_page(
         page=PageInfo(
             limit=page_size,
             has_more=result.has_more,
-            next_cursor=(
-                encode_keyset_cursor(result.next_key) if result.next_key is not None else None
-            ),
-            # Deliberately not counted. The candidate set is a union of two indexed reads
-            # and counting it would double the cost of every page to produce a number the
-            # caller cannot act on -- and which is a count of candidates, not of grants.
-            total=None,
+            next_cursor=next_cursor,
+            # A count of candidates (names on an ACL, plus NULL DACLs), not of grants.
+            total=result.total,
         ),
     )
+
+
+def _prefix_name(shares: bool) -> str:
+    return "share" if shares else "path_prefix"
+
+
+def _candidate_scope(
+    server: str | None, prefix: str | None, *, shares: bool
+) -> CandidateScope | None:
+    """Validate and normalise the narrowing the way the route already compares names.
+
+    A server and a share name are checked as the components of a UNC path are (a separator,
+    ``|`` or ``..`` is a 422) and case-folded. A directory prefix is parsed and canonicalised as
+    every other UNC path on this route is (``/`` accepted, trailing separators dropped,
+    case-folded) and must name at least a share: a server alone is ``server=``.
+    """
+    if server is None and prefix is None:
+        return None
+    folded_server = folded_prefix = None
+    try:
+        if server is not None:
+            folded_server = UncPath(server.strip(), "x").server.casefold()
+    except DomainValidationError as exc:
+        raise DomainValidationError(str(exc), field="server", value=server) from exc
+    try:
+        if prefix is not None:
+            folded_prefix = (
+                UncPath("x", prefix.strip()).share.casefold()
+                if shares
+                else parse_unc_path(prefix).comparison_key
+            )
+    except DomainValidationError as exc:
+        raise DomainValidationError(str(exc), field=_prefix_name(shares), value=prefix) from exc
+    return CandidateScope(server=folded_server, prefix=folded_prefix)
 
 
 # ------------------------------------------------------- explanation plumbing
@@ -2018,6 +2342,7 @@ def _principal_access_view(
     return PrincipalAccessView(
         principal=principal_summary(item.key, item.principal),
         access=item.access.has_access,
+        outcome=classify_access(item.access).outcome,
         rights=render_rights(item.access.rights),
         certainty=item.access.certainty,
         limiting_layer=item.access.limiting_layer,
@@ -2031,6 +2356,7 @@ def _resource_access_view(item: ResolvedAccess) -> ResourceAccessView:
         resource=render_resource_ref(item),
         share=render_share_ref(item),
         access=item.access.has_access,
+        outcome=classify_access(item.access).outcome,
         rights=render_rights(item.access.rights),
         certainty=item.access.certainty,
         limiting_layer=item.access.limiting_layer,

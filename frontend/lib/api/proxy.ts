@@ -33,31 +33,50 @@ export const ALLOWED_PREFIXES = ["api/v1/", "auth/me"] as const;
  * at all is so that it can never become a way to reach arbitrary URLs on the API's network
  * from a browser, and a rule with a bypass provides none of that.
  *
- * **A backslash is a separator here too**, which is not obvious. `new URL()` rewrites `\`
- * to `/` in the path of an `http:` URL, so a segment carrying one escapes exactly as a `/`
- * would. The consequence is worth stating plainly: a UNC resource key — `\\fs01\finance`,
- * the key every directory in ADG is addressed by — **cannot travel through this proxy**.
- * Percent-encoding it does not help, because Next.js decodes each segment before this
- * function sees it and the raw backslash is then re-inserted into the URL string. Nothing
- * calls the proxy today (every page fetches server-side, where `lib/api/adg.ts` encodes the
- * key and no decode round-trip happens), so this costs nothing now; whoever adds the first
- * browser-side call for a directory will need a query parameter rather than a path segment.
+ * **A backslash is data here, and is re-encoded.** A UNC resource key (`\\fs01\finance`, the key every
+ * directory in ADG is addressed by) reaches this function as one decoded segment. `new URL()` rewrites a raw
+ * backslash in an http: path to `/`, so each segment is percent-encoded again on the way out (`%5C`), exactly as
+ * the server-side client encodes a key, and the API decodes it once. A `/` inside a segment is still refused: it
+ * is the one separator that would change which segments the path has.
+ *
+ * Encoded input is checked as it arrived: {@link malformedEncoding} refuses a bad percent escape before anything
+ * is decoded, and a decoded control character is refused here.
  */
 export function proxyTarget(segments: readonly string[]): string | null {
   if (segments.length === 0) {
     return null;
   }
   for (const segment of segments) {
-    // A dot segment, an empty segment, or a separator inside one: none can appear in a
-    // legitimate ADG path segment, and each is a way to make the joined string say
-    // something the final URL does not.
-    if (segment === "" || segment === "." || segment === ".." || /[\\/]/.test(segment)) {
+    // A dot segment, an empty segment, a forward slash or a control character inside one: none can appear in a
+    // legitimate ADG path segment, and each is a way to make the joined string say something the final URL does
+    // not. (`/` cannot be re-encoded to safety: a decoded `%2F` here already means the caller tried to add a
+    // separator.)
+    // eslint-disable-next-line no-control-regex
+    if (segment === "" || segment === "." || segment === ".." || /[/\x00-\x1f\x7f]/.test(segment)) {
       return null;
     }
   }
+  // The allow-list is decided on the decoded segments, which is what the API will see.
   const joined = segments.join("/");
   const allowed = ALLOWED_PREFIXES.some((prefix) =>
     prefix.endsWith("/") ? joined.startsWith(prefix) : joined === prefix,
   );
-  return allowed ? joined : null;
+  return allowed ? segments.map(encodeURIComponent).join("/") : null;
+}
+
+/**
+ * Whether the path as the browser sent it has a malformed percent escape: a `%` not followed by two hex digits, or
+ * escapes that do not decode (an invalid UTF-8 sequence). Checked on the raw pathname, because a framework may
+ * quietly leave such a `%` in a segment and a later layer may decode it differently.
+ */
+export function malformedEncoding(pathname: string): boolean {
+  if (/%(?![0-9A-Fa-f]{2})/.test(pathname)) {
+    return true;
+  }
+  try {
+    decodeURIComponent(pathname);
+    return false;
+  } catch {
+    return true;
+  }
 }

@@ -55,10 +55,6 @@ from app.api.pagination import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     PageInfo,
-    decode_keyset_cursor,
-    decode_offset_cursor,
-    encode_keyset_cursor,
-    encode_offset_cursor,
     normalize_limit,
 )
 from app.auth.dependencies import CurrentPrincipal
@@ -72,6 +68,8 @@ from app.domain import (
     parse_share_identifier,
     parse_unc_path,
 )
+from app.domain.search import interpret_query
+from app.listing import ListRequest, SearchQuery, SortQuery, search_term
 from app.repositories import (
     MembershipRepository,
     NtfsAceRecord,
@@ -82,6 +80,16 @@ from app.repositories import (
     ServerRecord,
     ShareAceRecord,
     ShareRecord,
+)
+from app.repositories.resources import (
+    DIRECTORIES,
+    RESOURCE_ACL,
+    ROOT_ACL,
+    SERVER_SHARES,
+    SERVERS,
+    SHARE_ACL,
+    SHARES,
+    TRUSTEE_SHARES,
 )
 from app.services.resources import (
     NtfsAcl,
@@ -149,7 +157,8 @@ LimitQuery = Annotated[
 ]
 
 CursorQuery = Annotated[
-    str | None, Query(description="Opaque cursor from a previous response's next_cursor.")
+    str | None,
+    Query(max_length=2048, description="Opaque cursor from a previous response's next_cursor."),
 ]
 
 
@@ -526,6 +535,60 @@ class SharesResponse(BaseModel):
     coverage: ListCoverageField = None
 
 
+class DirectoriesResponse(BaseModel):
+    """The current directory inventory: the rows ``/search`` searches in its ``directories``
+    category, as a sortable, filterable, paged list. Facts of the descriptor, never access."""
+
+    query: str | None = Field(
+        default=None, description="The trimmed q, as /search reports it. Null when q was not sent."
+    )
+    interpreted_as: Literal["sid", "unc_path", "server", "share", "name"] | None = Field(
+        default=None,
+        description=(
+            "How q was read. A UNC path or server: the /search interpretation (a prefix). Any "
+            "other term, a SID included: name (a substring of the path). Null without q."
+        ),
+    )
+    interpretation: str | None = Field(
+        default=None, description="One sentence explaining the interpretation. Null without q."
+    )
+    q_note: str | None = Field(
+        default=None,
+        description=(
+            "Always null here: every q matches directories (a UNC path or server as a prefix, "
+            "any other term as a substring of the path). Kept so the envelope matches /shares."
+        ),
+    )
+    items: list[NtfsResourceSummary]
+    page: PageInfo
+    coverage: ListCoverageField = None
+
+
+class AllSharesResponse(BaseModel):
+    """The current shares of every server: the rows ``/search`` searches in its ``shares``
+    category, as a sortable, filterable, paged list."""
+
+    query: str | None = Field(
+        default=None, description="The trimmed q, as /search reports it. Null when q was not sent."
+    )
+    interpreted_as: Literal["sid", "unc_path", "server", "share", "name"] | None = Field(
+        default=None, description="How q was read (the /search interpretation). Null without q."
+    )
+    interpretation: str | None = Field(
+        default=None, description="One sentence explaining the interpretation. Null without q."
+    )
+    q_note: str | None = Field(
+        default=None,
+        description=(
+            "Set when q cannot match any share (a SID), so an empty list is not read as a "
+            "clean estate."
+        ),
+    )
+    items: list[ShareSummary]
+    page: PageInfo
+    coverage: ListCoverageField = None
+
+
 class RawShareAclResponse(BaseModel):
     """A share's ACL as observed. Deliberately not an effective-access answer."""
 
@@ -600,6 +663,26 @@ class TrusteeSharesResponse(BaseModel):
     coverage: ListCoverageField = None
 
 
+AceSortQuery = Annotated[
+    str | None,
+    Query(
+        max_length=65,
+        description=(
+            "Order of the entries inside each share: a key of the share ACL list "
+            "(GET /shares/{share}/acl), with a leading `-` for descending. Default: the ACL's "
+            "own evaluation order. It does not change which shares are listed or their order."
+        ),
+    ),
+]
+
+_NO_SHARE_NOTE = (
+    "A share is found by its name, a server (\\\\fs01) or \\\\fs01\\finance; a security "
+    "identifier names no share, so this term matches none."
+)
+_DIRECTORY_NAME_READING = (
+    "Read as a name. Matching is a case-insensitive substring of the directory path."
+)
+
 # ----------------------------------------------------------------- endpoints
 
 
@@ -607,20 +690,26 @@ class TrusteeSharesResponse(BaseModel):
 async def list_servers(
     session: Session,
     caller: CurrentPrincipal,
+    q: SearchQuery = None,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> ServersResponse:
     repository = ResourceRepository(session)
     page_size = normalize_limit(limit)
-    page = await repository.list_servers(limit=page_size, after=decode_keyset_cursor(cursor))
+    term = search_term(q)
+    request = ListRequest.build(
+        SERVERS, sort=sort, cursor=cursor, caller=caller, filters={"q": term}
+    )
+    page = await repository.list_servers(limit=page_size, request=request, search=term)
     return ServersResponse(
         coverage=await list_coverage(session, caller),
         items=[_server_summary(record) for record in page.items],
         page=PageInfo(
             limit=page_size,
             has_more=page.has_more,
-            next_cursor=encode_keyset_cursor(page.next_key) if page.next_key else None,
-            total=await repository.count_servers(),
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
+            total=await repository.count_servers(term),
         ),
     )
 
@@ -654,15 +743,30 @@ async def list_shares(
     server: ServerPath,
     session: Session,
     caller: CurrentPrincipal,
+    q: SearchQuery = None,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> SharesResponse:
     key = _server_key(server)
     repository = ResourceRepository(session)
     page_size = normalize_limit(limit)
-    page = await repository.list_shares(key, limit=page_size, after=decode_keyset_cursor(cursor))
+    term = search_term(q)
+    request = ListRequest.build(
+        SERVER_SHARES,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        path={"server": key},
+        filters={"q": term},
+    )
+    page = await repository.list_shares(key, limit=page_size, request=request, search=term)
     record = await repository.get_server(key)
-    if record is None and not page.items:
+    if (
+        record is None
+        and not page.items
+        and (term is None or await repository.count_shares(key) == 0)
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No server {key!r} and no shares recorded for that name.",
@@ -676,8 +780,72 @@ async def list_shares(
         page=PageInfo(
             limit=page_size,
             has_more=page.has_more,
-            next_cursor=encode_keyset_cursor(page.next_key) if page.next_key else None,
-            total=await repository.count_shares(key),
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
+            total=await repository.count_shares(key, term),
+        ),
+    )
+
+
+@router.get(
+    "/shares",
+    response_model=AllSharesResponse,
+    summary="Shares of every server",
+    responses={
+        422: {
+            "description": (
+                "q outside 2 to 256 characters, a server that is not a host name, an unknown "
+                "sort key, or a cursor issued for another query."
+            )
+        }
+    },
+)
+async def list_all_shares(
+    session: Session,
+    caller: CurrentPrincipal,
+    q: SearchQuery = None,
+    server: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=255,
+            pattern=PRINTABLE_IDENTIFIER,
+            description="Only shares published by this server (its host name, case-insensitive).",
+        ),
+    ] = None,
+    sort: SortQuery = None,
+    limit: LimitQuery = None,
+    cursor: CursorQuery = None,
+) -> AllSharesResponse:
+    repository = ResourceRepository(session)
+    page_size = normalize_limit(limit)
+    term = search_term(q)
+    # q is read exactly as /search reads it, so the two cannot disagree about a share.
+    reading = None if term is None else interpret_query(term)
+    narrowing: dict[str, Any] = {
+        "match": None if reading is None else reading.share_match,
+        "searched": term is not None,
+        "server_key": None if server is None else _server_key(server),
+    }
+    request = ListRequest.build(
+        SHARES,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        filters={"q": term, "server": narrowing["server_key"]},
+    )
+    page = await repository.list_all_shares(limit=page_size, request=request, **narrowing)
+    return AllSharesResponse(
+        query=None if reading is None else reading.text,
+        interpreted_as=None if reading is None else reading.shape.value,
+        interpretation=None if reading is None else reading.explanation,
+        q_note=_NO_SHARE_NOTE if reading is not None and reading.share_match is None else None,
+        coverage=await list_coverage(session, caller),
+        items=[_share_summary(share) for share in page.items],
+        page=PageInfo(
+            limit=page_size,
+            has_more=page.has_more,
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
+            total=await repository.count_all_shares(**narrowing),
         ),
     )
 
@@ -728,14 +896,17 @@ async def get_share_acl(
     share: SharePath,
     session: Session,
     caller: CurrentPrincipal,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> RawShareAclResponse:
     identity = parse_share_identifier(share)
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
-    acl = await _service(session).share_acl(identity.identity_key, limit=page_size, offset=offset)
-    if acl.share is None and not acl.entries and offset == 0:
+    request = ListRequest.build(
+        SHARE_ACL, sort=sort, cursor=cursor, caller=caller, path={"share": identity.identity_key}
+    )
+    acl = await _service(session).share_acl(identity.identity_key, limit=page_size, request=request)
+    if acl.share is None and not acl.entries and cursor is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
@@ -751,7 +922,7 @@ async def get_share_acl(
         page=PageInfo(
             limit=page_size,
             has_more=acl.has_more,
-            next_cursor=encode_offset_cursor(offset + len(acl.entries)) if acl.has_more else None,
+            next_cursor=None if acl.next_key is None else request.cursor_for(acl.next_key),
             total=acl.total,
         ),
     )
@@ -770,6 +941,7 @@ async def get_share_root_acl(
     share: SharePath,
     session: Session,
     caller: CurrentPrincipal,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> RawNtfsAclResponse:
@@ -782,11 +954,13 @@ async def get_share_root_acl(
     """
     identity = parse_share_identifier(share)
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
-    acl = await _service(session).share_root_acl(
-        identity.identity_key, limit=page_size, offset=offset
+    request = ListRequest.build(
+        ROOT_ACL, sort=sort, cursor=cursor, caller=caller, path={"share": identity.identity_key}
     )
-    if acl.resource is None and not acl.entries and offset == 0:
+    acl = await _service(session).share_root_acl(
+        identity.identity_key, limit=page_size, request=request
+    )
+    if acl.resource is None and not acl.entries and cursor is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
@@ -797,7 +971,108 @@ async def get_share_root_acl(
             ),
         )
     return _ntfs_acl_response(
-        acl, page_size=page_size, offset=offset, coverage=await list_coverage(session, caller)
+        acl, page_size=page_size, request=request, coverage=await list_coverage(session, caller)
+    )
+
+
+@router.get(
+    "/directories",
+    response_model=DirectoriesResponse,
+    summary="Directories ADG holds a descriptor for",
+    responses={
+        422: {
+            "description": (
+                "q outside 2 to 256 characters, a filter that is not a server, share, boolean or "
+                "kind, an unknown sort key, or a cursor issued for another query."
+            )
+        }
+    },
+)
+async def list_directories(
+    session: Session,
+    caller: CurrentPrincipal,
+    q: SearchQuery = None,
+    server: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=255,
+            pattern=PRINTABLE_IDENTIFIER,
+            description="Only directories on this server (its host name, case-insensitive).",
+        ),
+    ] = None,
+    share: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=512,
+            pattern=PRINTABLE_IDENTIFIER,
+            description="Only directories under this share (a share key or a UNC path).",
+        ),
+    ] = None,
+    acl_boundary: Annotated[
+        bool | None,
+        Query(description="true: only directories whose DACL differs from the parent's."),
+    ] = None,
+    resource_kind: Annotated[
+        Literal["directory", "file"] | None, Query(description="Only directories, or only files.")
+    ] = None,
+    sort: SortQuery = None,
+    limit: LimitQuery = None,
+    cursor: CursorQuery = None,
+) -> DirectoriesResponse:
+    repository = ResourceRepository(session)
+    page_size = normalize_limit(limit)
+    term = search_term(q)
+    # A UNC path or server is read exactly as /search reads it (a prefix), so the two cannot
+    # disagree about a directory. Any other term (A-R5) is a substring of the path (a name).
+    reading = None if term is None else interpret_query(term)
+    prefix = None if reading is None else reading.directory_prefix
+    contains = None if reading is None or prefix is not None else reading.text
+    server_key = None if server is None else _server_key(server)
+    share_key = None if share is None else parse_share_identifier(share).identity_key
+    narrowing: dict[str, Any] = {
+        "prefix": prefix,
+        "contains": contains,
+        "server_key": server_key,
+        "share_key": share_key,
+        "acl_boundary": acl_boundary,
+        "resource_kind": resource_kind,
+    }
+    request = ListRequest.build(
+        DIRECTORIES,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        filters={
+            "q": term,
+            "server": server_key,
+            "share": share_key,
+            "acl_boundary": None if acl_boundary is None else str(acl_boundary).lower(),
+            "resource_kind": resource_kind,
+        },
+    )
+    page = await repository.list_directories(limit=page_size, request=request, **narrowing)
+    return DirectoriesResponse(
+        query=None if reading is None else reading.text,
+        interpreted_as=(
+            None if reading is None else "name" if contains is not None else reading.shape.value
+        ),
+        interpretation=(
+            None
+            if reading is None
+            else _DIRECTORY_NAME_READING
+            if contains is not None
+            else reading.explanation
+        ),
+        coverage=await list_coverage(session, caller),
+        items=[_ntfs_resource_summary(record) for record in page.items],
+        page=PageInfo(
+            limit=page_size,
+            has_more=page.has_more,
+            next_cursor=None if page.next_key is None else request.cursor_for(page.next_key),
+            total=await repository.count_directories(**narrowing),
+        ),
     )
 
 
@@ -845,14 +1120,17 @@ async def get_resource_acl(
     resource: ResourcePath,
     session: Session,
     caller: CurrentPrincipal,
+    sort: SortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> RawNtfsAclResponse:
     key = _resource_key(resource)
     page_size = normalize_limit(limit)
-    offset = decode_offset_cursor(cursor)
-    acl = await _service(session).ntfs_acl(key, limit=page_size, offset=offset)
-    if acl.resource is None and not acl.entries and offset == 0:
+    request = ListRequest.build(
+        RESOURCE_ACL, sort=sort, cursor=cursor, caller=caller, path={"resource": key}
+    )
+    acl = await _service(session).ntfs_acl(key, limit=page_size, request=request)
+    if acl.resource is None and not acl.entries and cursor is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
@@ -862,7 +1140,7 @@ async def get_resource_acl(
             ),
         )
     return _ntfs_acl_response(
-        acl, page_size=page_size, offset=offset, coverage=await list_coverage(session, caller)
+        acl, page_size=page_size, request=request, coverage=await list_coverage(session, caller)
     )
 
 
@@ -876,16 +1154,31 @@ async def shares_for_trustee(
     trustee: TrusteePath,
     session: Session,
     caller: CurrentPrincipal,
+    sort: SortQuery = None,
+    ace_sort: AceSortQuery = None,
     limit: LimitQuery = None,
     cursor: CursorQuery = None,
 ) -> TrusteeSharesResponse:
     trustee_key, sid = _trustee(trustee)
     page_size = normalize_limit(limit)
+    request = ListRequest.build(
+        TRUSTEE_SHARES,
+        sort=sort,
+        cursor=cursor,
+        caller=caller,
+        path={"trustee": trustee_key or (sid.value if sid is not None else trustee)},
+        filters={"ace_sort": ace_sort},
+    )
+    # The entries inside each share: any column of the share ACL list, validated like `sort`.
+    ace_request = ListRequest.build(
+        SHARE_ACL, sort=ace_sort, cursor=None, caller=caller, sort_field="ace_sort"
+    )
     result = await _service(session).shares_for_trustee(
         trustee_key=trustee_key,
         trustee_sid=sid,
         limit=page_size,
-        after=decode_keyset_cursor(cursor),
+        request=request,
+        ace_request=ace_request,
     )
     membership = MembershipRepository(session)
     key = trustee_key or sid.value if sid is not None else trustee
@@ -910,7 +1203,7 @@ async def shares_for_trustee(
             limit=page_size,
             has_more=result.page.has_more,
             next_cursor=(
-                encode_keyset_cursor(result.page.next_key) if result.page.next_key else None
+                None if result.page.next_key is None else request.cursor_for(result.page.next_key)
             ),
             total=result.total,
         ),
@@ -1118,7 +1411,7 @@ def _acl_hash_view(recomputation: NtfsAclRecomputation) -> AclHashView:
 
 
 def _ntfs_acl_response(
-    acl: NtfsAcl, *, page_size: int, offset: int, coverage: dict[str, Any] | None
+    acl: NtfsAcl, *, page_size: int, request: ListRequest, coverage: dict[str, Any] | None
 ) -> RawNtfsAclResponse:
     return RawNtfsAclResponse(
         coverage=coverage,
@@ -1129,7 +1422,7 @@ def _ntfs_acl_response(
         page=PageInfo(
             limit=page_size,
             has_more=acl.has_more,
-            next_cursor=encode_offset_cursor(offset + len(acl.entries)) if acl.has_more else None,
+            next_cursor=None if acl.next_key is None else request.cursor_for(acl.next_key),
             total=acl.total,
         ),
     )

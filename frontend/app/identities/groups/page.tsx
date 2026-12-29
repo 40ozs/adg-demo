@@ -5,10 +5,6 @@ import { documentTitle } from "@/lib/nav";
 
 export const metadata: Metadata = { title: documentTitle("Groups") };
 
-export default function GroupsDirectoryPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  return PrincipalDirectory({ kind: "groups", searchParams });
+export default function GroupsDirectoryPage() {
+  return PrincipalDirectory({ kind: "groups" });
 }

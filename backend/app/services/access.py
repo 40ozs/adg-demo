@@ -27,9 +27,10 @@ never fetched and whose permissions were therefore *projected* from an ancestor.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
-from typing import Final
+from dataclasses import dataclass, field, replace
+from typing import Any, Final
 
 from app.access_engine import (
     DEFAULT_EXPLANATION_LIMITS,
@@ -65,29 +66,40 @@ from app.domain import (
     PrincipalKind,
     Sid,
     TraversalLimits,
+    TruncationReason,
     UncPath,
     parse_share_identifier,
     parse_unc_path,
     project_inherited_acl,
     referenced_principal_key,
 )
+from app.listing import ListRequest, MemoryRequest, SortNotAvailable
 from app.repositories import (
+    CandidateScope,
     MembershipRepository,
     NtfsAceRecord,
     NtfsResourceRecord,
-    Page,
     PrincipalRecord,
     ResourceRepository,
     ShareAceRecord,
     ShareRecord,
 )
-from app.services.graph import GROUP_KINDS, GraphService, MemberInclusion, ResolvedNode
+from app.services.graph import (
+    GROUP_KINDS,
+    GraphService,
+    MemberInclusion,
+    ResolvedNode,
+)
 
 __all__ = [
+    "EVALUATE_ALL_BUDGET_SECONDS",
+    "EVALUATE_ALL_CAP",
     "MAX_ANCESTOR_LEVELS",
     "MAX_EXPANDED_TRUSTEES",
     "AccessService",
+    "EvaluateAllLimits",
     "PrincipalAccess",
+    "Reached",
     "ResolvedAccess",
     "ResolvedExplanation",
     "ResourceAccessPage",
@@ -110,6 +122,84 @@ A DACL with more distinct trustees than this is already unmanageable by hand, an
 costs a bounded traversal. Exceeding it truncates the *candidate list*, which the response
 reports, rather than the rights of any principal that is listed.
 """
+
+EVALUATE_ALL_CAP: Final = 5000
+"""Candidates the engine will evaluate to order a list by what the engine says (Access, Rights,
+Certainty, Narrower layer). Lane S measured 3.2 s p50 / 3.3 s max on the worst route at 5,054
+candidates, against the 8 s budget (2.4x headroom); 9.2 s at 10,045. Past it the request is
+refused with ``sort_not_available`` / ``candidate_limit``; a truncated order is never returned
+as a complete one. Tests set it through ``EvaluateAllLimits``, never by editing this value."""
+
+EVALUATE_ALL_BUDGET_SECONDS: Final = 8.0
+"""Wall-clock budget for one evaluate-all request. Past it: ``sort_not_available`` /
+``time_budget``."""
+
+_NARROWING_PRINCIPALS: Final = (
+    "a name key (sort=key, sort=identity or sort=through)",
+    "members=users",
+)
+"""What narrows ``/access/resources/{r}/principals``: its sort keys and its ``members``
+parameter. It has no server or path parameter, because the directory in the URL is already the
+narrowing."""
+
+_EVALUATE_CHUNK: Final = 200
+_CANDIDATE_FETCH: Final = 500
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluateAllLimits:
+    """How much evaluate-all work one request may do. A dependency, so a test can set it."""
+
+    cap: int = EVALUATE_ALL_CAP
+    budget_seconds: float = EVALUATE_ALL_BUDGET_SECONDS
+
+
+def _refuse_candidate_limit(
+    limits: EvaluateAllLimits, count: int, narrowing: Sequence[str], *, exact: bool = True
+) -> None:
+    """Refuse an evaluate-all request over the cap. ``exact=False``: counting stopped at cap + 1,
+    so ``count`` is a lower bound, not the number of candidates."""
+    found = f"there are {count}" if exact else f"there are more than {limits.cap}"
+    facts: dict[str, Any] = {"cap": limits.cap, "candidates": count, "limit": "cap"}
+    if not exact:
+        facts["candidates_exact"] = False
+    raise SortNotAvailable(
+        f"Ordering by this key needs the access engine run over every candidate first, and "
+        f"{found} against a limit of {limits.cap}. Sort by a name key instead (it "
+        "pages without the limit), or narrow the question. A partial order is never returned "
+        "as the order of the whole set.",
+        reason="candidate_limit",
+        narrowing=narrowing,
+        facts=facts,
+    )
+
+
+def _refuse_time_budget(limits: EvaluateAllLimits, count: int, narrowing: Sequence[str]) -> None:
+    raise SortNotAvailable(
+        f"Evaluating all {count} candidates did not finish within {limits.budget_seconds:g} "
+        "seconds. Sort by a name key instead, or narrow the question.",
+        reason="candidate_limit",
+        narrowing=narrowing,
+        facts={
+            "cap": limits.cap,
+            "candidates": count,
+            "limit": "time_budget",
+            "budget_seconds": limits.budget_seconds,
+        },
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Reached:
+    """One principal in a resource's listing before it is paged: who, why, and (once the engine
+    has run on it) what it holds. ``access`` is ``None`` for a name-ordered list, which
+    evaluates only the page."""
+
+    key: str
+    principal: PrincipalRecord | None
+    via: tuple[TokenSid, ...]
+    access: EffectiveAccess | None = None
+
 
 _WORLD_TRUSTEES: Final[frozenset[str]] = frozenset({"S-1-1-0", "S-1-5-11", "S-1-5-7"})
 """Trustees whose membership is every principal there is, and is in no database.
@@ -209,6 +299,9 @@ class ResourceAccessPage:
     put them there. Populated in one query so that nothing is rendered as unresolved
     merely because it was not looked up."""
 
+    next_cursor: str | None = None
+    """The continuation, when the caller ordered the list (offset and a digest of the order)."""
+
     @property
     def complete(self) -> bool:
         """Whether every principal with rights here is in the listing, across all pages."""
@@ -229,6 +322,9 @@ class SubjectAccessPage:
     principals: dict[str, PrincipalRecord] = field(default_factory=dict)
     """Labels for the subject and every group in its token."""
 
+    total: int | None = None
+    """Candidates, when counted. A count of candidates, not of grants."""
+
 
 class AccessService:
     """Effective-access answers for one request, over one database session."""
@@ -242,6 +338,9 @@ class AccessService:
         self._resources = resources
         self._membership = membership
         self._graph = graph or GraphService(membership)
+        # The cap probe builds its own readers, so it can only stand in for the real one when
+        # that is the plain repository (not an as-of or overlay view of it).
+        self._can_probe = graph is None and type(membership) is MembershipRepository
 
     # ------------------------------------------------------ principal → resource
 
@@ -357,6 +456,8 @@ class AccessService:
         inclusion: MemberInclusion = MemberInclusion.NON_GROUPS,
         limit: int = 100,
         offset: int = 0,
+        ordering: MemoryRequest | None = None,
+        evaluate_all: EvaluateAllLimits | None = None,
     ) -> ResourceAccessPage:
         """Every principal ADG can show holds rights here, with why each one does.
 
@@ -369,6 +470,11 @@ class AccessService:
         ACE naming ``Everyone``, or a group whose membership nobody has collected, puts
         principals here that no enumeration can produce — and the page says which trustees
         those are rather than returning a short list that looks whole.
+
+        With ``ordering`` the list is ordered completely before it is sliced. A key that
+        reads only the principal is applied to every candidate (they are all in memory);
+        a key that reads the engine's verdict first runs the unchanged engine over every
+        candidate, which ``evaluate_all`` bounds.
         """
         resource, dacl = await self._resource_dacl(resource_key)
         share_record: ShareRecord | None = None
@@ -382,6 +488,9 @@ class AccessService:
 
         reached: dict[str, list[TokenSid]] = {}
         unenumerable: list[str] = []
+        evaluate = evaluate_all or EvaluateAllLimits()
+        if ordering is not None and ordering.sort.evaluates:
+            await self._refuse_beyond_cap(expandable, limits, inclusion, evaluate)
         for trustee in expandable:
             if trustee in _WORLD_TRUSTEES:
                 unenumerable.append(trustee)
@@ -394,7 +503,46 @@ class AccessService:
 
         candidates = await self._candidates(reached, inclusion)
         total = len(candidates)
-        window = candidates[max(0, offset) : max(0, offset) + max(1, limit)]
+        next_cursor: str | None = None
+        ordered_items: list[PrincipalAccess] | None = None
+        if ordering is None:
+            window = candidates[max(0, offset) : max(0, offset) + max(1, limit)]
+        else:
+            lims = evaluate
+            narrowing = _NARROWING_PRINCIPALS
+            records = await self._membership.principals_by_keys(sorted(k for k, _ in candidates))
+            everyone = [Reached(k, records.get(k), tuple(v)) for k, v in candidates]
+            if ordering.sort.evaluates:
+                if total > lims.cap:
+                    _refuse_candidate_limit(lims, total, narrowing)
+                started = time.monotonic()
+                evaluated: list[Reached] = []
+                for first in range(0, total, _EVALUATE_CHUNK):
+                    evaluated.extend(
+                        replace(
+                            r,
+                            access=resolve_access(_token_for(r, path), dacl, share),
+                        )
+                        for r in everyone[first : first + _EVALUATE_CHUNK]
+                    )
+                    if time.monotonic() - started > lims.budget_seconds:
+                        _refuse_time_budget(lims, total, narrowing)
+                everyone = evaluated
+            paged = ordering.page(everyone, limit=limit, basis_note=f"{resource_key}|{total}")
+            next_cursor = paged.next_cursor
+            ordered_items = [
+                PrincipalAccess(
+                    key=r.key,
+                    sid=r.principal.sid if r.principal is not None else _sid_of(r.key),
+                    principal=r.principal,
+                    access=r.access
+                    if r.access is not None
+                    else resolve_access(_token_for(r, path), dacl, share),
+                    via=r.via,
+                )
+                for r in paged.items
+            ]
+            window = tuple((r.key, r.via) for r in paged.items)
 
         # The chains are labelled in the same read: a via path runs through groups the
         # expansions reached, which the rows on this page alone would not name.
@@ -402,8 +550,8 @@ class AccessService:
         labels = await self._membership.principals_by_keys(
             sorted({key for key, _ in window} | set(trustees) | chains)
         )
-        items: list[PrincipalAccess] = []
-        for key, via in window:
+        items: list[PrincipalAccess] = ordered_items if ordered_items is not None else []
+        for key, via in () if ordered_items is not None else window:
             record = labels.get(key)
             token = build_token(
                 _subject_facts(key, record),
@@ -444,12 +592,93 @@ class AccessService:
             share=share_record,
             items=tuple(items),
             total=total,
-            has_more=offset + len(window) < total,
+            has_more=next_cursor is not None
+            if ordering is not None
+            else offset + len(window) < total,
             unenumerable_trustees=tuple(dict.fromkeys(unenumerable)),
             truncated_trustees=truncated,
             findings=tuple(findings),
             principals=labels,
+            next_cursor=next_cursor,
         )
+
+    async def _refuse_beyond_cap(
+        self,
+        trustees: Sequence[str],
+        limits: TraversalLimits,
+        inclusion: MemberInclusion,
+        evaluate: EvaluateAllLimits,
+    ) -> None:
+        """Refuse an engine-key request whose candidates exceed the cap, counting only to cap + 1.
+
+        Counting every candidate means expanding every trustee in full (a 40,000-member group
+        is seconds of work), only to say no. This runs the same traversal with a smaller
+        ``max_nodes`` first. It visits nodes in the same order whatever the bound, so the nodes
+        it returns are a prefix of the full answer's: if enough of them are candidates to pass
+        the cap, the full answer passes it too. If the bound was not what stopped it, the
+        result is the full expansion of that trustee. Otherwise the bound grows, by the share of
+        the nodes seen so far that are not candidates (groups, mostly), until one of those two
+        holds or it reaches the request's own ``max_nodes``, where the real expansion runs.
+
+        Nothing read here is kept: a request that is not refused is answered by the unchanged
+        expansion below, so its answer is what it always was. Each probe reads through its own
+        repository, given the edge allowance the answer's repository would have left, so a
+        discarded probe costs the answer nothing.
+        """
+        cap = evaluate.cap
+        shared = self._membership
+        if not self._can_probe:
+            return
+        labelled = await shared.principals_by_keys(sorted(trustees))
+        kept = {
+            key
+            for key in trustees
+            if _matches(labelled[key].principal_kind if key in labelled else None, inclusion)
+        }
+        remaining = shared.edge_fetch_limit - shared.edges_fetched
+        for trustee in trustees:
+            if len(kept) > cap:
+                break
+            found, used = await self._probe_trustee(
+                trustee, limits, inclusion, cap, kept, remaining
+            )
+            kept |= found
+            remaining -= used
+        if len(kept) > cap:
+            _refuse_candidate_limit(evaluate, cap + 1, _NARROWING_PRINCIPALS, exact=False)
+
+    async def _probe_trustee(
+        self,
+        trustee: str,
+        limits: TraversalLimits,
+        inclusion: MemberInclusion,
+        cap: int,
+        kept: set[str],
+        allowance: int,
+    ) -> tuple[set[str], int]:
+        """The candidates under one trustee, and the edges read to find them.
+
+        Stops early (with a result that makes ``kept`` pass the cap) as soon as that is known;
+        see :meth:`_refuse_beyond_cap`.
+        """
+        budget = (cap + 1 - len(kept)) * 9 // 8 + 16
+        while True:
+            full = budget >= limits.max_nodes
+            repository = MembershipRepository(
+                self._membership.session, edge_fetch_limit=max(1, allowance)
+            )
+            probe = await GraphService(repository).effective_members(
+                trustee, limits if full else replace(limits, max_nodes=budget)
+            )
+            found = {n.key for n in probe.nodes if _matches(_kind_of(n), inclusion)}
+            if full or TruncationReason.MAX_NODES not in probe.truncation:
+                return found, repository.edges_fetched
+            missing = cap + 1 - len(kept | found)
+            if missing <= 0:
+                return found, repository.edges_fetched
+            share = max(len(found), 1) / max(len(probe.nodes), 1)
+            seen = len(probe.nodes)
+            budget = min(limits.max_nodes, seen + int(missing / share) + seen // 8 + 16)
 
     # ------------------------------------------------------ principal → resources
 
@@ -463,8 +692,19 @@ class AccessService:
         assumption: TokenAssumption | None = None,
         limit: int = 100,
         after: str | None = None,
+        request: ListRequest | None = None,
+        ordering: MemoryRequest | None = None,
+        evaluate_all: EvaluateAllLimits | None = None,
+        scope: CandidateScope | None = None,
     ) -> SubjectAccessPage:
         """One keyset page of what a principal can reach, evaluated row by row.
+
+        ``request`` orders the candidates by a name in SQL (a keyset page, counted, no cap).
+        ``ordering`` orders them by what the engine says: the unchanged engine is run over
+        every candidate first, which ``evaluate_all`` bounds (cap and time).
+
+        ``scope`` narrows the candidates in SQL, before they are counted or evaluated, so it
+        lowers the count the evaluate-all cap sees.
 
         ``shares=True`` answers the share question — for each share whose ACL names one of
         the token's trustees, the share ACL and the NTFS ACL of the directory it publishes,
@@ -490,11 +730,36 @@ class AccessService:
         )
         keys = sorted(token.keys)
 
-        page: Page[str] = (
-            await self._resources.shares_named_by(keys, limit=limit, after=after)
-            if shares
-            else await self._resources.resources_named_by(keys, limit=limit, after=after)
-        )
+        if ordering is not None:
+            return await self._evaluated_in_order(
+                subject_key,
+                subject_record,
+                token,
+                token_labels,
+                keys,
+                shares=shares,
+                path=path,
+                ordering=ordering,
+                limits=evaluate_all or EvaluateAllLimits(),
+                limit=limit,
+                scope=scope,
+            )
+        total: int | None = None
+        # ``scope`` is passed only when there is one, so a repository that has no notion of it
+        # (the simulation overlay) is called exactly as before.
+        narrow = {} if scope is None else {"scope": scope}
+        if request is not None:
+            page, total = await self._resources.named_by_page(
+                keys, shares=shares, request=request, limit=limit, **narrow
+            )
+        else:
+            page = (
+                await self._resources.shares_named_by(keys, limit=limit, after=after, **narrow)
+                if shares
+                else await self._resources.resources_named_by(
+                    keys, limit=limit, after=after, **narrow
+                )
+            )
         items = (
             await self._share_page(token, page.items, path)
             if shares
@@ -509,6 +774,74 @@ class AccessService:
             next_key=page.next_key,
             token=token,
             principals=token_labels,
+            total=total,
+        )
+
+    async def _evaluated_in_order(
+        self,
+        subject_key: str,
+        subject_record: PrincipalRecord | None,
+        token: SubjectToken,
+        token_labels: dict[str, PrincipalRecord],
+        keys: Sequence[str],
+        *,
+        shares: bool,
+        path: AccessPath,
+        ordering: MemoryRequest,
+        limits: EvaluateAllLimits,
+        limit: int,
+        scope: CandidateScope | None = None,
+    ) -> SubjectAccessPage:
+        """Evaluate every candidate with the unchanged engine, order them, then slice."""
+        narrowing = [
+            "a name key (sort=share, sort=server, sort=resource)",
+            "server= (one file server)",
+            "share= (the start of a share name)" if shares else "path_prefix= (a directory tree)",
+        ]
+        narrow = {} if scope is None else {"scope": scope}
+        count = await self._resources.count_named_by(keys, shares=shares, **narrow)
+        if count > limits.cap:
+            _refuse_candidate_limit(limits, count, narrowing)
+        started = time.monotonic()
+        candidates: list[str] = []
+        after: str | None = None
+        while True:
+            fetch = (
+                await self._resources.shares_named_by(
+                    keys, limit=_CANDIDATE_FETCH, after=after, **narrow
+                )
+                if shares
+                else await self._resources.resources_named_by(
+                    keys, limit=_CANDIDATE_FETCH, after=after, **narrow
+                )
+            )
+            candidates.extend(fetch.items)
+            if not fetch.has_more:
+                break
+            after = fetch.next_key
+        evaluated: list[ResolvedAccess] = []
+        for first in range(0, len(candidates), _EVALUATE_CHUNK):
+            chunk = candidates[first : first + _EVALUATE_CHUNK]
+            evaluated.extend(
+                await (
+                    self._share_page(token, chunk, path)
+                    if shares
+                    else self._resource_page(token, chunk, path)
+                )
+            )
+            if time.monotonic() - started > limits.budget_seconds:
+                _refuse_time_budget(limits, len(candidates), narrowing)
+        paged = ordering.page(evaluated, limit=limit, basis_note=str(count))
+        return SubjectAccessPage(
+            subject_key=subject_key,
+            subject=subject_record,
+            path=path,
+            items=tuple(paged.items),
+            has_more=paged.has_more,
+            next_key=paged.next_cursor,
+            token=token,
+            principals=token_labels,
+            total=count,
         )
 
     # ---------------------------------------------------------------- page bodies
@@ -804,6 +1137,10 @@ def _matches(kind: PrincipalKind | None, inclusion: MemberInclusion) -> bool:
     return kind not in GROUP_KINDS
 
 
+def _kind_of(node: ResolvedNode) -> PrincipalKind | None:
+    return node.principal.principal_kind if node.principal is not None else None
+
+
 def _could_contain_members(record: PrincipalRecord | None) -> bool:
     """Whether an ACL trustee might be a group the subject belongs to without ADG knowing.
 
@@ -837,6 +1174,15 @@ def _token_sid_for(node: ResolvedNode, trustee: str) -> TokenSid:
         origin=SidOrigin.GROUP_MEMBERSHIP,
         depth=node.depth,
         path=tuple(reversed(node.path)),
+    )
+
+
+def _token_for(reached: Reached, path: AccessPath) -> SubjectToken:
+    return build_token(
+        _subject_facts(reached.key, reached.principal),
+        reached.via,
+        access_path=path,
+        membership_complete=True,
     )
 
 

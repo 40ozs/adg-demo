@@ -17,7 +17,6 @@ import Link from "next/link";
 
 import type {
   CampaignStatusResponse,
-  CampaignView,
   DecisionView,
   DriftView,
   GrantView,
@@ -42,6 +41,7 @@ import {
   targetLabel,
   type Tone,
 } from "@/lib/governance";
+import { BeforeAfterDetail } from "@/components/BeforeAfterDetail";
 import { Identifier } from "@/components/Facts";
 import { SortableTable } from "@/components/SortableTable";
 
@@ -54,54 +54,6 @@ const TONE_CLASS: Record<Tone, string> = {
 
 function instant(value: string): string {
   return new Date(value).toISOString().replace("T", " ").slice(0, 16);
-}
-
-/* ------------------------------------------------------------------------- campaigns */
-
-export function CampaignTable({ campaigns }: { campaigns: readonly CampaignView[] }): JSX.Element {
-  return (
-    <SortableTable
-      className="acl-table"
-      caption={
-        <>
-          Campaigns, newest first. A campaign is frozen against an instant, so what a
-          reviewer certifies is what was true then, whatever the estate does afterwards.
-          Sorting orders the rows on this page.
-        </>
-      }
-      captionClassName="muted"
-      columns={[
-        { label: "Campaign" },
-        { label: "Status" },
-        { label: "Frozen against", type: "date" },
-        { label: "Due", type: "date" },
-        { label: "Items", type: "number" },
-      ]}
-      rows={campaigns.map((campaign) => ({
-        key: campaign.campaign_id,
-        sort: [
-          campaign.name,
-          campaign.status,
-          campaign.baseline_at,
-          campaign.due_at,
-          campaign.item_count,
-        ],
-        cells: [
-          <>
-            <Link href={`/governance/campaigns/${campaign.campaign_id}`}>{campaign.name}</Link>
-            <div className="muted">
-              {campaign.focus === "principal" ? "By identity" : "By resource"} ·{" "}
-              {campaign.scopes.map((scope) => scopeLabel(scope)).join(", ")}
-            </div>
-          </>,
-          campaign.status,
-          instant(campaign.baseline_at),
-          campaign.due_at === null ? "—" : instant(campaign.due_at),
-          campaign.item_count.toLocaleString(),
-        ],
-      }))}
-    />
-  );
 }
 
 /**
@@ -140,7 +92,7 @@ export function CampaignProgress({
         </p>
       ) : null}
       {status.overdue ? (
-        <p className="verdict verdict-bad">
+        <p className="verdict verdict-warn">
           This campaign is past its due date with work outstanding.
         </p>
       ) : null}
@@ -184,6 +136,7 @@ export function ReviewerProgressTable({
   }
   return (
     <SortableTable
+      id="reviewer-progress"
       className="acl-table"
       caption="Reviewers, those behind first."
       captionClassName="muted"
@@ -213,7 +166,7 @@ export function ReviewerProgressTable({
           cells: [
             <>
               {reviewer.reviewer_display_name ?? reviewer.reviewer_subject}
-              {reviewer.overdue ? <span className="badge status-bad"> overdue</span> : null}
+              {reviewer.overdue ? <span className="badge status-warn"> overdue</span> : null}
             </>,
             scope,
             <>
@@ -243,7 +196,7 @@ export function ReviewerQueue({
           <h3>
             <Link href={`/governance/campaigns/${entry.campaign_id}?mine=1`}>{entry.name}</Link>
           </h3>
-          <p className={entry.overdue ? "status-bad" : undefined}>
+          <p className={entry.overdue ? "status-warn" : undefined}>
             {queueHeadline(entry)} · {dueWording(entry.due_at, entry.overdue)}
           </p>
           <p className="muted">
@@ -276,6 +229,7 @@ export function DriftNotice({ drift }: { drift: DriftView }): JSX.Element {
       <p>{drift.summary}</p>
       {drift.changes.length > 0 ? (
         <SortableTable
+      id="drift"
           className="acl-table"
           caption={
             <>
@@ -360,6 +314,7 @@ export function GrantEvidenceTable({
 }): JSX.Element {
   return (
     <SortableTable
+      id="grant-evidence"
       className="acl-table"
       caption={caption}
       captionClassName="muted"
@@ -447,36 +402,16 @@ export function AccessComparison({
   return (
     <section className="card" aria-labelledby="effective">
       <h2 id="effective">Effective access</h2>
-      <table className="access-table">
-        <thead>
-          <tr>
-            <th scope="col" />
-            <th scope="col">At the baseline — what you are certifying</th>
-            <th scope="col">Now</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <th scope="row">Rights</th>
-            <td>
-              <Rights rights={baseline.rights} />
-            </td>
-            <td>
-              <Rights rights={current.rights} />
-            </td>
-          </tr>
-          <tr>
-            <th scope="row">Limited by</th>
-            <td>{baseline.limiting_layer ?? "—"}</td>
-            <td>{current.limiting_layer ?? "—"}</td>
-          </tr>
-          <tr>
-            <th scope="row">Certainty</th>
-            <td>{baseline.certainty ?? "—"}</td>
-            <td>{current.certainty ?? "—"}</td>
-          </tr>
-        </tbody>
-      </table>
+      <BeforeAfterDetail
+        label="Effective access"
+        beforeLabel="At the baseline — what you are certifying"
+        afterLabel="Now"
+        rows={[
+          { term: "Rights", before: <Rights rights={baseline.rights} />, after: <Rights rights={current.rights} /> },
+          { term: "Limited by", before: baseline.limiting_layer ?? "—", after: current.limiting_layer ?? "—" },
+          { term: "Certainty", before: baseline.certainty ?? "—", after: current.certainty ?? "—" },
+        ]}
+      />
       {context.resolved_resource_key !== null &&
       context.item.target_kind === "share" ? (
         <p className="muted">
@@ -513,6 +448,9 @@ export function ReachPanel({ context }: { context: ItemContextResponse }): JSX.E
       ) : null}
       {reach.routes.length > 0 ? (
         <SortableTable
+      id="reach-routes"
+          complete={!reach.truncated}
+          nextAction="Narrow the question (one identity, one directory) to get an answer that can be sorted."
           className="acl-table"
           caption="Other routes to this target. Removing the reviewed entry does not touch these."
           captionClassName="muted"
@@ -540,6 +478,7 @@ export function ReachPanel({ context }: { context: ItemContextResponse }): JSX.E
       ) : null}
       {reach.removals.length > 0 ? (
         <SortableTable
+      id="reach-removals"
           className="acl-table"
           caption={
             <>

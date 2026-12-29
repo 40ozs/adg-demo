@@ -5,10 +5,6 @@ import { documentTitle } from "@/lib/nav";
 
 export const metadata: Metadata = { title: documentTitle("Users") };
 
-export default function UsersDirectoryPage({
-  searchParams,
-}: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
-  return PrincipalDirectory({ kind: "users", searchParams });
+export default function UsersDirectoryPage() {
+  return PrincipalDirectory({ kind: "users" });
 }

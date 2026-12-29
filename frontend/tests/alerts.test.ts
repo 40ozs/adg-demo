@@ -69,7 +69,7 @@ describe("an alert's status", () => {
     const notice = alert({ lifecycle: "transient" });
 
     expect(statusWording(notice)).toBe("Notice");
-    expect(statusTone(notice)).toBe("warn");
+    expect(statusTone(notice)).toBe("info");
   });
 
   it("reads as open or resolved for a condition that can end", () => {
@@ -77,9 +77,9 @@ describe("an alert's status", () => {
     const closed = alert({ lifecycle: "stateful", status: "resolved" });
 
     expect(statusWording(open)).toBe("Open");
-    expect(statusTone(open)).toBe("bad");
+    expect(statusTone(open)).toBe("warn");
     expect(statusWording(closed)).toBe("Resolved");
-    expect(statusTone(closed)).toBe("ok");
+    expect(statusTone(closed)).toBe("neutral");
   });
 });
 

@@ -36,6 +36,7 @@ vi.mock("next/link", () => ({
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
 
 vi.mock("@/lib/api/adg", () => ({
+  fetchAuthConfig: vi.fn(),
   fetchCollectionStatus: vi.fn(),
   fetchRuntime: vi.fn(),
   fetchDemoInfo: vi.fn(),
@@ -263,7 +264,7 @@ function stub({
 
 /** Renders the page and lets every section whose reads have settled fill in. */
 async function renderOverview() {
-  const page = await OverviewPage();
+  const page = await OverviewPage({ searchParams: Promise.resolve({}) });
   await act(async () => {
     render(page);
   });
@@ -288,21 +289,21 @@ describe("section routes", () => {
 });
 
 describe("Needs attention", () => {
-  it("links each severity count to the findings view filtered by it", async () => {
+  it("shows the severity counts as number tiles above the section, each linking to the findings view filtered by it", async () => {
     stub();
     await renderOverview();
-    const attention = section("Needs attention");
-    expect(within(attention).getByRole("link", { name: "3 critical findings" })).toHaveAttribute(
+    const tiles = screen.getByRole("list", { name: "Open findings by severity" });
+    expect(within(tiles).getByRole("link", { name: "3 critical findings" })).toHaveAttribute(
       "href",
-      `${FINDINGS}?severity=critical`,
+      `${FINDINGS}#severity=critical`,
     );
-    expect(within(attention).getByRole("link", { name: "8 high findings" })).toHaveAttribute(
+    expect(within(tiles).getByRole("link", { name: "8 high findings" })).toHaveAttribute(
       "href",
-      `${FINDINGS}?severity=high`,
+      `${FINDINGS}#severity=high`,
     );
-    expect(
-      within(attention).getByRole("link", { name: "9,386 open findings in all" }),
-    ).toHaveAttribute("href", FINDINGS);
+    expect(within(tiles).getByRole("link", { name: "9,386 open findings in all" })).toHaveAttribute("href", FINDINGS);
+    // The tiles come before "Needs attention" (CSW's order).
+    expect(tiles.compareDocumentPosition(section("Needs attention")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("names the most common rules, each a link to its findings", async () => {
@@ -310,19 +311,41 @@ describe("Needs attention", () => {
       risk: ok({ ...completeRiskSummary(), rule_counts: { nested_privileged_membership: 5, other_rule: 2 } }),
     });
     await renderOverview();
-    const common = screen.getByRole("list", { name: "Most common open findings" });
+    const common = within(section("Needs attention")).getByRole("table", { name: "Most common open findings" });
     expect(
       within(common).getByRole("link", { name: "Nested privileged membership" }),
-    ).toHaveAttribute("href", `${FINDINGS}?rule=nested_privileged_membership`);
+    ).toHaveAttribute("href", `${FINDINGS}#rule=nested_privileged_membership`);
     expect(within(common).getByRole("link", { name: "other_rule" })).toBeInTheDocument();
+    expect(within(common).getByRole("cell", { name: "5" })).toBeInTheDocument();
   });
 
-  it("says counts are not totals when the evaluation or collection is incomplete", async () => {
+  it("keeps the one coverage warning short and moves the full explanation to Data health", async () => {
     stub({ risk: ok(riskSummary()) });
     await renderOverview();
-    const attention = section("Needs attention");
-    expect(within(attention).getByText("Not a total")).toBeInTheDocument();
-    expect(within(attention).getByText(/These counts are not exhaustive/)).toBeInTheDocument();
+    const warning = screen.getByRole("note");
+    expect(warning.textContent!.length).toBeLessThan(200);
+    expect(warning).toHaveTextContent(/can be lower than the real numbers/);
+    expect(warning).toHaveTextContent(/These counts are not exhaustive/);
+    expect(within(warning).getByRole("link", { name: "See data health" })).toHaveAttribute("href", "#overview-health");
+    expect(section("Data health")).toHaveTextContent(/These counts are not exhaustive\. Collection is incomplete/);
+    expect(warning).not.toHaveTextContent(/Findings for scopes that were not read completely/);
+    expect(within(section("Needs attention")).queryByText(/These counts are not exhaustive/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("note")).toHaveLength(1);
+  });
+
+  it("shows no coverage warning when collection is healthy and the evaluation is a total", async () => {
+    stub();
+    await renderOverview();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("puts the title, the data-date line, the warning and the tiles before Needs attention, in that order", async () => {
+    stub({ risk: ok(riskSummary()) });
+    await renderOverview();
+    const root = document.querySelector(".overview") as HTMLElement;
+    const order = [...root.children].map((el) => el.tagName + (el.getAttribute("role") ? `[${el.getAttribute("role")}]` : "") + (el.getAttribute("aria-label") ? `{${el.getAttribute("aria-label")}}` : ""));
+    expect(order.slice(0, 3)).toEqual(["H1", "P[note]", "UL{Open findings by severity}"]);
+    expect(order[3]).toMatch(/^SECTION/);
   });
 
   it("calls zero findings an answer only after a complete evaluation", async () => {
@@ -470,22 +493,25 @@ describe("Data health", () => {
     expect(headings.indexOf("Data health")).toBeGreaterThan(headings.indexOf("Needs attention"));
   });
 
-  it("moves to the top and names the concern when a collector failed", async () => {
+  it("names the concern in full lower on the page, and says in the warning above that collection failed", async () => {
     stub({ status: ok(FAILED) });
     await renderOverview();
     const health = section("Data health");
     expect(within(health).getByText("Failed")).toBeInTheDocument();
     expect(health).toHaveTextContent("1 of 2 collection scopes");
     expect(within(health).getByText(/FS03\) run failed/)).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("Collection failed.");
+    expect(screen.getByRole("note")).not.toHaveTextContent("A collector's most recent run failed.");
+    expect(health).toHaveTextContent("A collector's most recent run failed.");
     const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(headings[0]).toBe("Data health");
+    expect(headings.indexOf("Data health")).toBeGreaterThan(headings.indexOf("Needs attention"));
   });
 
-  it("moves to the top when the evaluation is not a total, even over healthy collection", async () => {
+  it("keeps the full detail lower when the evaluation is not a total, even over healthy collection", async () => {
     stub({ risk: ok(riskSummary()) });
     await renderOverview();
     const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(headings[0]).toBe("Data health");
+    expect(headings.indexOf("Data health")).toBeGreaterThan(headings.indexOf("Needs attention"));
     expect(within(section("Data health")).getByText("Not a total")).toBeInTheDocument();
   });
 
@@ -506,13 +532,13 @@ describe("Data health", () => {
     expect(health).not.toHaveTextContent("0 of 0");
   });
 
-  it("shows the request failure and still leads with it", async () => {
+  it("shows the request failure in the warning and in the section", async () => {
     stub({ status: failed() });
     await renderOverview();
     expect(within(section("Data health")).getByRole("alert")).toHaveTextContent(
       "ADG could not reach its API",
     );
-    expect(screen.getAllByRole("heading", { level: 2 })[0]).toHaveTextContent("Data health");
+    expect(screen.getByRole("note")).toHaveTextContent("ADG could not reach its API");
   });
 
   it("offers the collector page only to an account that can open it", async () => {
@@ -555,9 +581,10 @@ describe("existing Overview behavior", () => {
     expect(screen.getByRole("heading", { name: "What ADG will not do" })).toBeInTheDocument();
   });
 
-  it("renders the signed-out notice without calling the API", async () => {
+  it("renders the signed-out notice without reading any data (only the public sign-in configuration)", async () => {
     vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out" } as never);
-    render(await OverviewPage());
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: false, failure: { kind: "unavailable", status: null, message: "" } } as never);
+    render(await OverviewPage({ searchParams: Promise.resolve({}) }));
     expect(adg.fetchCollectionStatus).not.toHaveBeenCalled();
   });
 });
@@ -613,7 +640,7 @@ describe("progressive rendering (ADG-UX-PERF-01)", () => {
     vi.mocked(adg.fetchReviewerQueue).mockReturnValue(queue.promise);
     await renderOverview();
     expectLoading("Reviews");
-    expect(section("Needs attention")).toHaveTextContent("open findings in all");
+    expect(screen.getByRole("list", { name: "Open findings by severity" })).toHaveTextContent("open findings in all");
     expect(section("Recent changes")).toHaveTextContent("permission or unclassified change");
     expect(within(section("Data health")).getByText("Complete")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Where to start" })).toBeInTheDocument();
@@ -629,15 +656,16 @@ describe("progressive rendering (ADG-UX-PERF-01)", () => {
     vi.mocked(adg.fetchRiskSummary).mockReturnValue(risk.promise);
     await renderOverview();
     expectLoading("Needs attention");
-    // Data health reads the findings evaluation and is placed by it, so it waits — at the top.
+    // Data health reads the findings evaluation, so it waits too; the warning and tiles above are not drawn until it answers.
     expectLoading("Data health");
-    expect(h2s()[0]).toBe("Data health");
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
     expectReady("Recent changes");
     expectReady("Reviews");
 
     await act(async () => risk.settle(ok(completeRiskSummary())));
     expectReady("Needs attention");
-    // Healthy and a total: Data health takes its ordinary place, after the other sections.
+    // Healthy and a total: no warning, and Data health sits after the other sections.
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
     expect(screen.getAllByRole("region", { name: "Data health" })).toHaveLength(1);
     expect(h2s().indexOf("Data health")).toBeGreaterThan(h2s().indexOf("Reviews"));
   });
@@ -653,7 +681,7 @@ describe("progressive rendering (ADG-UX-PERF-01)", () => {
     expectReady("Reviews");
 
     await act(async () => status.settle(ok(FAILED)));
-    expect(h2s()[0]).toBe("Data health");
+    expect(screen.getByRole("note")).toHaveTextContent("Collection failed.");
     expect(within(section("Data health")).getByText("Failed")).toBeInTheDocument();
     expectReady("Recent changes");
   });
@@ -716,7 +744,7 @@ describe("progressive rendering (ADG-UX-PERF-01)", () => {
     stub();
     const status = pending<CollectionStatus>();
     vi.mocked(adg.fetchCollectionStatus).mockReturnValue(status.promise);
-    await OverviewPage();
+    await OverviewPage({ searchParams: Promise.resolve({}) });
     for (const read of [
       "fetchCollectionStatus",
       "fetchRuntime",
@@ -768,5 +796,70 @@ describe("Recently viewed (ADG-UX-RECENT-05B)", () => {
     );
     // Collection status, runtime, risk summary, rules, change summary, change feed, queue.
     expect(calls).toBe(7);
+  });
+});
+
+describe("an anonymous visitor (D-ADG-10B)", () => {
+  const ANONYMOUS_CAPABILITIES = ["changes:read", "collectors:read", "risks:read"];
+
+  function stubAnonymous() {
+    stub({ capabilities: ANONYMOUS_CAPABILITIES });
+    vi.mocked(currentViewer).mockResolvedValue({
+      status: "anonymous",
+      principal: {
+        subject: "anonymous",
+        display_name: "Anonymous visitor",
+        email: null,
+        source: "anonymous",
+        development: false,
+        roles: [],
+        capabilities: ANONYMOUS_CAPABILITIES,
+        inactive_roles: [],
+        unrecognized_roles: [],
+        expires_at: null,
+      },
+    } as never);
+  }
+
+  it("reads every section it can open with no token at all", async () => {
+    stubAnonymous();
+    await renderOverview();
+    for (const read of [
+      adg.fetchCollectionStatus,
+      adg.fetchRiskSummary,
+      adg.fetchRiskRules,
+      adg.fetchChangeSummary,
+      adg.fetchChanges,
+    ]) {
+      expect(read).toHaveBeenCalled();
+      expect(vi.mocked(read).mock.calls.every(([token]) => token === null)).toBe(true);
+    }
+    expect(section("Needs attention")).toBeInTheDocument();
+    expect(section("Recent changes")).toBeInTheDocument();
+  });
+
+  it("never asks for the review queue and renders no Reviews section", async () => {
+    stubAnonymous();
+    await renderOverview();
+    expect(adg.fetchReviewerQueue).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Reviews" })).not.toBeInTheDocument();
+  });
+
+  it("offers sign-in instead of links to pages that need an account", async () => {
+    stubAnonymous();
+    await renderOverview();
+    expect(screen.getByRole("heading", { level: 1, name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+    expect(screen.getByText(/Sign in from the header to open findings/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Recently viewed" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Resources" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "What ADG will not do" })).toBeInTheDocument();
+  });
+
+  it("a signed-in viewer is unchanged: the token is sent and the sections list is shown", async () => {
+    stub({ capabilities: ["resources:read", "risks:read"] });
+    await renderOverview();
+    expect(vi.mocked(adg.fetchRiskSummary).mock.calls[0]?.[0]).toBe("token");
+    expect(screen.getByRole("link", { name: "Resources" })).toHaveAttribute("href", "/resources");
   });
 });

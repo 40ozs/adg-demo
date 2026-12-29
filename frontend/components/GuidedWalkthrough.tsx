@@ -40,8 +40,8 @@ function coverageSteps(investigations: DemoInvestigation[], drill: DemoCompariso
     time_budget_ms: drill.drill_window_ms === null ? null : String(drill.drill_window_ms),
   });
   const targets: Record<string, string | null> = {
-    risks: "/risks#risk-reading",
-    coverage: "/risks#risk-coverage",
+    risks: "/risks",
+    coverage: "/risks",
     collectors: "/collectors",
     answer:
       investigation === undefined

@@ -174,7 +174,19 @@ export function RoutesPanel({
     <section className="card" aria-labelledby={SECTION.routes}>
       <h2 id={SECTION.routes}>2. Why: the route that carries the access</h2>
       {investigation.primary_routes.length === 0 ? (
-        <p>No route delivers a right that survives both ACLs, so there is no access path to show.</p>
+        explanation.verdict.conclusive && investigation.routes_complete ? (
+          <p>No route delivers a right that survives both ACLs, so there is no access path to show.</p>
+        ) : explanation.verdict.conclusive ? (
+          <p>
+            No route is shown because not every route was enumerated. The answer above is still conclusive; only the
+            route that carries it is missing here.
+          </p>
+        ) : (
+          <p>
+            No route was established. That is not a finding that none exists: this answer is not conclusive, so read
+            section 3, what ADG could not confirm, before relying on it.
+          </p>
+        )
       ) : (
         <>
           <p className="muted">

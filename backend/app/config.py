@@ -159,6 +159,19 @@ class Settings(BaseSettings):
     """**A secret: configuration, never source control.** No default: startup refuses
     ADG_CLIENT_IP_TRUST without it. Provisioning one for a deployment is credential work."""
 
+    # --- Anonymous read-only demo access (D-ADG-10B) --------------------------------
+    #
+    # Off by default, and refused unless this is an exported demo release (see
+    # _require_a_demo_release_for_anonymous_access). Even then it is active only after the
+    # lifespan has verified the demo database; see app/auth/anonymous.py.
+    anonymous_demo_access: bool = False
+    anonymous_demo_max_page_limit: int = Field(default=50, ge=1, le=100)
+    anonymous_demo_global_rate_per_minute: int = Field(default=600, ge=1, le=6000)
+    # The signed-out /auth/me probe has its own budget, apart from the data reads.
+    anonymous_demo_probe_rate_per_minute: int = Field(default=120, ge=1, le=6000)
+    anonymous_demo_client_rate_per_minute: int = Field(default=60, ge=1, le=600)
+    anonymous_demo_max_concurrency: int = Field(default=8, ge=1, le=64)
+
     # --- History retention ----------------------------------------------------------
     #
     # Two switches rather than one, and the destructive one defaults to off. A deployment
@@ -659,6 +672,23 @@ class Settings(BaseSettings):
                 "only be a production credential in the wrong place."
             )
         _refuse_outbound_alert_sinks(self.alert_policy)
+        return self
+
+    @model_validator(mode="after")
+    def _require_a_demo_release_for_anonymous_access(self) -> Settings:
+        """Anonymous access is a property of the public synthetic demo release and nothing else.
+
+        A contradiction is a startup error, never a silent "off": an operator who asked for
+        anonymous access on a production or checkout deployment has misread what it is.
+        """
+        if self.anonymous_demo_access and not self.is_demo_release:
+            raise ValueError(
+                "ADG_ANONYMOUS_DEMO_ACCESS is on, but this is not a deployment of an exported "
+                "demo release. It needs ADG_RUNTIME_MODE=demo and ADG_DEMO_RELEASE_RECORD; "
+                f"runtime mode is {self.runtime_mode.value!r} and the release record is "
+                f"{'set' if self.demo_release_record.strip() else 'empty'}. Anonymous access is "
+                "never offered on a production or checkout deployment: unset it."
+            )
         return self
 
     @model_validator(mode="after")

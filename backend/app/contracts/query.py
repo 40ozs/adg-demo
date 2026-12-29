@@ -31,7 +31,10 @@ from app.api.errors import MESSAGES, REQUEST_ID_PATTERN
 from app.api.pagination import DEFAULT_LIMIT
 from app.domain.search import MAX_SEARCH_TERM, MIN_SEARCH_TERM
 from app.history.repository import MAX_TIMELINE_VERSIONS
+from app.listing import CURSOR_BINDING, LISTINGS, SEARCH_MAX, SEARCH_MIN, Declared
 from app.models.schema import RiskFindingStatus
+from app.repositories.operations import MAX_ERROR_CODES
+from app.repositories.resources import SHARE_ACL
 from app.repositories.search import MAX_HITS_PER_CATEGORY
 from app.risk_engine import Confidence, RuleId, Severity
 
@@ -86,6 +89,23 @@ class Query:
     limit_default: int = DEFAULT_LIMIT
 
 
+def _substring(*fields: str) -> dict[str, Any]:
+    """The per-list ``q`` of D-ADG-9: a case-insensitive substring of the listed fields."""
+    return {
+        "param": "q",
+        "fields": list(fields),
+        "match": "substring",
+        "normalization": (
+            "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed."
+        ),
+        "min_length": SEARCH_MIN,
+        "max_length": SEARCH_MAX,
+        "visible_fields_only": True,
+        "screening": None,
+        "cap": None,
+    }
+
+
 _HOST: Final[Kind] = "selector"
 _HOST_NOTE = "It qualifies the path's identifier; a pair that names no principal answers 404."
 _FORMAT: Final[Kind] = "pattern"
@@ -98,6 +118,20 @@ _SCOPE_NOTES: Final = {
     "principal": _SID_NOTE,
     "group": _SID_NOTE,
 }
+_NARROWING_NOTES: Final = {
+    "server": (
+        "One file server, case-insensitive. Applied to the candidates before they are counted "
+        "or evaluated, so it lowers the count the evaluate-all limit sees; part of the cursor."
+    ),
+}
+_PATH_PREFIX_NOTE = (
+    "A UNC path (at least \\\\server\\share): the directory and everything beneath it. "
+    "Applied before counting and evaluating; part of the cursor."
+)
+_SHARE_PREFIX_NOTE = (
+    "The start of a share name, case-insensitive. Applied before counting and evaluating; "
+    "part of the cursor."
+)
 _ACCESS_SIGNALS = ({"pointer": "/complete"}, {"pointer": "/truncation"}, COLLECTION_STATUS)
 #: B16 (design §9.1): each of these lists carries its own coverage marker.
 _COLLECTED = ({"pointer": "/coverage"}, COLLECTION_STATUS)
@@ -121,49 +155,68 @@ QUERIES: Final[dict[str, Query]] = {
         },
     ),
     "/api/v1/access/principals/{identifier}/resources": Query(
-        "keyset",
-        "absent",
-        "By resource key.",
+        # a name key pages by keyset in SQL, an engine key (access, rights, layer, certainty)
+        # by offset over a complete evaluation; the weaker guarantee is declared.
+        "offset",
+        "exact_visible",
+        "By directory (its comparison key). The total counts candidates (names on an ACL, "
+        "plus NULL DACLs), not grants.",
         _COLLECTED,
-        kinds={"host": _HOST},
-        notes={"host": _HOST_NOTE},
+        kinds={"host": _HOST, "path_prefix": _FORMAT},
+        notes={"host": _HOST_NOTE, **_NARROWING_NOTES, "path_prefix": _PATH_PREFIX_NOTE},
     ),
     "/api/v1/access/principals/{identifier}/shares": Query(
-        "keyset",
-        "absent",
-        "By share key.",
+        "offset",
+        "exact_visible",
+        "By share (server, then name). The total counts candidates, not grants.",
         _COLLECTED,
         kinds={"host": _HOST},
         # The schema's enum offers local too, and the route refuses it: a share is remote.
         closed={"access_path": ("remote_smb",)},
         notes={
             "host": _HOST_NOTE,
+            **_NARROWING_NOTES,
+            "share": _SHARE_PREFIX_NOTE,
             "access_path": "Here 'local' is refused: a share is reached remotely.",
         },
     ),
     "/api/v1/access/resources/{resource}/principals": Query(
         "offset",
         "lower_bound",
-        "The enumeration's own order (principals reached through the ACL, then nesting).",
+        "By principal key. An engine key (access, rights, layer, certainty) is the unchanged "
+        "engine run over every candidate, refused past a cap.",
         ({"pointer": "/enumeration"}, {"pointer": "/findings"}, COLLECTION_STATUS),
     ),
     "/api/v1/alerts": Query(
-        "offset",
+        "keyset",
         "exact_visible",
-        "Most recently raised first, then by alert key.",
+        "Most recently raised first, then by alert key (descending).",
         closed={"status": AlertStatus, "trigger": AlertTrigger},
+        search=_substring(
+            "summary", "watch_label", "trigger", "resource_key", "share_key", "principal_key"
+        ),
+    ),
+    "/api/v1/alerts/{key}": Query(
+        "keyset",
+        "exact_visible",
+        "The `events` list: newest occurrence first, then by event id (descending). "
+        "`deliveries` is not paged.",
     ),
     "/api/v1/alerts/watches": Query(
         "none", "absent", "By watch kind, then by watch key.", closed={"kind": WatchKind}
     ),
     "/api/v1/changes": Query(
-        "keyset",
-        "absent",
-        "Newest version first, then by version id.",
+        # time pages by position in the stream; every other key by offset over the classified
+        # window; the weaker guarantee is declared.
+        "offset",
+        "lower_bound",
+        "Newest version first, then by version id (-at). Any other key orders the whole "
+        "window, then the object key.",
         ({"pointer": "/scan_exhausted"}, COLLECTION_STATUS),
         # Format-checked by app.changes.scope before any read; server is only case-folded.
         kinds=dict.fromkeys(("share", "directory", "principal", "group"), _FORMAT),
         notes=_SCOPE_NOTES,
+        search=_substring("key", "container_key", "related_key", "rule_ids", "reasons"),
     ),
     "/api/v1/changes/timeline": Query(
         "bounded",
@@ -172,8 +225,36 @@ QUERIES: Final[dict[str, Query]] = {
         ({"pointer": "/truncated"}, COLLECTION_STATUS),
         limit_default=MAX_TIMELINE_VERSIONS,
     ),
+    "/api/v1/collection/operations": Query(
+        "keyset",
+        "exact_visible",
+        "The `errors` list: the most-reported code first, then by code (descending). `scopes` "
+        "and `counts` are not paged.",
+        limit_default=MAX_ERROR_CODES,
+    ),
+    "/api/v1/directories": Query(
+        "keyset",
+        "exact_visible",
+        "By path (case-insensitive), then by directory key.",
+        _COLLECTED,
+        kinds={"share": _FORMAT},
+        closed={"resource_kind": ("directory", "file")},
+        notes={
+            "server": "A host name, case-insensitive; one with no directories gives an empty list.",
+            "share": "A share key (fs01|finance) or a UNC path; part of the cursor.",
+        },
+        search={
+            **_substring("path"),
+            "normalization": (
+                "A UNC path or a server (\\\\fs01) is read as /search reads it: a prefix of the "
+                "case-folded canonical path, the same predicate as the directories category of "
+                "/search. Any other term (a name or a SID) is a case-insensitive substring of the "
+                "path, %, _ and \\ matching themselves, and is reported as interpreted_as name."
+            ),
+        },
+    ),
     "/api/v1/governance/campaigns": Query(
-        "offset", "absent", "Newest campaign first, then by campaign id."
+        "keyset", "exact_visible", "Newest campaign first, then by campaign id (descending)."
     ),
     "/api/v1/governance/campaigns/{campaign_id}/assignments": Query(
         "none", "absent", "By reviewer, then by assignment id."
@@ -189,7 +270,7 @@ QUERIES: Final[dict[str, Query]] = {
         ({"pointer": "/has_more"}, COLLECTION_STATUS),
     ),
     "/api/v1/governance/campaigns/{campaign_id}/items": Query(
-        "offset", "exact_visible", "By target key, then by item id."
+        "keyset", "exact_visible", "By target key, then by item id."
     ),
     "/api/v1/governance/owners": Query(
         "offset", "absent", "By target key, then by ownership role."
@@ -200,7 +281,7 @@ QUERIES: Final[dict[str, Query]] = {
     "/api/v1/groups/{identifier}/effective-members": Query(
         "offset",
         "lower_bound",
-        "The traversal's own order, stable while the estate is.",
+        "By hops from the group, then by principal key.",
         ({"pointer": "/traversal"}, COLLECTION_STATUS),
         kinds={"host": _HOST},
         notes={"host": _HOST_NOTE},
@@ -226,41 +307,29 @@ QUERIES: Final[dict[str, Query]] = {
         "exact_visible",
         "By principal key.",
         _COLLECTED,
-        search={
-            "param": "q",
-            "fields": [
-                "sid",
-                "display_name",
-                "sam_account_name",
-                "user_principal_name",
-                "last_known_name",
-            ],
-            "match": "prefix",
-            "normalization": (
-                "Names case-insensitive; a DOMAIN\\name term is matched on the name after the "
-                "last backslash, and a term with nothing after its last backslash (a bare "
-                "DOMAIN\\) is matched whole as a literal prefix, as /api/v1/search matches it; "
-                "a term starting S-1- is upper-cased and matched against the SID."
-            ),
-            "min_length": 1,
-            "max_length": 256,
-            "visible_fields_only": True,
-            "screening": None,
-            "cap": None,
-        },
+        search=_substring(
+            "sid", "display_name", "sam_account_name", "user_principal_name", "last_known_name"
+        ),
     ),
     "/api/v1/principals/{identifier}/groups": Query(
         # direct pages by key and effective by offset; the weaker guarantee is declared.
         "offset",
         "lower_bound",
-        "direct: by group key, then by edge key. effective: the traversal's own order.",
+        "direct: by group key, then by edge key. effective: by hops, then by principal key.",
         ({"pointer": "/traversal"}, COLLECTION_STATUS),
         kinds={"host": _HOST},
         closed={"scope": ("direct", "effective")},
         notes={"host": _HOST_NOTE},
     ),
     "/api/v1/principals/{trustee}/shares": Query(
-        "keyset", "exact_visible", "By share key.", _COLLECTED
+        "keyset",
+        "exact_visible",
+        "By share (server, then name); the entries inside each share keep the ACL's own order "
+        "unless ace_sort says otherwise.",
+        _COLLECTED,
+        # ace_sort orders the entries inside each share; it is not a filter, but ebm.query/1
+        # has no other place for a second order, so it is declared as a closed value set.
+        closed={"ace_sort": (*SHARE_ACL.sort_names, *(f"-{n}" for n in SHARE_ACL.sort_names))},
     ),
     "/api/v1/remediation": Query(
         "offset", "absent", "Most recently requested first, then by plan id."
@@ -279,16 +348,16 @@ QUERIES: Final[dict[str, Query]] = {
         "none", "absent", "Oldest export first, then by export id."
     ),
     "/api/v1/resources/{resource}/acl": Query(
-        "offset",
+        "keyset",
         "exact_visible",
         "ACL order (unordered entries last), then by entry key.",
         _COLLECTED,
     ),
     "/api/v1/risks/evaluations": Query("bounded", "absent", "Most recent evaluation first."),
     "/api/v1/risks/findings": Query(
-        "offset",
+        "keyset",
         "exact_visible",
-        "Most severe first, then most confident, then first detected.",
+        "Most severe first, then most confident, then first detected, then by finding key.",
         ({"pointer": "/coverage"}, COLLECTION_STATUS),
         closed={
             "status": RiskFindingStatus,
@@ -296,13 +365,17 @@ QUERIES: Final[dict[str, Query]] = {
             "confidence": Confidence,
             "rule": RuleId,
         },
+        search=_substring("rule title", "rule_id", "resource_key", "share_key", "principal_key"),
     ),
     "/api/v1/risks/rules": Query("none", "absent", "The rule catalogue's own order."),
-    "/api/v1/scan-runs": Query("offset", "exact_visible", "Newest run first, then by run id."),
+    "/api/v1/scan-runs": Query(
+        "keyset", "exact_visible", "Newest run first, then by run id (descending)."
+    ),
     "/api/v1/search": Query(
         "bounded",
         "absent",
-        "By category; inside one, identities by display name and the rest by key.",
+        "Each category sorted by the chosen key (default name), then cut to the cap; "
+        "match_counts states each searched category's total.",
         ({"pointer": "/truncated"}, {"pointer": "/not_searched"}, COLLECTION_STATUS),
         search={
             "param": "q",
@@ -317,13 +390,14 @@ QUERIES: Final[dict[str, Query]] = {
                 "share_name",
                 "path",
             ],
-            "match": "prefix",
+            "match": "substring",
             "normalization": (
                 "Case-insensitive. The term is first read by shape (a SID, a UNC path, a "
                 "server, or a name) and only the matching categories are searched; the "
                 "answer's interpretation says which. A SID-shaped term is matched exactly "
-                "against sid, not as a prefix (use /api/v1/principals?q= for a SID prefix); "
-                "path is matched on the case-folded path."
+                "against sid, not as part of one (use /api/v1/principals?q= for part of a SID); "
+                "a name is matched as a substring; a UNC path is matched from its start, on "
+                "the case-folded path."
             ),
             "min_length": MIN_SEARCH_TERM,
             "max_length": MAX_SEARCH_TERM,
@@ -333,24 +407,54 @@ QUERIES: Final[dict[str, Query]] = {
             "cap": {"per": "category", "limit": MAX_HITS_PER_CATEGORY, "signal": "/truncated"},
         },
     ),
-    "/api/v1/servers": Query("keyset", "exact_visible", "By server key.", _COLLECTED),
+    "/api/v1/servers": Query(
+        "keyset",
+        "exact_visible",
+        "By server key.",
+        _COLLECTED,
+        search=_substring(
+            "server_key", "name", "dns_host_name", "netbios_name", "operating_system"
+        ),
+    ),
     "/api/v1/servers/{server}/shares": Query(
-        "keyset", "exact_visible", "By share key.", _COLLECTED
+        "keyset",
+        "exact_visible",
+        "By share key.",
+        _COLLECTED,
+        search=_substring("name", "unc_path", "description", "local_path"),
+    ),
+    "/api/v1/shares": Query(
+        "keyset",
+        "exact_visible",
+        "By share key (server, then name).",
+        _COLLECTED,
+        notes={"server": "A host name, case-insensitive; one with no shares gives an empty list."},
+        search={
+            **_substring("name"),
+            "match": "substring",
+            "normalization": (
+                "The term is read as /search reads it (the answer's interpretation says how). A "
+                "plain name is a case-insensitive substring of the share name; a server "
+                "(\\\\fs01) matches every share on it; \\\\fs01\\fin matches that "
+                "server's shares whose name starts with fin; a SID names no share and matches "
+                "none (q_note says so). The same predicate as the shares category of /search."
+            ),
+        },
     ),
     "/api/v1/shares/{share}/acl": Query(
-        "offset",
+        "keyset",
         "exact_visible",
         "ACL order (unordered entries last), then by entry key.",
         _COLLECTED,
     ),
     "/api/v1/shares/{share}/root-acl": Query(
-        "offset",
+        "keyset",
         "exact_visible",
         "ACL order (unordered entries last), then by entry key.",
         _COLLECTED,
     ),
     "/api/v1/simulations": Query(
-        "keyset", "absent", "Newest simulation first, then by simulation id."
+        "keyset", "exact_visible", "Newest simulation first, then by simulation id (descending)."
     ),
     "/api/v1/simulations/{simulation_id}/evaluations": Query(
         "bounded", "absent", "Most recent evaluation first.", ({"pointer": "/*/complete"},)
@@ -426,6 +530,10 @@ def declare(document: dict[str, Any], routes: Iterable[Any]) -> None:
     """Attach ``x-ebm-query`` to every operation in :data:`QUERIES` the document has."""
     read = _query_names(routes)
     schemas = document.get("components", {}).get("schemas", {})
+    listings = _by_route(LISTINGS.values())
+    unknown = set(listings) - set(QUERIES)
+    if unknown:
+        raise QueryTableError(f"sortable routes with no table entry: {sorted(unknown)}")
     for path, spec in QUERIES.items():
         operation = document.get("paths", {}).get(path, {}).get("get")
         if operation is None:
@@ -437,6 +545,11 @@ def declare(document: dict[str, Any], routes: Iterable[Any]) -> None:
                 f"{path}: the route reads {sorted(read.get(path, ()))} and the document "
                 f"publishes {sorted(documented)}"
             )
+        listing = listings.get(path)
+        if (listing is not None) != ("sort" in documented):
+            raise QueryTableError(
+                f"{path}: `sort` is published if and only if a listing declares it"
+            )
         named = set(spec.kinds) | set(spec.closed) | set(spec.notes)
         named |= {spec.search["param"]} if spec.search else set()
         if not named <= documented - PAGING:
@@ -446,6 +559,9 @@ def declare(document: dict[str, Any], routes: Iterable[Any]) -> None:
             name = parameter["name"]
             if name in PAGING:
                 parameter.setdefault("description", _PAGING_TEXT[name])
+                continue
+            if listing is not None and name == "sort":
+                parameter["description"] = _join(parameter.get("description"), _sort_text(listing))
                 continue
             if spec.search and name == spec.search["param"]:
                 parameter["description"] = _join(
@@ -461,10 +577,10 @@ def declare(document: dict[str, Any], routes: Iterable[Any]) -> None:
             )
         operation["x-ebm-query"] = {
             "contract": "ebm.query/1",
-            "paging": _paging(spec, parameters),
+            "paging": _paging(spec, parameters, listing),
             "unknown_names": spec.unknown_names,
             "filters": filters,
-            "sort": None,
+            "sort": None if listing is None else _sort(listing),
             "default_order": spec.order,
             "search": dict(spec.search) if spec.search else None,
             "incomplete_signals": [dict(signal) for signal in spec.signals],
@@ -481,7 +597,8 @@ _UNKNOWN_TEXT: Final = {
 _PAGING_TEXT: Final = {
     "limit": "Items per page.",
     "cursor": "next_cursor from the previous page, unmodified. A malformed one is refused "
-    "with 422 invalid_cursor.",
+    "with 422 invalid_cursor; so is one issued for another list, filter, sort or caller, "
+    "and one whose position no longer exists (reason stale: start again at page 1).",
     "offset": "Items to skip. Give it or cursor, not both.",
 }
 
@@ -594,7 +711,65 @@ def _search_text(search: Mapping[str, Any]) -> str:
     )
 
 
-def _paging(spec: Query, parameters: list[dict[str, Any]]) -> dict[str, Any]:
+@dataclass(frozen=True)
+class _Sortable:
+    """What one route declares: the keys of every list the route can answer, in order.
+
+    A route that answers more than one list (``scope=direct`` or ``effective``; the four
+    categories of a search) publishes the union of their keys under the first one's default;
+    each list refuses, with its own allowed keys, a key it does not have (``invalid_sort``).
+    """
+
+    sort_names: tuple[str, ...]
+    default: str
+    sorts: Mapping[str, Any]
+
+
+def _by_route(declared: Iterable[Declared]) -> dict[str, _Sortable]:
+    groups: dict[str, list[Declared]] = {}
+    for item in declared:
+        groups.setdefault(item.route, []).append(item)
+    merged: dict[str, _Sortable] = {}
+    for route, items in groups.items():
+        sorts: dict[str, Any] = {}
+        for item in items:
+            for name, key in item.sorts.items():
+                sorts.setdefault(name, key)
+        merged[route] = _Sortable(tuple(sorts), items[0].default, sorts)
+    return merged
+
+
+def _sort(listing: _Sortable) -> dict[str, Any]:
+    """ebm.query/1 ``sort``: one key, ``-`` for descending, missing values last either way."""
+    return {
+        "param": "sort",
+        "direction": "minus_prefix",
+        "keys": list(listing.sort_names),
+        "default": listing.default,
+        "tiebreak": "the record key, in the sort's direction",
+        "nulls": "last",
+    }
+
+
+def _sort_text(listing: _Sortable) -> str:
+    orders = "; ".join(
+        f"{key.name}: {key.order}" for key in listing.sorts.values() if key.order != "typed"
+    )
+    return (
+        f"One of: {', '.join(listing.sort_names)}; a leading '-' reverses it. Default: "
+        f"{listing.default}. A missing value sorts last in both directions, and equal values "
+        "are ordered by the record key. Any other value is refused with 422 invalid_sort."
+        + (
+            f" Documented orders (presentation only, never a risk or privilege order) -- {orders}."
+            if orders
+            else ""
+        )
+    )
+
+
+def _paging(
+    spec: Query, parameters: list[dict[str, Any]], listing: _Sortable | None
+) -> dict[str, Any]:
     limit = next((p["schema"] for p in parameters if p["name"] == "limit"), None)
     if limit is not None:
         branch = next(b for b in limit.get("anyOf", [limit]) if b.get("type") == "integer")
@@ -605,7 +780,11 @@ def _paging(spec: Query, parameters: list[dict[str, Any]]) -> dict[str, Any]:
         "style": spec.style,
         "limit_default": default,
         "limit_max": maximum,
-        "cursor_binding": [],  # unbound position cursors (E9)
+        # A sortable list's cursor is bound to its route, filters, sort, caller and caller's
+        # capability set (app.listing); every other list's cursor is an unbound position (E9).
+        "cursor_binding": (
+            list(CURSOR_BINDING) if listing is not None and spec.style != "bounded" else []
+        ),
         "total": spec.total,
     }
 

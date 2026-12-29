@@ -1077,6 +1077,8 @@ class TestPagination:
             "has_more": True,
             "next_cursor": encode_offset_cursor(9),
             "total": None,
+            "total_kind": "none",
+            "truncation": None,
             "offset": 6,
         }
         assert both.status_code == 422
@@ -1134,6 +1136,8 @@ class TestPagination:
             "has_more": following is not None,
             "next_cursor": None if following is None else encode_offset_cursor(following),
             "total": 5,
+            "total_kind": "exact",
+            "truncation": None,
         }
         _assert_valid("pagination-meta", body["page"])
 
@@ -1179,6 +1183,38 @@ _TRAVERSAL = [
 ]
 _COLLECTION_STATUS = {"route": "/api/v1/collection/status"}
 
+#: The cursor binding of a sortable list (written out, not read from the application).
+_SORTED_BINDING = ["list", "query", "caller", "role_set", "sort"]
+
+
+def _sort(keys: list[str], default: str) -> dict[str, Any]:
+    return {
+        "param": "sort",
+        "direction": "minus_prefix",
+        "keys": keys,
+        "default": default,
+        "tiebreak": "the record key, in the sort's direction",
+        "nulls": "last",
+    }
+
+
+def _substring(*fields: str) -> dict[str, Any]:
+    """The per-list ``q`` of D-ADG-9, written out (not read from the application)."""
+    return {
+        "param": "q",
+        "fields": list(fields),
+        "match": "substring",
+        "normalization": (
+            "Case-insensitive; %, _ and \\ in the term match themselves; the term is trimmed."
+        ),
+        "min_length": 2,
+        "max_length": 256,
+        "visible_fields_only": True,
+        "screening": None,
+        "cap": None,
+    }
+
+
 #: Whole declarations, every field pinned (CSW F3): a constant in the generator that drifts
 #: (restricted, cursor_binding, sort, unknown_names, a search field) fails here.
 PINNED: dict[str, dict[str, Any]] = {
@@ -1193,8 +1229,18 @@ PINNED: dict[str, dict[str, Any]] = {
         },
         "unknown_names": "ignored",
         "filters": [],
-        "sort": None,
-        "default_order": "By category; inside one, identities by display name and the rest by key.",
+        "sort": {
+            "param": "sort",
+            "direction": "minus_prefix",
+            "keys": ["name", "identifier", "detail"],
+            "default": "name",
+            "tiebreak": "the record key, in the sort's direction",
+            "nulls": "last",
+        },
+        "default_order": (
+            "Each category sorted by the chosen key (default name), then cut to the cap; "
+            "match_counts states each searched category's total."
+        ),
         "search": {
             "param": "q",
             "fields": [
@@ -1208,13 +1254,14 @@ PINNED: dict[str, dict[str, Any]] = {
                 "share_name",
                 "path",
             ],
-            "match": "prefix",
+            "match": "substring",
             "normalization": (
                 "Case-insensitive. The term is first read by shape (a SID, a UNC path, a "
                 "server, or a name) and only the matching categories are searched; the "
                 "answer's interpretation says which. A SID-shaped term is matched exactly "
-                "against sid, not as a prefix (use /api/v1/principals?q= for a SID prefix); "
-                "path is matched on the case-folded path."
+                "against sid, not as part of one (use /api/v1/principals?q= for part of a SID); "
+                "a name is matched as a substring; a UNC path is matched from its start, on "
+                "the case-folded path."
             ),
             "min_length": 2,
             "max_length": 512,
@@ -1234,7 +1281,7 @@ PINNED: dict[str, dict[str, Any]] = {
             "style": "keyset",
             "limit_default": 100,
             "limit_max": 500,
-            "cursor_binding": [],
+            "cursor_binding": _SORTED_BINDING,
             "total": "exact_visible",
         },
         "unknown_names": "ignored",
@@ -1247,39 +1294,38 @@ PINNED: dict[str, dict[str, Any]] = {
                 "restricted": False,
             },
         ],
-        "sort": None,
-        "default_order": "By principal key.",
-        "search": {
-            "param": "q",
-            "fields": [
-                "sid",
-                "display_name",
+        "sort": _sort(
+            [
+                "principal_key",
+                "name",
                 "sam_account_name",
                 "user_principal_name",
-                "last_known_name",
+                "sid",
+                "enabled",
+                "direct_group_count",
+                "direct_member_count",
+                "kind",
+                "group_scope",
             ],
-            "match": "prefix",
-            "normalization": (
-                "Names case-insensitive; a DOMAIN\\name term is matched on the name after the "
-                "last backslash, and a term with nothing after its last backslash (a bare "
-                "DOMAIN\\) is matched whole as a literal prefix, as /api/v1/search matches it; "
-                "a term starting S-1- is upper-cased and matched against the SID."
-            ),
-            "min_length": 1,
-            "max_length": 256,
-            "visible_fields_only": True,
-            "screening": None,
-            "cap": None,
-        },
+            "principal_key",
+        ),
+        "default_order": "By principal key.",
+        "search": _substring(
+            "sid",
+            "display_name",
+            "sam_account_name",
+            "user_principal_name",
+            "last_known_name",
+        ),
         "incomplete_signals": [{"pointer": "/coverage"}, _COLLECTION_STATUS],
     },
     "/api/v1/alerts": {
         "contract": "ebm.query/1",
         "paging": {
-            "style": "offset",
+            "style": "keyset",
             "limit_default": 100,
             "limit_max": 500,
-            "cursor_binding": [],
+            "cursor_binding": _SORTED_BINDING,
             "total": "exact_visible",
         },
         "unknown_names": "ignored",
@@ -1295,9 +1341,24 @@ PINNED: dict[str, dict[str, Any]] = {
             },
             {"name": "since", "values": "range", "repeatable": False, "restricted": False},
         ],
-        "sort": None,
-        "default_order": "Most recently raised first, then by alert key.",
-        "search": None,
+        "sort": _sort(
+            [
+                "state",
+                "summary",
+                "watch_label",
+                "last_raised_at",
+                "first_raised_at",
+                "last_notified_at",
+                "occurrence_count",
+                "suppressed_total",
+                "trigger",
+            ],
+            "-last_raised_at",
+        ),
+        "default_order": "Most recently raised first, then by alert key (descending).",
+        "search": _substring(
+            "summary", "watch_label", "trigger", "resource_key", "share_key", "principal_key"
+        ),
         "incomplete_signals": [],
     },
     "/api/v1/access/paths": {
@@ -1410,7 +1471,10 @@ SIGNALS: dict[str, tuple[str, ...]] = {
     ),
     "/api/v1/alerts": (),
     "/api/v1/alerts/watches": (),
+    "/api/v1/alerts/{key}": (),
     "/api/v1/changes": ("/scan_exhausted", "route:/api/v1/collection/status"),
+    "/api/v1/collection/operations": (),
+    "/api/v1/directories": ("/coverage", "route:/api/v1/collection/status"),
     "/api/v1/changes/timeline": ("/truncated", "route:/api/v1/collection/status"),
     "/api/v1/governance/campaigns": (),
     "/api/v1/governance/campaigns/{campaign_id}/assignments": (),
@@ -1446,6 +1510,7 @@ SIGNALS: dict[str, tuple[str, ...]] = {
     "/api/v1/search": ("/truncated", "/not_searched", "route:/api/v1/collection/status"),
     "/api/v1/servers": ("/coverage", "route:/api/v1/collection/status"),
     "/api/v1/servers/{server}/shares": ("/coverage", "route:/api/v1/collection/status"),
+    "/api/v1/shares": ("/coverage", "route:/api/v1/collection/status"),
     "/api/v1/shares/{share}/acl": ("/coverage", "route:/api/v1/collection/status"),
     "/api/v1/shares/{share}/root-acl": ("/coverage", "route:/api/v1/collection/status"),
     "/api/v1/simulations": (),
@@ -1639,9 +1704,9 @@ class TestQueryDeclaration:
         self, production: Settings, hosted_demo: Settings
     ) -> None:
         """Review m4: style and total are read off the route, so a lie in either survives no
-        regenerated document. ``offset`` iff the route decodes an offset cursor (keyset routes
-        decode their own positions); a total other than ``absent`` iff it sends a non-null
-        ``total``. Read from the endpoint and the module helpers it calls."""
+        regenerated document. ``offset`` iff the route decodes an offset cursor (or builds an
+        in-memory one); keyset routes decode their own positions; a total other than ``absent``
+        iff it sends a non-null ``total``. Read from the endpoint and the helpers it calls."""
         for settings in (production, hosted_demo):
             routes = {
                 context.path_format: context.original_route
@@ -1652,7 +1717,11 @@ class TestQueryDeclaration:
             for path, (_, declaration) in _declared(settings).items():
                 source = _route_source(routes[path].endpoint)
                 paging = declaration["paging"]
-                offset = bool(re.search(r"\b(decode_offset_cursor|offset_start)\(", source))
+                offset = bool(
+                    re.search(
+                        r"\b(decode_offset_cursor|offset_start|MemoryRequest\.build)\(", source
+                    )
+                )
                 assert offset == (paging["style"] == "offset"), path
                 totals = re.findall(r"(?:\btotal=|\"total\":\s*)([^,\n)}]+)", source)
                 counted = any(found.strip() != "None" for found in totals)
@@ -1699,8 +1768,15 @@ class TestQueryDeclaration:
 
 #: A valid value for each declared search's other required parameters.
 _SEARCH_REQUIRED: dict[str, dict[str, str]] = {
+    "/api/v1/alerts": {},
+    "/api/v1/changes": {"from": "2026-01-01T00:00:00Z", "to": "2026-01-02T00:00:00Z"},
+    "/api/v1/directories": {},
+    "/api/v1/shares": {},
     "/api/v1/principals": {"kind": "users"},
+    "/api/v1/risks/findings": {},
     "/api/v1/search": {},
+    "/api/v1/servers": {},
+    "/api/v1/servers/{server}/shares": {},
 }
 
 
@@ -1762,7 +1838,7 @@ class TestADeclaredSearchRefusesATermShorterThanItsMinimum:
             short = ["", " " * max(shortest, 1), "x" * (shortest - 1)]
             for term in dict.fromkeys(short):
                 params = {**_SEARCH_REQUIRED[path], search["param"]: term}
-                response = await client.get(path, params=params)
+                response = await client.get(path.replace("{server}", "fs01"), params=params)
                 body = response.json()
                 if (
                     response.status_code != 422

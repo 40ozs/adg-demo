@@ -8,13 +8,21 @@
 
 import { describe, expect, it } from "vitest";
 
-import { NAV_GROUPS, NAV_ITEMS, activeNavItem, groupNavItems, visibleNavItems } from "@/lib/nav";
+import {
+  NAV_GROUPS,
+  NAV_ITEMS,
+  activeNavItem,
+  groupNavItems,
+  ungroupedNavItems,
+  visibleNavItems,
+} from "@/lib/nav";
 
 const VIEWER = [
   "resources:read",
   "identities:read",
   "access:read",
   "risks:read",
+  "alerts:read",
   "changes:read",
   "collectors:read",
   "search",
@@ -26,10 +34,15 @@ describe("the navigation", () => {
     expect(NAV_ITEMS.map((item) => item.label)).toEqual([
       "Overview",
       "Findings",
+      "Alerts",
       "Access",
       "Changes",
       "Identities",
+      "Users",
+      "Groups",
       "Resources",
+      "Directories",
+      "Shares",
       "Reviews",
       "What-if",
       "Collectors",
@@ -37,12 +50,13 @@ describe("the navigation", () => {
     ]);
   });
 
-  it("arranges the sections under Investigate, Directory, Act and System (ADG-UX-01)", () => {
+  it("puts Overview above the groups, then Investigate, Directory, Act and System (ADG-UX-01)", () => {
+    expect(ungroupedNavItems(NAV_ITEMS).map((item) => item.label)).toEqual(["Overview"]);
     expect(
       groupNavItems(NAV_ITEMS).map((group) => [group.label, group.items.map((item) => item.label)]),
     ).toEqual([
-      ["Investigate", ["Overview", "Findings", "Access", "Changes"]],
-      ["Directory", ["Identities", "Resources"]],
+      ["Investigate", ["Findings", "Alerts", "Access", "Changes"]],
+      ["Directory", ["Identities", "Users", "Groups", "Resources", "Directories", "Shares"]],
       ["Act", ["Reviews", "What-if"]],
       ["System", ["Collectors", "Settings"]],
     ]);
@@ -50,7 +64,9 @@ describe("the navigation", () => {
 
   it("puts every section in a declared group", () => {
     const groups = new Set<string>(NAV_GROUPS.map((group) => group.id));
-    expect(NAV_ITEMS.filter((item) => !groups.has(item.group))).toEqual([]);
+    // Overview is the one item above the groups.
+    expect(NAV_ITEMS.filter((item) => item.group !== null && !groups.has(item.group)).map((item) => item.id)).toEqual([]);
+    expect(NAV_ITEMS.filter((item) => item.group === null).map((item) => item.id)).toEqual(["overview"]);
   });
 
   it("drops a group the account can see nothing in", () => {
@@ -61,7 +77,8 @@ describe("the navigation", () => {
       "directory",
       "system",
     ]);
-    expect(groupNavItems(visibleNavItems([])).map((group) => group.id)).toEqual(["investigate"]);
+    expect(groupNavItems(visibleNavItems([])).map((group) => group.id)).toEqual([]);
+    expect(ungroupedNavItems(visibleNavItems([])).map((item) => item.label)).toEqual(["Overview"]);
   });
 
   it("calls rule matches Findings, but keeps the /risks route and capability", () => {
@@ -117,10 +134,15 @@ describe("the navigation", () => {
     expect(visibleNavItems(VIEWER).map((item) => item.id)).toEqual([
       "overview",
       "risks",
+      "alerts",
       "access",
       "changes",
       "identities",
+      "users",
+      "groups",
       "resources",
+      "directories",
+      "shares",
       "collectors",
     ]);
   });
@@ -161,5 +183,19 @@ describe("the current section", () => {
 
   it("returns nothing for a path outside the navigation", () => {
     expect(activeNavItem("/search")).toBeNull();
+  });
+});
+
+describe("the Alerts item", () => {
+  it("is its own nav item under Investigate, for alerts:read, and wins over Findings on its route", () => {
+    expect(NAV_ITEMS.find((item) => item.id === "alerts")).toMatchObject({
+      label: "Alerts",
+      href: "/risks/alerts",
+      group: "investigate",
+      requires: "alerts:read",
+    });
+    expect(activeNavItem("/risks/alerts")?.label).toBe("Alerts");
+    expect(activeNavItem("/risks")?.label).toBe("Findings");
+    expect(visibleNavItems(["risks:read"]).some((item) => item.id === "alerts")).toBe(false);
   });
 });

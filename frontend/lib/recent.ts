@@ -60,6 +60,8 @@ const OWNER = /^[0-9a-f]{64}$/;
 /** This tab's session storage, or null when the browser blocks it (or there is no window). */
 export function sessionStore(): Storage | null {
   try {
+    // The documented personal way back (this file's header): ids and labels, never data, per tab.
+    // eslint-disable-next-line no-restricted-properties
     return typeof window === "undefined" ? null : window.sessionStorage;
   } catch {
     return null;
