@@ -20,7 +20,7 @@
  * ADG's original fixed-dark look until the pre-hydration no-flash script runs.
  */
 /*
- * COLOURS. One token set for CSW, ADG and OGWA: tests/fixtures/ebm-design-tokens.json (amendment-03, the owner-supplied
+ * COLOURS. One token set for CSW, ADG and OGWA: tests/fixtures/ebm-design-tokens.json (the owner-supplied
  * brand identity guidebook p.10 plus the owner role table). These are the ONLY literal colours in this app's CSS;
  * tests/colours-static.test.ts fails on any other, and tests/browser/colours-rendered.mjs reads the rendered values.
  * enterprise-ui's own palette (--eui-color-*) is replaced here; its styles.css loads after this file, so each block

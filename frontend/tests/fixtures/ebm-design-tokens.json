@@ -1,7 +1,7 @@
 {
   "name": "ebm-suite-tokens",
   "version": "1.0.0-proposed.4",
-  "status": "PROPOSED (amendment-03) for the shell/sign-in/colour slice; not approved. Colour values from the the owner-supplied brand guidebook (sha256 ebeda69e6fdb791b5f04839982a2e8c80fbefecd4ac80872eb93ac7a35d73395, p.10) and the owner role table of 2026-12-26; layout from measured CSW 0663c96.",
+  "status": "PROPOSED for the shell/sign-in/colour slice; not approved. Colour values from the the owner-supplied brand guidebook (sha256 ebeda69e6fdb791b5f04839982a2e8c80fbefecd4ac80872eb93ac7a35d73395, p.10) and the owner role table of 2026-12-26; layout from measured CSW 0663c96.",
   "basis": "Owner decisions OWNER-COLOR-DECISION-B-VERBATIM.md (option B) and OWNER-SHELL-SIGNIN-COLORS-VERBATIM.md. One token set for CSW, ADG and OGWA; enterprise-ui 0.2.2 --eui-color-* redefined from this file in CSW and ADG; OGWA custom properties mapped from it.",
   "adapters": {
     "csw": "frontend/src/app/globals.css: redefine the --eui-color-* / font / space custom properties from this file under :root[data-eui-theme=light|dark]; components keep using --eui-*",
@@ -282,7 +282,7 @@
   "changes": [
     "1.0.0-proposed.2: semantic roles (critical/blocking/high/warning/info/success/neutral/unavailable), controls, table, dialog, notification, icon, focus, z-index, date/time and preference tokens; OGWA adapter gains Light/Dark/System (subject to S-07). Colour values unchanged from proposed.1.",
     "proposed.3: semanticRoles.warningUncertainty gains the non-colour cue 'dashed edge' for not-known states (tag.uncertain); preferences.storage clarified per app per origin; table state in URL fragment; prose max 72ch enforced (G-07)",
-    "proposed.4 (amendment-03): owner-supplied brand colours (guidebook p.10 + owner role table), header #00426B in both themes, selected/hover/primary/header/marker/accent/unknown tokens added, status fg per owner table; layout set to measured CSW 0663c96 (header 56, sidebar 240). Supersedes the proposed.3 palette. rowHover added (Light #F4F2F4 derived; Dark #263038) after the status-on-background check (i-ogwa/SLICE/STATUS-CONTRAST-CHECK.txt)."
+    "Owner-supplied brand colours (guidebook p.10 + owner role table), header #00426B in both themes, selected/hover/primary/header/marker/accent/unknown tokens added, status fg per owner table; layout set to measured CSW 0663c96 (header 56, sidebar 240). Supersedes the proposed.3 palette. rowHover added (Light #F4F2F4 derived; Dark #263038) after the status-on-background check (i-ogwa/SLICE/STATUS-CONTRAST-CHECK.txt)."
   ],
   "semanticRoles": {
     "rule": "Text first; colour is redundant; a shape mark distinguishes roles that share a colour. App status dictionaries map their own states onto these roles; they never merge meanings across apps.",

@@ -13,8 +13,24 @@ const Context = createContext<SignInModeName>("development");
 /** "unavailable": the sign-in options could not be read, so nobody can sign in (the header says so). */
 type SignInModeName = "development" | "enterprise" | "unavailable";
 
-export function SignInModeProvider({ mode, children }: { mode: SignInModeName; children: ReactNode }): JSX.Element {
-  return <Context.Provider value={mode}>{children}</Context.Provider>;
+/** The public demo's visitor account ("Explore the demo"), or null: always null outside development mode. */
+const VisitorContext = createContext<string | null>(null);
+
+export function SignInModeProvider({
+  mode,
+  visitor = null,
+  children,
+}: {
+  mode: SignInModeName;
+  visitor?: string | null;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <Context.Provider value={mode}>
+      <VisitorContext.Provider value={mode === "development" ? visitor : null}>{children}</VisitorContext.Provider>
+    </Context.Provider>
+  );
 }
 
 export const useSignInMode = (): SignInModeName => useContext(Context);
+export const useVisitorAccount = (): string | null => useContext(VisitorContext);

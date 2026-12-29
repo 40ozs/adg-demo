@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppShell } from "@/components/AppShell";
 import { DemoLanding } from "@/components/DemoLanding";
+import { SignedOutNoticeView } from "@/components/SignedOutNoticeView";
+import { VisitorEntry } from "@/app/login/LoginForm";
 import { SimulationEditor } from "@/components/SimulationEditor";
 import { SimulationRerun } from "@/components/SimulationDetail";
 import { StartOverButton } from "@/components/StartOverButton";
@@ -256,5 +258,87 @@ describe("the landing page of a public demo", () => {
 
     expect(screen.getByRole("heading", { name: "Sign in to view the overview" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Explore the demo" })).toBeNull();
+  });
+});
+
+describe("signed out on a deep link of a public demo", () => {
+  const notice = { kind: "signed-out", expired: false, detail: null } as const;
+
+  async function deepLink(path: string, config: AuthConfig): Promise<void> {
+    window.history.pushState({}, "", path);
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session" } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: config });
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: false, failure: { kind: "unavailable" } } as never);
+    render(await AppShell({ children: <SignedOutNoticeView facts={notice} noun="this page" /> }));
+  }
+
+  afterEach(() => window.history.pushState({}, "", "/"));
+
+  const viewerOnly = () => development({ visitor_account: "viewer", development_accounts: ["viewer"] });
+
+  it("the notice says what the demo is and offers Explore the demo, not a persona that is not there", async () => {
+    await deepLink("/risks/finding/abc", viewerOnly());
+
+    const card = document.querySelector(".card.signed-out") as HTMLElement;
+    expect(within(card).getByText("This is a read-only demo of synthetic data. Explore the demo signs you in as Demo Viewer.")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Explore the demo" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Choose a demo persona|Choose an account/);
+    expect(screen.getAllByRole("button", { name: "Explore the demo" })).toHaveLength(2);
+  });
+
+  it.each(["notice", "header"])("one click on the %s button signs in as the visitor and stays on the page, filters included", async (where) => {
+    await deepLink("/risks?severity=critical&sort=-severity#row-3", viewerOnly());
+    const inNotice = within(document.querySelector(".card.signed-out") as HTMLElement).getByRole("button", { name: "Explore the demo" });
+    const inHeader = within(document.querySelector(".shell-header") as HTMLElement).getByRole("button", { name: "Explore the demo" });
+
+    await act(async () => fireEvent.click(where === "notice" ? inNotice : inHeader));
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith("/api/auth/dev-login", expect.objectContaining({ body: JSON.stringify({ username: "viewer" }) }));
+    expect(push).toHaveBeenCalledWith("/risks?severity=critical&sort=-severity#row-3");
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it.each(["/login", "/api/adg/auth/me", "/health/ready", "/risks/%252e%252e/x", "/risks/%2f%2fevil.example"])(
+    "a page that is not a plain ADG page returns to the Overview: %s",
+    async (path) => {
+      window.history.pushState({}, "", path);
+      render(<VisitorEntry account="viewer" />);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Explore the demo" })));
+      expect(push).toHaveBeenCalledWith("/");
+    },
+  );
+
+  it("a refused sign-in stays on the page and says why", async () => {
+    fetchSpy.mockImplementation(() => Promise.resolve(Response.json({ detail: "Sign-in refused." }, { status: 403 })));
+    await deepLink("/risks", viewerOnly());
+    const card = document.querySelector(".card.signed-out") as HTMLElement;
+    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Explore the demo" })));
+    expect(within(card).getByRole("alert")).toHaveTextContent("Sign-in refused.");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("with no visitor account nothing changes: the persona wording, no demo button or demo text", async () => {
+    await deepLink("/risks", development({ visitor_account: null }));
+    expect(screen.getByText("Choose a demo persona in the header to sign in.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Explore the demo" })).toBeNull();
+    expect(document.body.textContent).not.toContain("read-only demo of synthetic data");
+  });
+
+  it("enterprise mode never shows the demo button or demo text, even if a visitor account were named", async () => {
+    await deepLink(
+      "/risks",
+      development({
+        mode: "oidc",
+        development: false,
+        development_accounts: [],
+        visitor_account: "viewer",
+        issuer: "https://idp.example",
+        client_id: "adg",
+      }),
+    );
+    expect(screen.getByText("Use Sign in in the header to continue with your organization account.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Explore the demo" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Explore the demo|read-only demo of synthetic data|Demo Viewer/);
   });
 });

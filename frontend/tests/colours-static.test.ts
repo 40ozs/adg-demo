@@ -1,6 +1,6 @@
 /**
  * Static colour test (owner decision B, item 5): every colour in this app's source is a value of the shared
- * token file (tests/fixtures/ebm-design-tokens.json, a byte copy of amendment-03's DESIGN-TOKENS.json), and the
+ * token file (tests/fixtures/ebm-design-tokens.json, a copy of the suite's DESIGN-TOKENS.json), and the
  * theme adapter in app/globals.css maps each role to exactly the token's value, in Light, Dark and System.
  * It fails on the sealed commit, which still carries enterprise-ui's old palette.
  */

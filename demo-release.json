@@ -1,10 +1,10 @@
 {
   "schema": "genesee-press-demo-release/1",
   "application": "adg",
-  "release_id": "genesee-press-2.2.0-e392fb889a27",
+  "release_id": "genesee-press-2.2.0-0974da83ef3a",
   "application_repository": "40ozs/adg",
   "source_branch": "ebm/integration",
-  "application_upstream_sha": "e392fb889a27d8f52b93d4b2b34924216f16b854",
+  "application_upstream_sha": "0974da83ef3a6c41214885656d3f07620d5e7c93",
   "synthetic_enterprise_repository": "40ozs/synthetic-enterprise",
   "synthetic_enterprise_sha": "f010f1a9863fa3e67b1b393f5020b609f85692aa",
   "synthetic_enterprise_branch": "ebm/integration",
@@ -28,7 +28,7 @@
   },
   "demo_repository": "40ozs/adg-demo",
   "demo_branch": "main",
-  "generated_at": "2026-12-28T00:00:00Z",
+  "generated_at": "2026-12-29T00:00:00Z",
   "generated_at_note": "Input of the export, recorded here; reproduction re-uses it, so the tree is byte-identical.",
   "exporter": {
     "repository": "40ozs/synthetic-enterprise",
@@ -37,7 +37,7 @@
     "tool_sha256": "16201fbb09241ade53e499a857ee4107e81b6e9df3604ed6427e3f7a4db257ca",
     "verifier_sha256": "f4545b68f3820e5abac44dfbd0d4e14097a0d9d9b99fdeb9c2f426e886ba41e6",
     "spec": "tools/cutover/specs/adg.json",
-    "spec_sha256": "1710e96adac12b2409a8d8e17492d0dccc0691dc2b999edc3cb8295cdf367caf",
+    "spec_sha256": "e168157f5521b21009b04b98c0f9f2b24546ab60552e3bb9b6b1f381aeb02363",
     "templates": {
       ".github/workflows/hosted-verify.yml": "b87be02fcf4da962f92bcdef562c17fc167e4296d89bab55e06b6bee37f0fbb6",
       "demo-release/dep-advisories.json": "9f94af385b85fb8d47e9d36239707223986566f331d0bb069d4e50cc7ae57623",
@@ -46,8 +46,8 @@
     }
   },
   "selection": {
-    "source_files": 1993,
-    "released_files": 1291,
+    "source_files": 1995,
+    "released_files": 1293,
     "excluded_files": 702,
     "excluded_sha256": "9268381ee5add9f16bea0bfdb2e4e46a900bed7c759bb2d91ed677b12f8b2990"
   },

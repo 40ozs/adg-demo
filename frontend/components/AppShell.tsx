@@ -6,6 +6,7 @@ import { SkipLink } from "enterprise-ui";
 import { fetchAuthConfig, fetchRuntime } from "@/lib/api/adg";
 import { dataClockText, fetchReportingClock } from "@/lib/reporting-clock";
 import { currentViewer } from "@/lib/auth/current";
+import { VisitorEntry } from "@/app/login/LoginForm";
 import { DemoEnvironmentIndicator, DemoEnvironmentWording, DevelopmentAuthBanner } from "@/components/Banners";
 import { ListStateMemory, RouteBreadcrumbs } from "@/components/Breadcrumbs";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -67,12 +68,14 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
   const visitor = config.ok ? (config.data.visitor_account ?? null) : null;
   const accounts = config.ok && config.data.development ? config.data.development_accounts.filter((account) => account !== visitor) : [];
   const enterprise = config.ok && !config.data.development;
+  // "Explore the demo" is offered only where the API names a visitor account in development mode, never in enterprise mode.
+  const demoVisitor = config.ok && config.data.development ? visitor : null;
   // Nobody can sign in: say so in the header and in the signed-out card, never "choose a persona".
   const authDown = viewer.status === "unavailable" || (viewer.status === "signed-out" && !config.ok);
 
   return (
     <ThemeProvider>
-      <SignInModeProvider mode={authDown ? "unavailable" : enterprise ? "enterprise" : "development"}>
+      <SignInModeProvider mode={authDown ? "unavailable" : enterprise ? "enterprise" : "development"} visitor={demoVisitor}>
         <NavMenuProvider>
           <PendingNavProvider>
           <div className="shell">
@@ -116,6 +119,9 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
                         : null
                     }
                   />
+                )}
+                {!authDown && viewer.status === "signed-out" && demoVisitor !== null && (
+                  <VisitorEntry account={demoVisitor} errorClassName="persona-error" />
                 )}
                 {viewer.status === "signed-in" && visitor !== null && <StartOverButton account={visitor} />}
                 <ThemeToggle />

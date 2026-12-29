@@ -229,7 +229,7 @@ class TestQueryDeclarations:
             if declaration["search"] is not None:
                 names.append(declaration["search"]["param"])
             sort = declaration["sort"]
-            if sort is not None:  # a sortable list names its one sort parameter (UIUXSEQ-01)
+            if sort is not None:  # a sortable list names its one sort parameter
                 names.append(sort["param"])
                 assert sort["direction"] == "minus_prefix", path
                 assert sort["default"].lstrip("-") in sort["keys"], path
