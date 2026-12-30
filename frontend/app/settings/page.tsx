@@ -1,5 +1,6 @@
 import { fetchAuthConfig } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
+import { resolveRequestScopes } from "@/lib/config";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { SortableTable } from "@/components/SortableTable";
 
@@ -75,7 +76,7 @@ export default async function SettingsPage() {
               <dt>Client id</dt>
               <dd>{config.data.client_id ?? "—"}</dd>
               <dt>Scopes</dt>
-              <dd>{config.data.scopes.join(" ") || "—"}</dd>
+              <dd>{resolveRequestScopes() ?? (config.data.scopes.join(" ") || "—")}</dd>
             </dl>
           </div>
 

@@ -24,6 +24,7 @@ import {
   headline,
   impactCaveat,
   impactWording,
+  kindWording,
   reconstructionCaveat,
   renderValue,
   severityRank,
@@ -274,5 +275,16 @@ describe("a reconstructed change says so", () => {
 
   it("stays quiet otherwise", () => {
     expect(reconstructionCaveat(change())).toBeNull();
+  });
+});
+
+describe("kindWording", () => {
+  it("names the seven kinds", () => {
+    expect(kindWording("smb_share")).toBe("Share");
+  });
+
+  // The impact page prints the kind from the address.
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])("returns %s as written", (kind) => {
+    expect(kindWording(kind)).toBe(kind);
   });
 });

@@ -77,7 +77,7 @@ def demo_settings() -> Settings:
 
 @pytest.fixture
 def production_settings() -> Settings:
-    return build_settings(environment="test", log_format="text")
+    return build_settings(environment="development", log_format="text")
 
 
 async def _client(settings: Settings, **headers: str) -> AsyncClient:
@@ -306,7 +306,7 @@ class TestTheRuntimeSurface:
     async def test_no_route_changes_the_mode(self, demo_settings: Settings) -> None:
         """There is no switch: the runtime surface is read-only and no path names a switch."""
         switch_words = {"mode", "runtime-mode", "switch", "production", "go-live", "live-data"}
-        for settings in (demo_settings, build_settings(environment="test")):
+        for settings in (demo_settings, build_settings(environment="development")):
             paths = create_app(settings).openapi()["paths"]
             assert set(paths["/runtime"]) == {"get"}
             for path in paths:

@@ -6,13 +6,14 @@ import { fetchRiskRules, fetchRiskSummary, fetchRuntime } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import type { RiskRuleView } from "@/lib/contracts";
 import { isExhaustive } from "@/lib/coverage";
+import { collectionStatusOutsideDemo } from "@/lib/collection-notice";
 import { fetchReportingClock } from "@/lib/reporting-clock";
-import { StateMessage } from "@/components/Banners";
+import { CoverageCaveat, StateMessage } from "@/components/Banners";
 import { RiskCoverageLine, RiskTotalsReading } from "@/components/Coverage";
 import { CoverageBanner, RiskSummaryStrip } from "@/components/Risks";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { FindingsList } from "@/components/lists/FindingsList";
-import { classify } from "@/lib/state";
+import { ageCaveat, classify, unreadCaveat } from "@/lib/state";
 import { findingHref } from "@/lib/table/legacy-links";
 
 /**
@@ -50,11 +51,12 @@ export default async function RisksPage({
   const place = single(params.place);
   const principal = single(params.principal);
 
-  const [summary, rules, clock] = await Promise.all([
+  const [summary, rules, clock, collection] = await Promise.all([
     fetchRiskSummary(token),
     fetchRiskRules(token),
     // The data clock for the ages in the table: never the browser's or this server's own time.
     fetchReportingClock(fetchRuntime(), new Date()),
+    collectionStatusOutsideDemo(token),
   ]);
   const state = classify(rules, { isEmpty: () => false, subject: "findings" });
   const catalog: RiskRuleView[] = rules.ok ? rules.data.rules : [];
@@ -76,6 +78,9 @@ export default async function RisksPage({
         ) : (
           <CoverageBanner coverage={summary.data.coverage} />
         ))}
+
+      {/* The API's verdict on collection is already in the reading above; only its age, or that it could not be read, is added. */}
+      <CoverageCaveat caveat={ageCaveat(collection?.ok ? collection.data : null) ?? unreadCaveat(collection)} />
 
       {summary.ok && (
         <RiskSummaryStrip

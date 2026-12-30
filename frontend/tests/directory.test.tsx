@@ -30,6 +30,8 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
+// The collection notice is covered in collection-notices.test.tsx.
+vi.mock("@/lib/collection-notice", () => ({ collectionStatusOutsideDemo: vi.fn(() => Promise.resolve(null)) }));
 
 import { currentViewer } from "@/lib/auth/current";
 import GroupsDirectoryPage from "@/app/identities/groups/page";

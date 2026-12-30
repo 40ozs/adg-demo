@@ -617,7 +617,7 @@ class TestThePostRunHook:
 
         monkeypatch.setattr(AlertService, "evaluate_window", past_the_ceiling)
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             database_url=migrated_database,
             alerts_on_run_completion=True,
@@ -662,7 +662,7 @@ class TestThePostRunHook:
         from tests.support.auth import auth_headers
 
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             database_url=migrated_database,
             alerts_on_run_completion=True,
@@ -713,7 +713,7 @@ class TestThePostRunHook:
         from tests.support.auth import auth_headers
 
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             database_url=migrated_database,
             alerts_on_run_completion=True,
@@ -1018,7 +1018,7 @@ class TestOneBadWatchCannotSilenceTheEstate:
         from tests.support.auth import auth_headers
 
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             database_url=migrated_database,
             alerts_on_run_completion=True,

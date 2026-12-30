@@ -140,7 +140,7 @@ if (RENDER_ORIGIN) {
     expect(webSignIn.status === 403, `web sign-in: HTTP ${webSignIn.status}`);
     const live = await fetch(`${RENDER_ORIGIN}/health/live`);
     const liveBody = await live.json();
-    expect(live.status === 200 && Object.keys(liveBody).sort().join() === "status,version", `/health/live: HTTP ${live.status}`);
+    expect(live.status === 200 && Object.keys(liveBody).sort().join() === "status", `/health/live: HTTP ${live.status}`);
     return `${direct.length + 4} requests → 403 without the origin key or with a guessed one; only /health/live open`;
   });
 }

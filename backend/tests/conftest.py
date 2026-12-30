@@ -94,7 +94,7 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 @pytest.fixture
 def settings() -> Settings:
     return build_settings(
-        environment="test",
+        environment="development",
         log_format="text",
         cors_allow_origins="http://localhost:3000",
     )

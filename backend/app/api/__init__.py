@@ -18,8 +18,8 @@ the OpenAPI document, so a new unprotected path fails the suite rather than ship
 Deliberately public:
 
 * ``/health/live`` and ``/health/ready`` — read by orchestrators that hold no token, and
-  they disclose only reachability and a version.
-* ``/version`` — the same.
+  they disclose only reachability: no version, address or error text (that is in the log).
+* ``/version`` — the application's name and version, and the runtime mode.
 * ``/auth/config`` — a client cannot authenticate before it knows how to.
 * ``/runtime`` — whether this deployment runs on real or synthetic data. The demo indicator
   must be visible before anyone signs in, and it discloses no infrastructure.

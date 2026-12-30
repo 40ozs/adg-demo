@@ -8,6 +8,7 @@ import { fetchAlertQueue, fetchRuntime, fetchWatches } from "@/lib/api/adg";
 import { fetchReportingClock } from "@/lib/reporting-clock";
 import { currentViewer } from "@/lib/auth/current";
 import { deliveryDestinationNotice, queueNotice } from "@/lib/alerts";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { AlertsList } from "@/components/lists/AlertsList";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { WatchManager } from "@/components/Watches";
@@ -53,13 +54,17 @@ export default async function AlertsPage({
     redirect(`/risks/alerts/${encodeURIComponent(legacyKey)}`);
   }
 
-  const [queue, watches, clock] = await Promise.all([
+  const runtime = fetchRuntime();
+  const [queue, watches, clock, mode] = await Promise.all([
     fetchAlertQueue(token),
     fetchWatches(token),
-    fetchReportingClock(fetchRuntime(), new Date()),
+    fetchReportingClock(runtime, new Date()),
+    runtime,
   ]);
+  // An unreadable mode is not a demo: the delivery-only wording is the safe one.
+  const demo = mode.ok && mode.data.runtime_mode === "demo";
 
-  const queueState = queue.ok ? queueNotice(queue.data) : null;
+  const queueState = queue.ok ? queueNotice(queue.data, !demo) : null;
   const nowhere = queue.ok ? deliveryDestinationNotice(queue.data) : null;
 
   return (
@@ -85,6 +90,8 @@ export default async function AlertsPage({
           {nowhere !== null && <p>{nowhere}</p>}
         </div>
       )}
+
+      {await CollectionNotice({ token })}
 
       {watches.ok && (
         <WatchManager

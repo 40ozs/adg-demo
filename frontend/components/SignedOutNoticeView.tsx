@@ -4,6 +4,7 @@ import type { JSX } from "react";
 import Link from "next/link";
 
 import { VisitorEntry } from "@/app/login/LoginForm";
+import { useDemoEntry } from "@/components/DemoEntry";
 import { useSignInMode, useVisitorAccount } from "@/components/SignInMode";
 import { API_DOWN_SENTENCE } from "@/lib/auth/accounts";
 
@@ -26,6 +27,7 @@ export type NoticeFacts =
 export function SignedOutNoticeView({ facts, noun = "this page" }: { facts: NoticeFacts; noun?: string }): JSX.Element {
   const mode = useSignInMode();
   const visitor = useVisitorAccount();
+  const opening = useDemoEntry()?.phase === "opening";
   if (facts.kind === "unavailable") {
     return (
       <div className="banner banner-error" role="alert">
@@ -53,22 +55,27 @@ export function SignedOutNoticeView({ facts, noun = "this page" }: { facts: Noti
     );
   }
 
-  const headline =
-    facts.expired ? "Your session has expired" : `Sign in to view ${noun}`;
+  // While the demo opens by itself the page says so, never "Sign in to view ...".
+  const headline = opening ? `Opening ${noun}…` : facts.expired ? "Your session has expired" : `Sign in to view ${noun}`;
 
   return (
     <div className="card signed-out" role="status">
       <h2>{headline}</h2>
       {visitor !== null ? (
         <>
-          <p>This is a read-only demo of synthetic data. Explore the demo signs you in as Demo Viewer.</p>
+          <p>
+            This is a read-only demo of synthetic data.{" "}
+            {opening ? "You are being signed in as Demo Viewer." : "Explore the demo signs you in as Demo Viewer."}
+          </p>
           <VisitorEntry account={visitor} />
         </>
       ) : (
         <p>
           {mode === "enterprise"
             ? "Use Sign in in the header to continue with your organization account."
-            : "Choose a demo persona in the header to sign in."}
+            : mode === "closed"
+              ? "Sign-in is not offered here: this deployment uses development sign-in without naming itself development. An administrator must fix its configuration."
+              : "Choose a demo persona in the header to sign in."}
         </p>
       )}
       {mode === "development" && visitor === null && (
@@ -78,10 +85,16 @@ export function SignedOutNoticeView({ facts, noun = "this page" }: { facts: Noti
         </p>
       )}
       {mode === "enterprise" && (
-        <p className="muted">
-          Enterprise users sign in only through the organization&apos;s identity provider. Access is granted by app role or
-          group assignment in the tenant. An account with no ADG role can sign in and will see nothing.
-        </p>
+        <>
+          <p className="muted">
+            Enterprise users sign in only through the organization&apos;s identity provider. An administrator grants access
+            by role or group assignment in that provider. An account with no ADG role can sign in and will see nothing.
+          </p>
+          <p className="muted">
+            Signing out of ADG does not sign you out of your organization&apos;s sign-in provider. On a shared computer,
+            sign out there too.
+          </p>
+        </>
       )}
       <p className="muted">
         ADG holds permission data for a whole Windows estate. Nothing is shown without an account.

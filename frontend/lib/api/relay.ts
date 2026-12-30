@@ -92,6 +92,15 @@ export function refusal(
 
 /** An upstream failure: its envelope as it came, or one built around what it said. */
 export function relayFailure(failure: ApiFailure, requestId: string): NextResponse {
+  const response = relayFailureBody(failure, requestId);
+  // The demo sign-in limit says when to try again; a relay keeps that, and nothing else, from the upstream headers.
+  if (failure.retryAfter !== undefined) {
+    response.headers.set("Retry-After", failure.retryAfter);
+  }
+  return response;
+}
+
+function relayFailureBody(failure: ApiFailure, requestId: string): NextResponse {
   if (failure.status === null) {
     return failure.kind === "timeout"
       ? refusal(504, "upstream_timeout", failure.message, requestId)

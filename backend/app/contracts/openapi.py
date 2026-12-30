@@ -46,8 +46,7 @@ DEMO_PATH_PREFIX = "/api/v1/demo"
 def generate() -> dict[str, Any]:
     """The OpenAPI document for a development-mode application.
 
-    Imported lazily so that this module can be imported without building an application —
-    ``app.main`` constructs one at import time.
+    Imported lazily, so that importing this module does not import the whole API.
     """
     from app.main import create_app
 

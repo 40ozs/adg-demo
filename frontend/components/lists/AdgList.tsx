@@ -217,10 +217,12 @@ export interface AdgListProps<T, R extends object> {
   readonly expansion?: { readonly label: (item: T) => string; readonly render: (item: T) => React.ReactNode };
 }
 
+// Stable defaults: a new array every render would change `fetchPage`, and the list would read again.
 const NO_NARROWING: readonly NarrowingSpec[] = [];
+const NO_MULTI: readonly string[] = [];
 
 export function AdgList<T, R extends object>(props: AdgListProps<T, R>) {
-  const { path, itemsOf, pageOf, multi = [], note, what, minSearch = MIN_SEARCH, searchHelp, narrowing = NO_NARROWING } = props;
+  const { path, itemsOf, pageOf, multi = NO_MULTI, note, what, minSearch = MIN_SEARCH, searchHelp, narrowing = NO_NARROWING } = props;
   const narrow = useNarrowing(narrowing);
   const narrowKey = JSON.stringify(narrow.values);
   // Narrowing is a filter: it joins the list's fixed parameters, so every request carries it (sorted and paged ones too).

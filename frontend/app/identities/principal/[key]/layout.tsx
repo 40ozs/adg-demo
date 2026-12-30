@@ -14,7 +14,7 @@ import {
   principalLabel,
   principalViews,
 } from "@/lib/identity";
-import { classify, coverageCaveat } from "@/lib/state";
+import { classify, collectionCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
 import { FactList, Maybe, NotReported, TriState } from "@/components/Facts";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -104,7 +104,7 @@ export default async function PrincipalLayout({
         <span className="title-kind">{principalKindLabel(principal)}</span>
       </h1>
 
-      <CoverageCaveat caveat={coverageCaveat(coverageData)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
       {principal.resolved && isUnresolved(principal) && (
         <div className="banner banner-warning" role="alert">
           <h2>A run saw this SID and could not resolve it</h2>

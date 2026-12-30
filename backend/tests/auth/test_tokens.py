@@ -762,3 +762,131 @@ class TestTheRevocationPartitions:
         assert revocations.records == 2  # e0 and C's mark
         assert revocations.revoke("f0", 10**9, iat=995, client="f" * 16, now=1_000) is False
         assert revocations.revoked_before == 1_000
+
+
+class TestAKeyFetchFailureIsNotShownToTheCaller:
+    CANARY = "canary-idp.internal"
+
+    @pytest.mark.parametrize("log_format", ["json", "text"])
+    async def test_the_401_has_fixed_text_and_the_log_has_the_detail(
+        self, capsys: pytest.CaptureFixture[str], log_format: str
+    ) -> None:
+        from httpx import ASGITransport, AsyncClient
+
+        from app.main import create_app
+
+        app = create_app(
+            build_settings(
+                environment="production",
+                log_format=log_format,
+                database_url="postgresql+psycopg://adg:secret@db.internal:5432/adg",
+                auth_mode="oidc",
+                oidc_issuer=ISSUER,
+                oidc_audience=AUDIENCE,
+                oidc_jwks_url=f"https://{self.CANARY}/keys",
+            )
+        )
+
+        canary = self.CANARY
+
+        class Unreachable:
+            def get_signing_key_from_jwt(self, token: str) -> Any:
+                raise jwt.PyJWKClientError(
+                    'Fail to fetch data from the url, err: "<urlopen error [Errno -2] Name or '
+                    f'service not known>" https://{canary}/keys'
+                )
+
+        app.state.token_verifier._jwks = Unreachable()
+        token = jwt.encode({"sub": "x"}, "k" * 32, algorithm="HS256", headers={"kid": "k1"})
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+            response = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"].lower().startswith("bearer")
+        assert self.CANARY not in response.text and "urlopen" not in response.text
+        assert "could not be retrieved" in response.text
+        logged = capsys.readouterr().out
+        assert (
+            "auth.jwks.key_not_retrieved" in logged
+            and self.CANARY in logged
+            and "urlopen" in logged
+        )
+
+    @pytest.mark.parametrize("log_format", ["json", "text"])
+    async def test_a_hostile_kid_makes_one_short_log_line(
+        self, capsys: pytest.CaptureFixture[str], log_format: str
+    ) -> None:
+        from httpx import ASGITransport, AsyncClient
+
+        from app.main import create_app
+
+        app = create_app(
+            build_settings(
+                environment="production",
+                log_format=log_format,
+                database_url="postgresql+psycopg://adg:secret@db.internal:5432/adg",
+                auth_mode="oidc",
+                oidc_issuer=ISSUER,
+                oidc_audience=AUDIENCE,
+                oidc_jwks_url=f"https://{self.CANARY}/keys",
+            )
+        )
+        kid = "k\nFORGED auth.jwks.key_not_retrieved\x1b[31m" + "A" * 50_000
+
+        class Unreachable:
+            def get_signing_key_from_jwt(self, token: str) -> Any:
+                raise jwt.PyJWKClientError(f'Unable to find a signing key that matches: "{kid}"')
+
+        app.state.token_verifier._jwks = Unreachable()
+        token = jwt.encode({"sub": "x"}, "k" * 32, algorithm="HS256", headers={"kid": "k1"})
+        capsys.readouterr()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+            response = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+        assert response.status_code == 401
+        assert "could not be retrieved" in response.text and "FORGED" not in response.text
+        lines = [
+            line for line in capsys.readouterr().out.splitlines() if "key_not_retrieved" in line
+        ]
+        assert len(lines) == 1, lines
+        assert "\x1b" not in lines[0] and "FORGED" in lines[0]
+        assert all(ch.isprintable() for ch in lines[0])
+        assert len(lines[0]) < 2_000
+
+    @pytest.mark.parametrize("log_format", ["json", "text"])
+    async def test_a_password_and_client_secret_in_the_key_address_stay_hidden(
+        self, capsys: pytest.CaptureFixture[str], log_format: str
+    ) -> None:
+        from httpx import ASGITransport, AsyncClient
+
+        from app.main import create_app
+
+        address = (
+            f"https://u:hunter2pw@{self.CANARY}/keys?client_secret=s3cretvalue&password=pw0rd99"
+        )
+        app = create_app(
+            build_settings(
+                environment="production",
+                log_format=log_format,
+                database_url="postgresql+psycopg://adg:secret@db.internal:5432/adg",
+                auth_mode="oidc",
+                oidc_issuer=ISSUER,
+                oidc_audience=AUDIENCE,
+                oidc_jwks_url=address,
+            )
+        )
+
+        class Unreachable:
+            def get_signing_key_from_jwt(self, token: str) -> Any:
+                raise jwt.PyJWKClientError(f'Fail to fetch data from the url, err: "{address}"')
+
+        app.state.token_verifier._jwks = Unreachable()
+        token = jwt.encode({"sub": "x"}, "k" * 32, algorithm="HS256", headers={"kid": "k1"})
+        capsys.readouterr()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+            await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+        logged = capsys.readouterr().out
+        assert "key_not_retrieved" in logged and self.CANARY in logged
+        for secret in ("hunter2pw", "s3cretvalue", "pw0rd99"):
+            assert secret not in logged

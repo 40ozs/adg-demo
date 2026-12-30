@@ -53,7 +53,7 @@ REDACTED: Final = "[redacted]"
 _VALUE: Final = r"(?!\[redacted\])[^\s,;\"'}\]]+"
 
 #: The separator between a label and its value: ``=``, ``:``, with or without quotes.
-_ASSIGN: Final = r"(\"?\s*[:=]\s*\"?)"
+_ASSIGN: Final = r"([\"']?\s*[:=]\s*[\"']?)"
 
 #: Applied in order. Each rule keeps whatever context leaves the line useful.
 _RULES: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
@@ -72,14 +72,26 @@ _RULES: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     ),
     # A JWT on its own: three base64url segments, the first beginning with the encoded '{"'.
     # Separate from the two above so that an unlabelled token in a message is still caught.
+    # The header and payload runs are bounded so that a line of "eyJ-eyJ-..." cannot make
+    # every start rescan the rest of the line (quadratic); real headers are ~40 characters.
     (
-        re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*"),
+        re.compile(r"\beyJ[A-Za-z0-9_-]{4,4096}\.[A-Za-z0-9_-]{4,32768}\.[A-Za-z0-9_-]*"),
         REDACTED,
     ),
-    # A URL with a password in its authority. The user survives; the password does not.
+    # The scheme is bounded ({0,30}): an unbounded run of scheme characters made this rule
+    # quadratic on one hostile line (a 60 KB request path took seconds in the log handler).
+    # A URL with a password in its authority. The user survives; the password does not. The
+    # password runs to the LAST "@" before the path, because an unescaped "@" in it is not the
+    # end of it, and the user may be empty (``://:pw@host``).
     (
-        re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+):[^\s@/]+@"),
+        re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,30}://[^\s:/@]*):[^\s/]+@"),
         r"\1:" + REDACTED + "@",
+    ),
+    # What a driver reports after it split such a URL at the first "@": ``host 'cret@127.0.0.1'``.
+    # Whatever precedes the last "@" in a quoted host is the tail of a password; the host stays.
+    (
+        re.compile(r"(?i)\b(host(?:\s*=)?\s*['\"])[^'\"\s]*@"),
+        r"\1" + REDACTED + "@",
     ),
     # key=value and key: value secrets, in a connection string, a settings dump, a shell
     # transcript, or prose. An environment-variable prefix is matched *inside* the captured

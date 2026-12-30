@@ -17,7 +17,8 @@ from __future__ import annotations
 import io
 import json
 import logging
-from typing import Any
+import time
+from typing import Any, ClassVar
 
 import pytest
 
@@ -68,6 +69,40 @@ class TestWhatIsRemoved:
         assert "adg_dev_password" not in cleaned
         assert "postgresql+psycopg://adg:" in cleaned
         assert "@localhost:5432/adg" in cleaned
+
+    @pytest.mark.parametrize(
+        ("line", "gone", "kept"),
+        [
+            # an unescaped "@" in the password: the password runs to the last "@"
+            (
+                "postgresql+psycopg://adg:S3@cret@db.internal:5432/adg",
+                "cret",
+                "@db.internal:5432/adg",
+            ),
+            # no user
+            ("postgresql://:pw0rd@db.internal/adg", "pw0rd", "@db.internal/adg"),
+            # what a driver says after splitting the URL at the first "@"
+            (
+                "failed to resolve host 'cret@127.0.0.1': Name or service not known",
+                "cret",
+                "127.0.0.1",
+            ),
+            ('failed to resolve host "cret@db.internal"', "cret", "db.internal"),
+            # single quotes round a value
+            (
+                "connection failed: host=db.internal password='pw0rd' dbname=adg",
+                "pw0rd",
+                "host=db.internal",
+            ),
+        ],
+    )
+    def test_a_password_the_driver_split_or_quoted_is_removed_and_the_host_is_not(
+        self, line: str, gone: str, kept: str
+    ) -> None:
+        cleaned = redact(line)
+
+        assert gone not in cleaned
+        assert kept in cleaned
 
     @pytest.mark.parametrize(
         "line",
@@ -244,3 +279,45 @@ class TestTheFilterOnARealHandler:
         record = logging.LogRecord("probe", logging.INFO, __file__, 1, "%s %s", ("one",), None)
 
         assert RedactingFilter().filter(record) is True
+
+
+class TestRedactionTimeIsBounded:
+    """One hostile request path reaches the log handler. Before the rules were bounded, 60 KB of
+    "a." took almost 5 s and "host " plus spaces over 8 s, enough for a few requests to stall the
+    API; each rule must now be (close to) linear in the line."""
+
+    SIZE: ClassVar[int] = 60_000
+    #: What a scanner might send, as repeating units: every rule's anchor and its filler.
+    UNITS: ClassVar[list[str]] = [
+        " ", "a.", "a", ":", "@", "'", '"', "=", "eyJ", "eyJ-", "-eyJ", "eyJaaaa.", "password",
+        "host ", "host '", "x://", "x://:", "a://a:", "Bearer ", "token=", "authorization=Bearer ",
+    ]  # fmt: skip
+    #: A bound, not a benchmark: ten times what these take on a slow machine, a tenth of what
+    #: they took before.
+    LIMIT_SECONDS: ClassVar[float] = 1.0
+
+    @pytest.mark.parametrize("unit", UNITS)
+    def test_a_long_hostile_line_is_redacted_in_bounded_time(self, unit: str) -> None:
+        line = (unit * (self.SIZE // len(unit) + 1))[: self.SIZE]
+        started = time.process_time()
+        redact(line)
+        assert time.process_time() - started < self.LIMIT_SECONDS
+
+    @pytest.mark.parametrize("prefix", ["host ", "x://", "Bearer ", "password=", "host='", "a://:"])
+    @pytest.mark.parametrize("filler", [" ", "a.", "a@", "a:"])
+    def test_an_anchor_followed_by_a_long_run_is_bounded_too(
+        self, prefix: str, filler: str
+    ) -> None:
+        line = prefix + (filler * self.SIZE)[: self.SIZE]
+        started = time.process_time()
+        redact(line)
+        assert time.process_time() - started < self.LIMIT_SECONDS
+
+    def test_what_the_bounded_rules_hide_is_still_hidden(self) -> None:
+        jwt = "eyJhbGciOiJSUzI1NiIsImtpZCI6IjEifQ." + "e" * 3000 + "." + "s" * 700
+        assert redact(f"x {jwt} y") == f"x {REDACTED} y"
+        assert (
+            redact("postgresql+psycopg://adg:pw@h/db")
+            == f"postgresql+psycopg://adg:{REDACTED}@h/db"
+        )
+        assert redact("host '" + "p" * 200 + "@127.0.0.1'") == f"host '{REDACTED}@127.0.0.1'"

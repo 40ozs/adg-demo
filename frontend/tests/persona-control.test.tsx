@@ -52,6 +52,7 @@ describe("signed out", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: "auditor" }),
+      signal: expect.any(AbortSignal),
     });
     expect(refresh).toHaveBeenCalled();
   });
@@ -121,5 +122,40 @@ describe("enterprise deployment", () => {
     render(<PersonaControl accounts={[]} signedIn={null} enterprise />);
     expect(screen.queryByLabelText("Demo persona")).toBeNull();
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/api/auth/oidc/start");
+  });
+});
+
+describe("Sign in for an enterprise deployment", () => {
+  afterEach(() => {
+    document.cookie = "adg_oidc_return=; Max-Age=0";
+    window.history.pushState({}, "", "/");
+  });
+
+  it("is still a link to the sign-in start, with no path in its address", () => {
+    render(<PersonaControl accounts={[]} signedIn={null} enterprise />);
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/api/auth/oidc/start");
+  });
+
+  it("stores the page, filters and fragment in a cookie when clicked, and does not stop the navigation", () => {
+    window.history.pushState({}, "", "/identities/users?sort=-name#q=contractor");
+    const writes: string[] = [];
+    const cookie = vi.spyOn(document, "cookie", "set").mockImplementation((value) => void writes.push(value));
+    render(<PersonaControl accounts={[]} signedIn={null} enterprise />);
+
+    // Seen after the link's own handler has run; then stopped, so jsdom does not try to navigate.
+    let followed = false;
+    const watch = (event: Event) => {
+      followed = !event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener("click", watch);
+    fireEvent.click(screen.getByRole("link", { name: "Sign in" }));
+    document.removeEventListener("click", watch);
+
+    expect(followed).toBe(true); // the handler did not prevent the browser from following the link
+    expect(writes).toEqual([
+      `adg_oidc_return=${encodeURIComponent("/identities/users?sort=-name#q=contractor")}; Path=/api/auth/oidc; Max-Age=300; SameSite=Lax`,
+    ]);
+    cookie.mockRestore();
   });
 });

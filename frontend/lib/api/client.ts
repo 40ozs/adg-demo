@@ -47,6 +47,8 @@ export interface ApiFailure {
   requestId?: string;
   /** The API's envelope as it was sent, for a relay to pass through unchanged. */
   envelope?: string;
+  /** `Retry-After` in whole seconds, when the API sent one (a 429 from the demo sign-in limit). */
+  retryAfter?: string;
 }
 
 export type ApiResult<T> =
@@ -179,6 +181,7 @@ function isTimeout(error: unknown): boolean {
 
 async function describeFailure(response: Response): Promise<ApiFailure> {
   const { detail, code, requestId, envelope } = await readBody(response);
+  const retryAfter = response.headers.get("Retry-After") ?? "";
   const failure = (kind: FailureKind, message: string): ApiFailure => ({
     kind,
     status: response.status,
@@ -187,6 +190,7 @@ async function describeFailure(response: Response): Promise<ApiFailure> {
     ...(code === undefined ? {} : { code }),
     ...(requestId === undefined ? {} : { requestId }),
     ...(envelope === undefined ? {} : { envelope }),
+    ...(/^[0-9]{1,6}$/.test(retryAfter) ? { retryAfter } : {}),
   });
 
   switch (response.status) {

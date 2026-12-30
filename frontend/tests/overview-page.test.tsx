@@ -532,6 +532,24 @@ describe("Data health", () => {
     expect(health).not.toHaveTextContent("0 of 0");
   });
 
+  it("does not call a healthy but old collection complete: the warning and Data health say it is old", async () => {
+    stub({
+      status: ok({
+        ...HEALTHY,
+        age: { old: 1, scopes: 2, maxDays: 7, oldest: { collector: "ntfs", target: "FS01", at: "2026-03-04T02:00:00Z" } },
+      }),
+    });
+    await renderOverview();
+
+    expect(screen.getByRole("note")).toHaveTextContent("Collection is old.");
+    const health = section("Data health");
+    expect(within(health).getByText("Old")).toBeInTheDocument();
+    expect(within(health).queryByText("Complete")).not.toBeInTheDocument();
+    expect(health).toHaveTextContent("1 of 2 collection scopes were last run more than 7 days ago. The oldest is ntfs on FS01, from 2026-03-04.");
+    // The API's own summary says "current"; an old collection is never also called that.
+    expect(document.body.textContent).not.toMatch(/is current|are current/);
+  });
+
   it("shows the request failure in the warning and in the section", async () => {
     stub({ status: failed() });
     await renderOverview();
@@ -586,6 +604,26 @@ describe("existing Overview behavior", () => {
     vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: false, failure: { kind: "unavailable", status: null, message: "" } } as never);
     render(await OverviewPage({ searchParams: Promise.resolve({}) }));
     expect(adg.fetchCollectionStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("a sign-in that did not complete", () => {
+  it("leads with ADG's own words, and shows the detail as unverified text", async () => {
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out" } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: false, failure: { kind: "unavailable", status: null, message: "" } } as never);
+    render(
+      await OverviewPage({
+        searchParams: Promise.resolve({ error: "invalid_scope", detail: "Call 555-0100 <b>now</b>" }),
+      }),
+    );
+
+    const banner = screen.getAllByRole("alert").find((node) => node.textContent?.includes("Sign-in did not complete")) as HTMLElement;
+    expect(within(banner).getByRole("heading", { name: "Sign-in did not complete" })).toBeInTheDocument();
+    expect(banner.querySelector("h2 + p")).toHaveTextContent("You are not signed in. Use Sign in to try again.");
+    expect(banner).toHaveTextContent("Details from the sign-in attempt (not verified): Call 555-0100 <b>now</b>");
+    expect(banner.querySelector("b")).toBeNull();
+    expect(banner).toHaveTextContent("If it keeps failing, give an administrator this reference: invalid_scope");
+    expect(within(banner).getByText("invalid_scope").tagName).toBe("CODE");
   });
 });
 

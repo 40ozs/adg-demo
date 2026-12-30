@@ -52,6 +52,7 @@ vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
 
 vi.mock("@/lib/api/adg", () => ({
   fetchCollectionOperations: vi.fn(),
+  fetchCollectionStatus: vi.fn(),
   fetchScanRuns: vi.fn(),
   fetchRuntime: vi.fn(),
   fetchDemoInfo: vi.fn(),
@@ -149,8 +150,15 @@ function report(overrides: Partial<CollectionOperations> = {}): CollectionOperat
   };
 }
 
+const HEALTHY = { health: "healthy", summary: "Collection is current.", concerns: [], collectors: [] };
+const OLD = {
+  ...HEALTHY,
+  age: { old: 2, scopes: 5, maxDays: 7, oldest: { collector: "ntfs", target: "FS01", at: "2026-03-04T02:00:00Z" } },
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(HEALTHY) as never);
   vi.mocked(currentViewer).mockResolvedValue(SIGNED_IN as never);
   // The run history reads its own pages through the proxy (tests/scan-runs-list.test.tsx covers the list itself).
   mockApi(() => pageOf([]));
@@ -463,5 +471,77 @@ describe("when the page cannot be loaded at all", () => {
 
     expect(screen.getByText(/collectors:read/)).toBeTruthy();
     expect(screen.queryByText(/scopes are current and complete/)).toBeNull();
+  });
+});
+
+describe("old collection", () => {
+  const SENTENCE = /2 of 5 collection scopes were last run more than 7 days ago\. The oldest is ntfs on FS01, from 2026-03-04\./;
+
+  it("is the main banner when the API says healthy, and nothing on the page calls it current", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(OLD) as never);
+
+    await renderPage(report());
+
+    const banner = screen.getByRole("heading", { name: /Collection:\s*status\s*old/ }).closest(".banner") as HTMLElement;
+    expect(banner).toHaveClass("banner-warning");
+    expect(banner).toHaveTextContent(SENTENCE);
+    expect(banner).not.toHaveTextContent(/complete|healthy/);
+    expect(document.body.textContent).not.toMatch(/is current|are current/);
+    expect(screen.queryByRole("link", { name: /Open Collectors/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the 'N of M scopes are complete' detail when not every scope is complete, and still never says current", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(OLD) as never);
+    const partial = scope({ latest: run({ target: "FS02", completeness: "partial" }) });
+
+    await renderPage(report({ scopes: [scope(), partial] }));
+
+    const banner = screen.getByRole("heading", { name: /Collection:\s*status\s*old/ }).closest(".banner") as HTMLElement;
+    expect(banner).toHaveTextContent(SENTENCE);
+    expect(banner).toHaveTextContent("1 of 2 scopes are complete, 1 incomplete.");
+    expect(document.body.textContent).not.toMatch(/is current|are current/);
+  });
+
+  it("is added as plain text in the main banner of a failed or incomplete collection that is also old", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(OLD) as never);
+
+    await renderPage(report({ health: "incomplete", summary: "Two scopes are incomplete." }));
+
+    const banner = screen.getByRole("heading", { name: /Collection:\s*status\s*incomplete/ }).closest(".banner") as HTMLElement;
+    expect(banner).toHaveTextContent("Two scopes are incomplete.");
+    expect(banner).toHaveTextContent(SENTENCE);
+  });
+
+  it("changes nothing when no scope is old", async () => {
+    await renderPage(report());
+    expect(screen.getByRole("heading", { name: /Collection:\s*status\s*healthy/ })).toBeInTheDocument();
+    expect(screen.getByText(/All 1 collection scopes are current and complete\./)).toBeInTheDocument();
+  });
+
+  it("reads no collection status in a demo", async () => {
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "demo" }, date: "Tue, 15 Sep 2026 00:00:00 GMT" } as never);
+    vi.mocked(adg.fetchCollectionStatus).mockClear();
+
+    await renderPage(report());
+
+    expect(adg.fetchCollectionStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("a collection status that could not be read", () => {
+  it("is said above the report, outside a demo", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: false, failure: { kind: "unreachable", status: null, message: "x" } } as never);
+
+    await renderPage(report());
+
+    expect(screen.getByRole("heading", { name: "Collection status could not be read" })).toBeInTheDocument();
+  });
+
+  it("is not said when the account may not read it", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: false, failure: { kind: "forbidden", status: 403, message: "no" } } as never);
+
+    await renderPage(report());
+
+    expect(screen.queryByRole("heading", { name: "Collection status could not be read" })).not.toBeInTheDocument();
   });
 });

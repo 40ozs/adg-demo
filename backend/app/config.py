@@ -148,6 +148,9 @@ class Settings(BaseSettings):
     dev_auth_secret: str = ""
     dev_auth_users: str = DEFAULT_DEV_AUTH_USERS
     dev_auth_token_lifetime_minutes: int = Field(default=480, ge=1, le=1440)
+    # Sign-ins per minute per client on POST /auth/dev/login. Applies only on a public demo
+    # release (visitor_account is set); anywhere else the route is not limited.
+    dev_auth_signin_limit_per_minute: int = Field(default=20, ge=1, le=6000)
 
     # B12F: partition development-token revocations by client identity. A sign-in is
     # identified only when both hold: this is on, and the request carries
@@ -370,6 +373,27 @@ class Settings(BaseSettings):
     def is_development_auth(self) -> bool:
         return self.auth_mode == "development"
 
+    def refuse_unnamed_development_auth(self) -> None:
+        """Development sign-in serves only where ``ADG_ENVIRONMENT=development`` is set.
+
+        Not a construction validator, so that commands that serve nothing (alembic, the
+        operations commands) do not need the variable; ``create_app`` calls it. Fail closed:
+        ``ADG_AUTH_MODE`` defaults to development, so a production-mode API whose operator
+        forgot both settings would otherwise start with a front door that checks nothing.
+        The demo (``ADG_RUNTIME_MODE=demo``) is public by design and keeps its own rules.
+        """
+        if self.runtime_mode is not RuntimeMode.PRODUCTION or not self.is_development_auth:
+            return
+        if "environment" in self.model_fields_set and self.environment == "development":
+            return
+        found = repr(self.environment) if "environment" in self.model_fields_set else "not set"
+        raise ValueError(
+            "Development sign-in (ADG_AUTH_MODE=development, the default) is served only when "
+            f"ADG_ENVIRONMENT=development is set explicitly; ADG_ENVIRONMENT is {found}. For a "
+            "local run set ADG_ENVIRONMENT=development. For a deployment set ADG_AUTH_MODE=oidc "
+            "and ADG_ENVIRONMENT=production."
+        )
+
     @property
     def oidc_scope_list(self) -> list[str]:
         return [scope for scope in self.oidc_scopes.split() if scope]
@@ -397,6 +421,18 @@ class Settings(BaseSettings):
     def collector_key_map(self) -> dict[str, str]:
         """Key id -> secret, as validated at startup. Empty when none are configured."""
         return _parse_collector_keys(self.collector_api_keys)
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _environment_is_not_blank(cls, value: object) -> object:
+        # A compose file that passes the variable through without a default hands over "" when
+        # it is unset; say what to do rather than only that "" is not a member of the enum.
+        if isinstance(value, str) and not value.strip():
+            raise ValueError(
+                "ADG_ENVIRONMENT is set but blank. Set it to development, test or production, "
+                "or remove it. Development sign-in needs it to be exactly development."
+            )
+        return value
 
     @field_validator("log_level")
     @classmethod

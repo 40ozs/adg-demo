@@ -278,7 +278,7 @@ class TestTheCoverageReport:
 async def expecting_ntfs(database: Database, migrated_database: str) -> AsyncIterator[AsyncClient]:
     """A client for a deployment that declares it runs the directory and NTFS collectors."""
     settings: Settings = build_settings(
-        environment="test",
+        environment="development",
         log_format="text",
         database_url=migrated_database,
         expected_collectors="active_directory,ntfs",

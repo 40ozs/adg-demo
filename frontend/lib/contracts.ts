@@ -198,11 +198,23 @@ export interface CollectorCoverage {
   concern: string | null;
 }
 
+/** Web tier only (`lib/collection-age.ts`): collection scopes whose latest run is older than the configured maximum. */
+export interface CollectionAge {
+  /** Scopes whose latest run is older than `maxDays`, of `scopes`. */
+  old: number;
+  scopes: number;
+  maxDays: number;
+  /** The oldest of them, with the instant its latest run ended (or started). */
+  oldest: { collector: string; target: string | null; at: string };
+}
+
 export interface CollectionStatus {
   health: CollectionHealth;
   summary: string;
   concerns: string[];
   collectors: CollectorCoverage[];
+  /** Set by `fetchCollectionStatus` outside a demo, when some scope's latest run is old; never sent by the API. */
+  age?: CollectionAge;
 }
 
 /**

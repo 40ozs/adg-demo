@@ -1,11 +1,11 @@
 /**
  * The OIDC authorization-code flow with PKCE, as pure functions.
  *
- * ADG's production identity provider is Microsoft Entra ID. The redirect itself cannot be
- * exercised without a tenant, so everything that *can* be checked without one lives here
- * and is tested: the authorize URL, the PKCE challenge, the state comparison, and the token
- * request body. What remains untested is the round trip through a real tenant — stated
- * plainly in `docs/handoffs/phase-06a-frontend-shell.md` rather than implied to work.
+ * The default scopes suit Microsoft Entra ID; `ADG_OIDC_REQUEST_SCOPES` replaces them for
+ * Okta, AD FS or any other OIDC provider. Everything that can be checked without a tenant
+ * lives here and is tested: the authorize URL, the PKCE challenge, the state comparison, and
+ * the token request body. The round trip is exercised against a local test provider; a real
+ * tenant has not been tried — see `docs/handoffs/phase-06a-frontend-shell.md`.
  *
  * PKCE (RFC 7636) is used even though this client has a secret available server-side,
  * because it costs nothing and closes the code-interception window. `state` is checked
@@ -34,6 +34,8 @@ export interface AuthorizeInput {
   scopes: string[];
   /** The API's audience, so Entra issues a token ADG can verify rather than a Graph token. */
   audience?: string | null;
+  /** ADG_OIDC_REQUEST_SCOPES: when set, exactly these scopes are sent and nothing is added. */
+  requestScopes?: string | null;
   state?: string;
   codeVerifier?: string;
 }
@@ -62,7 +64,7 @@ export function buildAuthorizationRequest(input: AuthorizeInput): AuthorizationR
   url.searchParams.set("response_type", "code");
   url.searchParams.set("redirect_uri", input.redirectUri);
   url.searchParams.set("response_mode", "query");
-  url.searchParams.set("scope", scopeString(input.scopes, input.audience));
+  url.searchParams.set("scope", scopeString(input.scopes, input.audience, input.requestScopes));
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", codeChallenge(codeVerifier));
   url.searchParams.set("code_challenge_method", "S256");
@@ -76,9 +78,17 @@ export function buildAuthorizationRequest(input: AuthorizeInput): AuthorizationR
  * Entra issues an access token for whichever resource the scopes name. Asking only for
  * `openid profile email` yields a token for Microsoft Graph, which ADG's verifier correctly
  * rejects as the wrong audience — a confusing failure that looks like a broken login. The
- * API's own scope is appended so the token is issued for ADG.
+ * API's own scope is appended so the token is issued for ADG. Other providers name the API
+ * scope differently, so a configured `override` is sent as given.
  */
-export function scopeString(scopes: string[], audience?: string | null): string {
+export function scopeString(
+  scopes: string[],
+  audience?: string | null,
+  override?: string | null,
+): string {
+  if (override) {
+    return override;
+  }
   const requested = scopes.length > 0 ? [...scopes] : ["openid", "profile", "email"];
   if (audience) {
     const apiScope = audience.endsWith("/.default") ? audience : `${audience}/.default`;
@@ -115,6 +125,7 @@ export interface TokenExchangeInput {
   clientSecret?: string | null;
   scopes: string[];
   audience?: string | null;
+  requestScopes?: string | null;
 }
 
 /** The form body for the token request. Returned rather than posted so it can be asserted. */
@@ -125,7 +136,7 @@ export function buildTokenRequestBody(input: TokenExchangeInput): URLSearchParam
     code: input.code,
     redirect_uri: input.redirectUri,
     code_verifier: input.codeVerifier,
-    scope: scopeString(input.scopes, input.audience),
+    scope: scopeString(input.scopes, input.audience, input.requestScopes),
   });
   if (input.clientSecret) {
     body.set("client_secret", input.clientSecret);

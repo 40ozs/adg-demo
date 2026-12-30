@@ -28,6 +28,7 @@ from app.api.pagination import InvalidCursor
 from app.auth.anonymous import ANONYMOUS_SCOPE_KEY, AnonymousGate
 from app.auth.dependencies import install_auth
 from app.auth.revocations import load_revocations
+from app.auth.token_buckets import TokenBuckets
 from app.config import Settings, get_settings
 from app.contracts.ebm import decorate as decorate_openapi
 from app.contracts.query import declare as declare_queries
@@ -81,6 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     without mutating process-wide state.
     """
     resolved = settings or get_settings()
+    resolved.refuse_unnamed_development_auth()
     configure_logging(
         level=resolved.log_level,
         log_format=resolved.log_format,
@@ -130,11 +132,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.database.dispose()
             logger.info("api.shutdown")
 
+    # The interactive docs and the schema document list every address the API has, and answer
+    # without a token. A demo is public and synthetic; a production deployment does not
+    # publish them. app.openapi() still works, for the contract tools and the tests.
+    docs = resolved.is_demo
     app = FastAPI(
         title="ADG API",
         summary="Windows-domain share-access auditing and governance",
         version=OPENAPI_VERSION,
         lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+        swagger_ui_oauth2_redirect_url="/docs/oauth2-redirect" if docs else None,
     )
     app.state.settings = resolved
     # Chosen once, here, from configuration. In demo mode the collector source is never built.
@@ -150,6 +160,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else None
     )
     app.state.anonymous_demo_verified = False
+    # Per-client sign-in limit, public demo only. Memory only; a restart resets it.
+    app.state.signin_limiter = (
+        TokenBuckets(resolved.dev_auth_signin_limit_per_minute, time.monotonic)
+        if resolved.visitor_account is not None
+        else None
+    )
+    if app.state.signin_limiter is not None and not resolved.client_ip_trust:
+        # Without a proven client address every visitor shares one bucket: the whole site gets
+        # dev_auth_signin_limit_per_minute sign-ins a minute. Right for a local run; on the hosted
+        # demo it means ADG_CLIENT_IP_TRUST is off. A Worker secret that differs from this one
+        # cannot be seen here (each request then lands in the shared bucket); A7 proves it.
+        logger.warning(
+            "auth.signin_limit.shared_bucket",
+            extra={
+                "consequence": "every sign-in shares one limit: set ADG_CLIENT_IP_TRUST and "
+                "ADG_CLIENT_IP_EDGE_SECRET (and the Worker's secret) for a per-client limit"
+            },
+        )
 
     if resolved.cors_origin_list:
         app.add_middleware(
@@ -455,4 +483,24 @@ def _install_exception_handlers(app: FastAPI) -> None:
         )
 
 
-app = create_app()
+_app: FastAPI | None = None
+
+
+def __getattr__(name: str) -> FastAPI:
+    """``app.main:app``, built when first asked for rather than on import.
+
+    ``create_app`` refuses a configuration that must not serve; building at import would make
+    merely importing this module (tests, the image check) a startup. uvicorn asks for ``app``
+    when it serves, which is when the refusal belongs.
+    """
+    global _app
+    if name != "app":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    if _app is None:
+        try:
+            _app = create_app()
+        except AttributeError as error:
+            # uvicorn reads an AttributeError from getattr as 'Attribute "app" not found' and
+            # would hide the real failure.
+            raise RuntimeError(f"The API could not be created: {error}") from error
+    return _app

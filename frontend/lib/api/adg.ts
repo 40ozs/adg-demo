@@ -12,6 +12,8 @@ import { cache } from "react";
 
 import type { ApiResult, RequestOptions } from "@/lib/api/client";
 import { apiRequest } from "@/lib/api/client";
+import { collectionAge } from "@/lib/collection-age";
+import { resolveCollectionMaxAgeDays } from "@/lib/config";
 import type { EbmRuntimeInfo, EbmScenarioList } from "@/lib/ebm-contracts.generated";
 import type { SimulationRequestBody } from "@/lib/simulation";
 import type {
@@ -243,8 +245,22 @@ export function developmentLogout(
   });
 }
 
-export function fetchCollectionStatus(token: string | null): Promise<ApiResult<CollectionStatus>> {
-  return apiRequest<CollectionStatus>("/api/v1/collection/status", { token });
+/**
+ * Every page's collection verdict. Unless `/runtime` says it is a demo, it also carries `age` (web tier only): the API calls
+ * an old success "healthy", so scopes whose latest run is older than ADG_COLLECTION_MAX_AGE_DAYS are named, by the API's
+ * own clock. A demo's dataset is dated by design and is left as it is; an unreadable mode is not a demo.
+ */
+export async function fetchCollectionStatus(token: string | null): Promise<ApiResult<CollectionStatus>> {
+  const result = await apiRequest<CollectionStatus>("/api/v1/collection/status", { token });
+  if (!result.ok || result.date === undefined) {
+    return result;
+  }
+  const runtime = await fetchRuntime();
+  if (runtime.ok && runtime.data.runtime_mode === "demo") {
+    return result;
+  }
+  const age = collectionAge(result.data, result.date, resolveCollectionMaxAgeDays());
+  return age === null ? result : { ...result, data: { ...result.data, age } };
 }
 
 /**

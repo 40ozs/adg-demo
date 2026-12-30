@@ -3,7 +3,7 @@ import { currentViewer } from "@/lib/auth/current";
 import { CoverageCaveat } from "@/components/Banners";
 import { AllSharesList } from "@/components/lists/ResourceLists";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
-import { coverageCaveat } from "@/lib/state";
+import { collectionCaveat } from "@/lib/state";
 
 /**
  * Shares (A-R4): every current share of every server the caller may read, one searchable, sortable list. Global search's
@@ -26,7 +26,7 @@ export default async function SharesPage() {
         statement about the share.
       </p>
 
-      <CoverageCaveat caveat={coverageCaveat(coverage.ok ? coverage.data : null)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
       <AllSharesList />
     </>
   );

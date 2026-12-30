@@ -74,8 +74,10 @@ hides sections an account cannot use, but that is a courtesy and not a control.
   issuer, audience, and expiry are all checked.
 - **Development authentication issues its own tokens and verifies no credential.** It exists
   so that the product can be driven without a tenant. The API **refuses to start** with
-  `ADG_AUTH_MODE=development` and `ADG_ENVIRONMENT=production`, and the development sign-in
-  route is not registered at all outside development mode, so a production deployment's
+  `ADG_AUTH_MODE=development` and `ADG_ENVIRONMENT=production`, and in production runtime mode
+  with development sign-in unless `ADG_ENVIRONMENT=development` is set explicitly (missing,
+  blank, `test` or unknown refuse; `ADG_AUTH_MODE` defaults to development). The web app
+  follows the same rule. The development sign-in route is not registered at all outside development mode, so a production deployment's
   OpenAPI document does not describe one.
 - **Roles are `viewer`, `auditor`, `admin`, `reviewer`, `governance_admin`,
   `remediation_planner` and `remediation_approver`.** `remediator` is reserved for the future

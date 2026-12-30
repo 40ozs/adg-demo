@@ -13,7 +13,7 @@ import type { MatchCountView, SearchCategory, SearchResults } from "@/lib/contra
 import { hrefWith } from "@/lib/paging";
 import { principalHrefForKey } from "@/lib/identity";
 import { directoryHref, serverHref, shareHref } from "@/lib/resources";
-import { classify, coverageCaveat } from "@/lib/state";
+import { classify, collectionCaveat } from "@/lib/state";
 import { documentTitle } from "@/lib/nav";
 
 export const metadata: Metadata = { title: documentTitle("Search") };
@@ -106,7 +106,7 @@ export default async function SearchPage({
       )}
 
       {state.kind === "ready" && (
-        <CoverageCaveat caveat={coverageCaveat(coverage.ok ? coverage.data : null)} />
+        <CoverageCaveat caveat={collectionCaveat(coverage)} />
       )}
       <StateMessage state={state} />
 

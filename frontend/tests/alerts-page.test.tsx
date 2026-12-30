@@ -58,6 +58,8 @@ vi.mock("@/lib/api/adg", () => ({
   fetchAlertQueue: vi.fn(),
   fetchWatches: vi.fn(),
   fetchAlert: vi.fn(),
+  fetchCollectionStatus: vi.fn(),
+  fetchDemoInfo: vi.fn(() => Promise.resolve({ ok: false, failure: { kind: "unreachable", status: null, message: "" } })),
   fetchRuntime: vi.fn(() => Promise.resolve({ ok: false, failure: { kind: "unavailable" } })),
 }));
 
@@ -173,7 +175,15 @@ async function renderPage(params: Record<string, string | string[]> = {}): Promi
   render(await AlertsPage({ searchParams: Promise.resolve(params) }));
 }
 
+const HEALTHY = { health: "healthy", summary: "Collection is current.", concerns: [], collectors: [] };
+const OLD = {
+  ...HEALTHY,
+  age: { old: 2, scopes: 5, maxDays: 7, oldest: { collector: "ntfs", target: "FS01", at: "2026-03-04T02:00:00Z" } },
+};
+
 beforeEach(() => {
+  vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "production" } } as never);
+  vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(HEALTHY) as never);
   vi.mocked(currentViewer).mockResolvedValue(viewer(["alerts:read", "alerts:manage"]));
   vi.mocked(adg.fetchAlertQueue).mockResolvedValue(ok(queue()));
   vi.mocked(adg.fetchWatches).mockResolvedValue(ok(watches()));
@@ -215,10 +225,53 @@ describe("what the page says about the pipeline", () => {
     expect(screen.getByText(/no enabled destination/)).toBeInTheDocument();
   });
 
-  it("says a quiet feed can be believed when nothing is waiting", async () => {
+  it.each([
+    ["healthy", ok(HEALTHY)],
+    ["old", ok(OLD)],
+    ["unreadable", { ok: false, failure: { kind: "unreachable", status: null, message: "x" } }],
+  ])("outside a demo, a quiet feed is never called a quiet estate: delivery only, whatever collection is (%s)", async (_name, status) => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(status as never);
+
+    await renderPage();
+
+    expect(screen.getByText(/That covers delivery only: a quiet feed below does not mean nothing happened\./)).toBeInTheDocument();
+    expect(screen.queryByText(/quiet estate rather than a pipeline that stopped/)).not.toBeInTheDocument();
+  });
+
+  it("uses the same delivery-only wording when the mode cannot be read", async () => {
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: false, failure: { kind: "unreachable", status: null, message: "" } } as never);
+
+    await renderPage();
+
+    expect(screen.getByText(/covers delivery only/)).toBeInTheDocument();
+  });
+
+  it("shows the collection notice outside a demo", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(OLD) as never);
+
+    await renderPage();
+
+    expect(screen.getByRole("heading", { name: "Collection is old" })).toBeInTheDocument();
+  });
+
+  it("says the status could not be read, rather than nothing, when the read failed", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: false, failure: { kind: "unreachable", status: null, message: "x" } } as never);
+
+    await renderPage();
+
+    expect(screen.getByRole("heading", { name: "Collection status could not be read" })).toBeInTheDocument();
+  });
+
+  it("keeps the accepted wording and shows no collection notice in a demo", async () => {
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "demo" } } as never);
+    vi.mocked(adg.fetchCollectionStatus).mockClear();
+
     await renderPage();
 
     expect(screen.getByText(/quiet estate rather than a pipeline that stopped/)).toBeInTheDocument();
+    expect(screen.queryByText(/covers delivery only/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Part of the estate is unobserved")).not.toBeInTheDocument();
+    expect(adg.fetchCollectionStatus).not.toHaveBeenCalled();
   });
 });
 

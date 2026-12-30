@@ -26,6 +26,7 @@ from fastapi import FastAPI
 
 from app.access_engine import MAX_PATHS_CEILING, MAX_REMOVAL_TARGETS_CEILING
 from app.api.pagination import MAX_LIMIT
+from app.config import build_settings
 from app.domain import MAX_DEPTH_CEILING, MAX_NODES_CEILING
 from app.main import create_app
 
@@ -87,7 +88,7 @@ the same substitute standard rather than inheriting the exemption without the ch
 
 @pytest.fixture(scope="module")
 def app() -> FastAPI:
-    return create_app()
+    return create_app(build_settings(environment="development"))
 
 
 @pytest.fixture(scope="module")

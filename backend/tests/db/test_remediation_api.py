@@ -99,7 +99,7 @@ def signing_settings(db_settings: Settings) -> Settings:
     quietly supplied one would hide that.
     """
     return build_settings(
-        environment="test",
+        environment="development",
         log_format="text",
         database_url=db_settings.database_url,
         remediation_signing_key=SIGNING_KEY,

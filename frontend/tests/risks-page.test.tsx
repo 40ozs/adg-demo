@@ -59,6 +59,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/api/adg", () => ({
   fetchRiskSummary: vi.fn(),
   fetchRiskRules: vi.fn(),
+  fetchCollectionStatus: vi.fn(),
   fetchFinding: vi.fn(),
   fetchRuntime: vi.fn(),
   fetchDemoInfo: vi.fn(),
@@ -197,7 +198,14 @@ async function renderPage(params: Record<string, string | string[]> = {}): Promi
 let api: ReturnType<typeof mockApi>;
 let answer: () => unknown;
 
+const HEALTHY = { health: "healthy", summary: "Collection is current.", concerns: [], collectors: [] };
+const OLD = {
+  ...HEALTHY,
+  age: { old: 2, scopes: 5, maxDays: 7, oldest: { collector: "ntfs", target: "FS01", at: "2026-03-04T02:00:00Z" } },
+};
+
 beforeEach(() => {
+  vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(HEALTHY) as never);
   answer = () => page();
   api = mockApi(() => answer());
   vi.mocked(currentViewer).mockResolvedValue(SIGNED_IN);
@@ -602,5 +610,49 @@ describe("collection coverage beside the totals (ADG-DEMO-03)", () => {
 
     expect(screen.getByText(/A full pass covered the estate/i)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Collection behind these counts" })).toBeNull();
+  });
+});
+
+describe("old collection", () => {
+  it("says so above the findings when the web tier found scopes that last ran long ago", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue(ok(OLD) as never);
+
+    await renderPage();
+
+    expect(screen.getByRole("heading", { name: "Collection is old" })).toBeInTheDocument();
+    expect(screen.getByText(/The oldest is ntfs on FS01, from 2026-03-04\./)).toBeInTheDocument();
+  });
+
+  it("adds nothing when no scope is old", async () => {
+    await renderPage();
+
+    expect(screen.queryByRole("heading", { name: "Collection is old" })).not.toBeInTheDocument();
+  });
+
+  it("makes no collection status read in a demo", async () => {
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "demo" }, date: "Tue, 15 Sep 2026 00:00:00 GMT" } as never);
+    vi.mocked(adg.fetchCollectionStatus).mockClear();
+
+    await renderPage();
+
+    expect(adg.fetchCollectionStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("a collection status that could not be read", () => {
+  it("is said above the findings, outside a demo", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: false, failure: { kind: "unreachable", status: null, message: "x" } } as never);
+
+    await renderPage();
+
+    expect(screen.getByRole("heading", { name: "Collection status could not be read" })).toBeInTheDocument();
+  });
+
+  it("is not said when the account may not read it", async () => {
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: false, failure: { kind: "forbidden", status: 403, message: "no" } } as never);
+
+    await renderPage();
+
+    expect(screen.queryByRole("heading", { name: "Collection status could not be read" })).not.toBeInTheDocument();
   });
 });

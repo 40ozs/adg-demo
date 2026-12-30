@@ -95,6 +95,31 @@ export function resolveClientSecret(env: EnvironmentSource = process.env): strin
   return raw ? raw : null;
 }
 
+/** An operator-set label for this deployment (DEV, UAT, ...), or null. Read on the server, never NEXT_PUBLIC_*. */
+export function resolveEnvironmentLabel(env: EnvironmentSource = process.env): string | null {
+  const raw = env.ADG_ENVIRONMENT_LABEL?.trim();
+  return raw ? raw : null;
+}
+
+export const DEFAULT_COLLECTION_MAX_AGE_DAYS = 7;
+
+/** How old a scope's latest run may be before the web tier calls the collection old; invalid or non-positive means the default. */
+export function resolveCollectionMaxAgeDays(env: EnvironmentSource = process.env): number {
+  const days = Number(env.ADG_COLLECTION_MAX_AGE_DAYS?.trim() || NaN);
+  return Number.isFinite(days) && days > 0 ? days : DEFAULT_COLLECTION_MAX_AGE_DAYS;
+}
+
+/**
+ * The scopes to request instead of the defaults, when one is configured.
+ *
+ * Unset means today's behavior (Entra: the API's `<client id>/.default` is appended). Set, it
+ * is what Okta or AD FS needs, sent as given with whitespace normalized.
+ */
+export function resolveRequestScopes(env: EnvironmentSource = process.env): string | null {
+  const raw = env.ADG_OIDC_REQUEST_SCOPES?.trim().split(/\s+/).join(" ");
+  return raw ? raw : null;
+}
+
 /**
  * Whether cookies should carry the Secure attribute.
  *

@@ -1,7 +1,7 @@
 {
   "name": "ebm-suite-tokens",
   "version": "1.0.0-proposed.4",
-  "status": "PROPOSED for the shell/sign-in/colour slice; not approved. Colour values from the the owner-supplied brand guidebook (sha256 ebeda69e6fdb791b5f04839982a2e8c80fbefecd4ac80872eb93ac7a35d73395, p.10) and the owner role table of 2026-12-26; layout from measured CSW 0663c96.",
+  "status": "PROPOSED for the shell/sign-in/colour slice; not approved. Colour values from the owner-supplied palette and role table of 2026-12-26; layout from measured CSW 0663c96.",
   "basis": "Owner decisions OWNER-COLOR-DECISION-B-VERBATIM.md (option B) and OWNER-SHELL-SIGNIN-COLORS-VERBATIM.md. One token set for CSW, ADG and OGWA; enterprise-ui 0.2.2 --eui-color-* redefined from this file in CSW and ADG; OGWA custom properties mapped from it.",
   "adapters": {
     "csw": "frontend/src/app/globals.css: redefine the --eui-color-* / font / space custom properties from this file under :root[data-eui-theme=light|dark]; components keep using --eui-*",
@@ -108,7 +108,7 @@
       "twoLine": 64,
       "max": 88
     },
-    "measuredOn": "CSW 0663c96 at 1366x768 (i-ogwa/SLICE/csw-shell-measure.json)",
+    "measuredOn": "CSW 0663c96 at 1366x768",
     "header": {
       "padding": "8px 16px",
       "gap": "8px 12px",
@@ -282,7 +282,7 @@
   "changes": [
     "1.0.0-proposed.2: semantic roles (critical/blocking/high/warning/info/success/neutral/unavailable), controls, table, dialog, notification, icon, focus, z-index, date/time and preference tokens; OGWA adapter gains Light/Dark/System (subject to S-07). Colour values unchanged from proposed.1.",
     "proposed.3: semanticRoles.warningUncertainty gains the non-colour cue 'dashed edge' for not-known states (tag.uncertain); preferences.storage clarified per app per origin; table state in URL fragment; prose max 72ch enforced (G-07)",
-    "Owner-supplied brand colours (guidebook p.10 + owner role table), header #00426B in both themes, selected/hover/primary/header/marker/accent/unknown tokens added, status fg per owner table; layout set to measured CSW 0663c96 (header 56, sidebar 240). Supersedes the proposed.3 palette. rowHover added (Light #F4F2F4 derived; Dark #263038) after the status-on-background check (i-ogwa/SLICE/STATUS-CONTRAST-CHECK.txt)."
+    "Owner-supplied palette and role table, header #00426B in both themes, selected/hover/primary/header/marker/accent/unknown tokens added, status fg per owner table; layout set to measured CSW 0663c96 (header 56, sidebar 240). Supersedes the proposed.3 palette. rowHover added (Light #F4F2F4 derived; Dark #263038) after the status-on-background check."
   ],
   "semanticRoles": {
     "rule": "Text first; colour is redundant; a shape mark distinguishes roles that share a colour. App status dictionaries map their own states onto these roles; they never merge meanings across apps.",
@@ -433,56 +433,56 @@
     "light": {
       "canvas": "owner table 2026-12-26 (ours)",
       "surface": "owner table 2026-12-26 (brand value)",
-      "surfaceSubtle": "brand guidebook p.10 Light gray PMS 663 (owner role: raised/hover/table header)",
-      "ink": "brand guidebook p.10 Charcoal PMS 447 (default text)",
+      "surfaceSubtle": "owner palette, light gray (owner role: raised/hover/table header)",
+      "ink": "owner palette, charcoal (default text)",
       "muted": "owner table 2026-12-26 (ours)",
-      "border": "brand guidebook p.10 PMS 663 (owner role: dividers)",
-      "borderStrong": "brand guidebook p.10 Gray PMS 430 (owner role: input borders, idle icons)",
-      "interaction": "brand guidebook p.10 PMS 7690 (text on white)",
-      "interactionHover": "brand guidebook p.10 Dark blue PMS 7694 (owner: primary hover)",
-      "linkOnRaised": "brand guidebook p.10 PMS 7694 (owner role)",
+      "border": "owner palette (owner role: dividers)",
+      "borderStrong": "owner palette, gray (owner role: input borders, idle icons)",
+      "interaction": "owner palette (text on white)",
+      "interactionHover": "owner palette, dark blue (owner: primary hover)",
+      "linkOnRaised": "owner palette (owner role)",
       "selected": "DERIVED, not from the package (coordinator): 6% #0076A9 over #FFFFFF; #0076A9 text on it 4.66:1",
-      "selectedMarker": "brand guidebook p.10 PMS 7690 (owner role)",
-      "focus": "brand guidebook p.10 PMS 7690 (owner role)",
-      "primary": "brand guidebook p.10 PMS 7690 / white / PMS 7694 (owner roles)",
-      "header": "brand guidebook p.10 PMS 7694 + white; white focus ring (owner rule)",
-      "chartAccent": "brand guidebook p.10 Blue PMS 2925 (owner role)",
-      "warningMarker": "brand guidebook p.10 Rust PMS 1595 (owner role)",
+      "selectedMarker": "owner palette (owner role)",
+      "focus": "owner palette (owner role)",
+      "primary": "owner palette, blue / white / dark blue (owner roles)",
+      "header": "owner palette, dark blue plus white; white focus ring (owner rule)",
+      "chartAccent": "owner palette, blue (owner role)",
+      "warningMarker": "owner palette, rust (owner role)",
       "unknown": "owner table 2026-12-26 (ours)",
       "status.*.fg": "owner table (ours): success #1E7B4A, danger #B3261E, warning text #A8480F, unknown #5B646A; info = interaction (DERIVED)",
-      "status.*.bg": "token file proposed.3 values kept (decision B item 3), except info.bg = selected (DERIVED; proposed.3 #E6F1F8 gives 4.40:1) and neutral.bg = PMS 663",
-      "status.*.border": "proposed.3 kept; warning = warning marker, neutral = PMS 430",
-      "rowHover": "DERIVED, not from the package (owner decision 2026-12-26 item 2: adjust the background): PMS 663 #E6E2E7 mixed 46% with white, the closest value where every status/link/muted text passes 4.5:1 (success 4.73, info 4.53). #E6E2E7 stays for raised surfaces and table headers, which carry no status or link text."
+      "status.*.bg": "token file proposed.3 values kept (decision B item 3), except info.bg = selected (DERIVED; proposed.3 #E6F1F8 gives 4.40:1) and neutral.bg = palette light gray",
+      "status.*.border": "proposed.3 kept; warning = warning marker, neutral = palette gray",
+      "rowHover": "DERIVED, not from the package (owner decision 2026-12-26 item 2: adjust the background): the palette light gray #E6E2E7 mixed 46% with white, the closest value where every status/link/muted text passes 4.5:1 (success 4.73, info 4.53). #E6E2E7 stays for raised surfaces and table headers, which carry no status or link text."
     },
     "dark": {
       "canvas": "owner table 2026-12-26 (ours)",
       "surface": "owner table 2026-12-26 (ours)",
       "surfaceSubtle": "owner table 2026-12-26 (ours)",
-      "ink": "brand guidebook p.10 PMS 663 (owner role)",
+      "ink": "owner palette (owner role)",
       "muted": "owner table 2026-12-26 (ours)",
       "border": "owner table 2026-12-26 (ours)",
-      "borderStrong": "brand guidebook p.10 PMS 430 (owner role)",
+      "borderStrong": "owner palette (owner role)",
       "interaction": "owner table 2026-12-26 (ours)",
       "interactionHover": "DERIVED, not from the package (coordinator): same as interaction; hover shown by underline",
       "linkOnRaised": "owner table 2026-12-26 (ours)",
       "selected": "DERIVED, not from the package (coordinator): 10% #009BDF over #1D2429; #4DB9E9 text on it 6.17:1",
-      "selectedMarker": "brand guidebook p.10 PMS 2925 (owner role)",
-      "focus": "brand guidebook p.10 PMS 2925 (owner role)",
+      "selectedMarker": "owner palette (owner role)",
+      "focus": "owner palette (owner role)",
       "primary": "as light (owner table)",
       "header": "as light (owner table)",
-      "chartAccent": "brand guidebook p.10 PMS 2925",
-      "warningMarker": "brand guidebook p.10 Gold PMS 130 (owner role)",
+      "chartAccent": "owner palette, blue",
+      "warningMarker": "owner palette, gold (owner role)",
       "unknown": "owner table 2026-12-26 (ours)",
-      "status.*.fg": "owner table: success #5CC48D, danger #FF8A80 (ours), warning #F6A800 (PMS 130); info = interaction (DERIVED)",
+      "status.*.fg": "owner table: success #5CC48D, danger #FF8A80 (ours), warning #F6A800 (palette gold); info = interaction (DERIVED)",
       "status.*.bg": "proposed.3 kept; neutral.bg = surfaceSubtle",
-      "status.*.border": "proposed.3 kept; warning = PMS 130, neutral = PMS 430",
+      "status.*.border": "proposed.3 kept; warning = palette gold, neutral = palette gray",
       "rowHover": "owner table (ours) #263038 (raised/hover); all status text passes on it"
     }
   },
   "forbidden": {
     "colors": [
-      "#00152E (recruiting only, guidebook p.11)",
-      "#E95FBE (recruiting gradient only, guidebook p.11)"
+      "#00152E (recruiting only, owner rule)",
+      "#E95FBE (recruiting gradient only, owner rule)"
     ],
     "neverTextOnLight": [
       "#009BDF",

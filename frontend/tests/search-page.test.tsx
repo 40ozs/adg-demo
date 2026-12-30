@@ -65,7 +65,7 @@ const results = (over: Partial<SearchResults> = {}): SearchResults => ({
 
 async function show(data: SearchResults, params: { q?: string; sort?: string } = { q: "fin" }) {
   vi.mocked(adg.search).mockResolvedValue({ ok: true, data } as never);
-  vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: false, failure: { kind: "network" } } as never);
+  vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: true, data: { health: "healthy", summary: "Current.", concerns: [], collectors: [] } } as never);
   render(await SearchPage({ searchParams: Promise.resolve(params) }));
 }
 
@@ -165,7 +165,7 @@ describe("the search page", () => {
           ? { ok: true, data: results() }
           : { ok: false, failure: { kind: "invalid_request", status: 422, code: "invalid_sort", message: "refused" } },
       )) as never);
-    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: false, failure: { kind: "network" } } as never);
+    vi.mocked(adg.fetchCollectionStatus).mockResolvedValue({ ok: true, data: { health: "healthy", summary: "Current.", concerns: [], collectors: [] } } as never);
     render(await SearchPage({ searchParams: Promise.resolve({ q: "fin", sort: "detail" }) }));
     expect(adg.search).toHaveBeenNthCalledWith(1, "t", "fin", "detail");
     expect(adg.search).toHaveBeenNthCalledWith(2, "t", "fin");

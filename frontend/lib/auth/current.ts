@@ -15,7 +15,7 @@ import { cache } from "react";
 import { fetchPrincipal } from "@/lib/api/adg";
 import type { ApiFailure } from "@/lib/api/client";
 import type { Principal } from "@/lib/contracts";
-import { SESSION_COOKIE, decodeSession, type Session, type SessionState } from "@/lib/auth/session";
+import { SESSION_COOKIE, SIGNED_OUT_COOKIE, decodeSession, type Session, type SessionState } from "@/lib/auth/session";
 
 export async function currentSessionState(): Promise<SessionState> {
   const store = await cookies();
@@ -31,7 +31,8 @@ export type Viewer =
   | { status: "signed-in"; session: Session; principal: Principal }
   /** No session, and the API itself says the caller may read the demo anonymously (D-ADG-10B). */
   | { status: "anonymous"; principal: Principal }
-  | { status: "signed-out"; reason: "no-session" | "expired" | "rejected"; detail?: string }
+  /** `markedSignedOut`: the visitor chose Sign out (the marker cookie), so a public demo does not sign them in again. */
+  | { status: "signed-out"; reason: "no-session" | "expired" | "rejected"; detail?: string; markedSignedOut?: boolean }
   | { status: "unavailable"; failure: ApiFailure };
 
 /**
@@ -46,6 +47,7 @@ export type Viewer =
  */
 export const currentViewer = cache(async function currentViewer(): Promise<Viewer> {
   const state = await currentSessionState();
+  const markedSignedOut = (await cookies()).get(SIGNED_OUT_COOKIE)?.value === "1";
   if (state.status === "absent") {
     // Ask the API who a caller with no credential is. Only the API can say "anonymous": it does
     // so on the opted-in demo release and answers 401 everywhere else, and any failure here is
@@ -55,13 +57,13 @@ export const currentViewer = cache(async function currentViewer(): Promise<Viewe
     if (anonymous.ok && anonymous.data.source === "anonymous") {
       return { status: "anonymous", principal: anonymous.data };
     }
-    return { status: "signed-out", reason: "no-session" };
+    return { status: "signed-out", reason: "no-session", markedSignedOut };
   }
   if (state.status === "expired") {
-    return { status: "signed-out", reason: "expired" };
+    return { status: "signed-out", reason: "expired", markedSignedOut };
   }
   if (state.status === "malformed") {
-    return { status: "signed-out", reason: "rejected", detail: state.detail };
+    return { status: "signed-out", reason: "rejected", detail: state.detail, markedSignedOut };
   }
 
   const result = await fetchPrincipal(state.session.accessToken);
@@ -69,7 +71,7 @@ export const currentViewer = cache(async function currentViewer(): Promise<Viewe
     return { status: "signed-in", session: state.session, principal: result.data };
   }
   if (result.failure.kind === "unauthenticated") {
-    return { status: "signed-out", reason: "rejected", detail: result.failure.detail };
+    return { status: "signed-out", reason: "rejected", detail: result.failure.detail, markedSignedOut };
   }
   return { status: "unavailable", failure: result.failure };
 });

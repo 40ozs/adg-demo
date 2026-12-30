@@ -25,8 +25,8 @@ vi.mock("@/lib/api/adg", () => ({
 import * as adg from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
 import { isSameOrigin } from "@/lib/auth/origin";
-import { SESSION_COOKIE } from "@/lib/auth/session";
-import type { EbmError } from "@/lib/contracts";
+import { SESSION_COOKIE, SIGNED_OUT_COOKIE } from "@/lib/auth/session";
+import type { AuthConfig, EbmError } from "@/lib/contracts";
 import * as devLogin from "@/app/api/auth/dev-login/route";
 import * as logout from "@/app/api/auth/logout/route";
 import * as oidcCallback from "@/app/api/auth/oidc/callback/route";
@@ -39,6 +39,21 @@ import * as watches from "@/app/api/watches/route";
 import * as watch from "@/app/api/watches/[watchId]/route";
 
 const APP = "http://localhost:3000";
+
+function authConfig(environment: string): AuthConfig {
+  return {
+    mode: "development",
+    development: true,
+    environment,
+    issuer: null,
+    client_id: null,
+    authorization_endpoint: null,
+    token_endpoint: null,
+    scopes: [],
+    development_accounts: ["viewer"],
+    roles: [],
+  };
+}
 const SESSION = { accessToken: "old-token", expiresAt: "2099-01-01T00:00:00Z", mode: "development" as const };
 const params = { params: Promise.resolve({ simulationId: "s1", watchId: "w1" }) };
 
@@ -68,6 +83,7 @@ beforeEach(() => {
   vi.stubEnv("ADG_WEB_URL", "");
   vi.mocked(currentSession).mockResolvedValue(null);
   vi.mocked(adg.developmentLogout).mockResolvedValue({ ok: true, data: { signed_out: true } });
+  vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: authConfig("development") });
 });
 
 afterEach(() => {
@@ -215,6 +231,28 @@ describe("a relayed API failure (B17)", () => {
   });
 });
 
+describe("development sign-in only where the deployment names itself development", () => {
+  it.each(["production", "test", "", "staging"])("refuses before calling the API when the environment is %j", async (environment) => {
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: authConfig(environment) });
+
+    const response = await devLogin.POST(request("POST", "/api/auth/dev-login", { origin: APP }));
+
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as EbmError).error.code).toBe("forbidden");
+    expect(adg.developmentLogin).not.toHaveBeenCalled();
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("relays a failure to read the configuration, and still does not sign in", async () => {
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: false, failure: { kind: "unreachable", status: null, message: "m" } });
+
+    const response = await devLogin.POST(request("POST", "/api/auth/dev-login", { origin: APP }));
+
+    expect(response.status).toBe(502);
+    expect(adg.developmentLogin).not.toHaveBeenCalled();
+  });
+});
+
 describe("signing out", () => {
   it("revokes the development token on the API, then clears the cookie", async () => {
     vi.mocked(currentSession).mockResolvedValue(SESSION);
@@ -280,6 +318,21 @@ describe("switching accounts", () => {
 
     expect(response.status).toBe(404);
     expect(adg.developmentLogout).not.toHaveBeenCalled();
+  });
+});
+
+describe("the demo sign-in limit", () => {
+  it("relays the API's 429 with Retry-After and sets no session cookie", async () => {
+    vi.mocked(adg.developmentLogin).mockResolvedValue({
+      ok: false,
+      failure: { kind: "invalid_request", status: 429, message: "m", detail: "Too many sign-ins.", retryAfter: "3" },
+    });
+
+    const response = await devLogin.POST(request("POST", "/api/auth/dev-login", { origin: APP }));
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("3");
+    expect(response.headers.get("set-cookie") ?? "").not.toContain(`${SESSION_COOKIE}=`);
   });
 });
 
@@ -539,5 +592,53 @@ describe("the request id on the OIDC redirects (B19, D-29)", () => {
     expect(response.headers.get("location")).toBe(`${APP}/`);
     expect(response.headers.get("set-cookie")).toContain(SESSION_COOKIE);
     expectHandshakeCleared(response);
+  });
+});
+
+describe("the sign-out marker (a public demo does not sign a visitor straight back in)", () => {
+  const cookieOf = (response: Response, name: string) => response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
+  const login = () =>
+    vi.mocked(adg.developmentLogin).mockResolvedValue({
+      ok: true,
+      data: { access_token: "t", token_type: "Bearer", expires_at: "2099-01-01T00:00:00Z", principal: { subject: "dev:viewer" }, warning: "" } as never,
+    });
+
+  it("logout sets adg_signed_out=1: httpOnly, SameSite=Lax, Path=/, a session cookie, not Secure over http", async () => {
+    const response = await logout.POST(request("POST", "/api/auth/logout", { origin: APP }));
+    const marker = cookieOf(response, SIGNED_OUT_COOKIE) ?? "";
+    expect(marker).toMatch(/^adg_signed_out=1;/);
+    expect(marker).toMatch(/HttpOnly/i);
+    expect(marker).toMatch(/SameSite=lax/i);
+    expect(marker).toMatch(/Path=\//);
+    expect(marker).not.toMatch(/Max-Age|Expires/i);
+    expect(marker).not.toMatch(/Secure/i);
+  });
+
+  it("is Secure exactly when the session cookie is", async () => {
+    vi.stubEnv("ADG_WEB_URL", "https://adg.example");
+    const response = await logout.POST(request("POST", "/api/auth/logout", { origin: "https://adg.example" }));
+    expect(cookieOf(response, SIGNED_OUT_COOKIE)).toMatch(/Secure/i);
+    expect(cookieOf(response, SESSION_COOKIE)).toMatch(/Secure/i);
+  });
+
+  it("logout sets it even when the API call fails", async () => {
+    vi.mocked(currentSession).mockResolvedValue(SESSION);
+    vi.mocked(adg.developmentLogout).mockResolvedValue({ ok: false, failure: { kind: "unreachable", status: null, message: "down" } });
+    const response = await logout.POST(request("POST", "/api/auth/logout", { origin: APP }));
+    expect(cookieOf(response, SIGNED_OUT_COOKIE)).toMatch(/^adg_signed_out=1;/);
+  });
+
+  it("a successful dev-login clears it", async () => {
+    login();
+    const response = await devLogin.POST(request("POST", "/api/auth/dev-login", { origin: APP }));
+    expect(response.status).toBe(200);
+    expect(cookieOf(response, SIGNED_OUT_COOKIE)).toMatch(/^adg_signed_out=;.*Max-Age=0/);
+  });
+
+  it("a refused dev-login does not touch it", async () => {
+    vi.mocked(adg.developmentLogin).mockResolvedValue({ ok: false, failure: { kind: "invalid_request", status: 429, message: "slow down", detail: "Too many." } });
+    const response = await devLogin.POST(request("POST", "/api/auth/dev-login", { origin: APP }));
+    expect(response.status).toBe(429);
+    expect(cookieOf(response, SIGNED_OUT_COOKIE)).toBeUndefined();
   });
 });

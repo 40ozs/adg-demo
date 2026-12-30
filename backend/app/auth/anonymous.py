@@ -31,7 +31,6 @@ import asyncio
 import logging
 import math
 import time
-from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from types import MappingProxyType
 from typing import Any, Final, NoReturn
@@ -41,6 +40,7 @@ from fastapi import HTTPException, Request, status
 from app.auth.client_identity import client_key
 from app.auth.principal import AuthenticatedPrincipal
 from app.auth.roles import Capability, Role, capabilities_for
+from app.auth.token_buckets import MAX_BUCKET_KEYS, TokenBuckets
 from app.config import Settings
 from app.runtime_mode import RuntimeMode
 
@@ -106,32 +106,8 @@ MARKER_RECHECK_SECONDS: Final = 30.0
 #: A request presenting either of these is a credential attempt, never anonymous.
 _CREDENTIAL_HEADERS: Final = ("authorization", "x-adg-collector-key")
 MAX_QUERY_BYTES: Final = 1024
-_MAX_BUCKET_KEYS: Final = 10_000
-
-
-class _TokenBuckets:
-    """A bounded table of token buckets: ``per_minute`` tokens, refilled continuously."""
-
-    def __init__(self, per_minute: int, clock: Callable[[], float]) -> None:
-        self._capacity = float(per_minute)
-        self._rate = per_minute / 60.0
-        self._clock = clock
-        self._state: OrderedDict[str, tuple[float, float]] = OrderedDict()
-
-    def take(self, key: str) -> float:
-        """0.0 when a token was taken, else the seconds until one is available."""
-        now = self._clock()
-        tokens, stamp = self._state.pop(key, (self._capacity, now))
-        tokens = min(self._capacity, tokens + (now - stamp) * self._rate)
-        wait = 0.0
-        if tokens >= 1.0:
-            tokens -= 1.0
-        else:
-            wait = (1.0 - tokens) / self._rate
-        self._state[key] = (tokens, now)
-        while len(self._state) > _MAX_BUCKET_KEYS:  # bounded memory: evict the least recent
-            self._state.popitem(last=False)
-        return wait
+_MAX_BUCKET_KEYS: Final = MAX_BUCKET_KEYS  # kept for the existing cap test
+_TokenBuckets = TokenBuckets
 
 
 class AnonymousGate:

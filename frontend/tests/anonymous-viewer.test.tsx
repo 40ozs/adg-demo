@@ -86,7 +86,7 @@ describe("currentViewer without a session", () => {
 
   it("is the signed-out screen when the API refuses (every deployment but the demo)", async () => {
     vi.mocked(adg.fetchPrincipal).mockResolvedValue(unauthenticated);
-    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "no-session" });
+    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "no-session", markedSignedOut: false });
   });
 
   it("is the signed-out screen when the API cannot be reached", async () => {
@@ -94,7 +94,7 @@ describe("currentViewer without a session", () => {
       ok: false,
       failure: { kind: "unreachable", status: null, message: "down" },
     });
-    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "no-session" });
+    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "no-session", markedSignedOut: false });
   });
 
   it("does not take any other principal for an anonymous one", async () => {
@@ -102,7 +102,7 @@ describe("currentViewer without a session", () => {
       ok: true,
       data: { ...ANONYMOUS, source: "development", subject: "dev:viewer" },
     });
-    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "no-session" });
+    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "no-session", markedSignedOut: false });
   });
 });
 
@@ -134,7 +134,7 @@ describe("currentViewer with a session cookie", () => {
 
   it("an expired session says so and is not turned into an anonymous view", async () => {
     cookieJar.value = encodeSession({ ...session, expiresAt: "2000-01-01T00:00:00Z" });
-    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "expired" });
+    expect(await currentViewer()).toEqual({ status: "signed-out", reason: "expired", markedSignedOut: false });
     expect(adg.fetchPrincipal).not.toHaveBeenCalled();
   });
 
@@ -182,6 +182,13 @@ describe("the shell for an anonymous visitor", () => {
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
     expect(screen.queryByRole("search")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /sign out/i })).not.toBeInTheDocument();
+  });
+
+  it("offers no persona list, but still warns, when the API reports development sign-in without naming the environment", async () => {
+    await renderShell({ ...development, environment: "production" });
+    expect(screen.queryByLabelText("Demo persona")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Development authentication. This deployment issues its own tokens");
+    expect(screen.getByRole("alert")).toHaveTextContent("Environment: production.");
   });
 
   it("keeps the development-authentication warning verbatim", async () => {

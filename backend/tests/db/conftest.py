@@ -120,7 +120,9 @@ def _migrate() -> str:
 
 @pytest.fixture
 def db_settings(migrated_database: str) -> Settings:
-    return build_settings(environment="test", log_format="text", database_url=migrated_database)
+    return build_settings(
+        environment="development", log_format="text", database_url=migrated_database
+    )
 
 
 @pytest.fixture

@@ -66,10 +66,10 @@ export async function GET(
   }
 
   const search = new URL(request.url).searchParams;
-  const query: Record<string, readonly string[]> = {};
-  for (const key of new Set(search.keys())) {
-    query[key] = search.getAll(key);
-  }
+  // fromEntries, not assignment: `query["__proto__"] = ...` would set a prototype and drop the parameter.
+  const query: Record<string, readonly string[]> = Object.fromEntries(
+    [...new Set(search.keys())].map((key) => [key, search.getAll(key)]),
+  );
   const result = await apiRequest<unknown>(`/${joined}`, {
     token: session.accessToken,
     query,

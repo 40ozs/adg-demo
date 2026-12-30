@@ -4,8 +4,9 @@ import { fetchCollectionCoverage, fetchCollectionStatus, fetchRuntime } from "@/
 import { fetchAccessExplanation } from "@/lib/api/explain";
 import { accessHref, ACCESS_VIEWS, parseView, type AccessQuestion, type AccessView } from "@/lib/access-view";
 import { currentViewer } from "@/lib/auth/current";
-import { classify, coverageCaveat } from "@/lib/state";
+import { classify, collectionCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { AccessComposer } from "@/components/AccessComposer";
 import { AnswerCoveragePanel } from "@/components/Coverage";
 import { CautionPanel, ExplanationHeader, LayerPanel, RemovalPanel, VerdictPanel } from "@/components/Explanation";
@@ -78,6 +79,7 @@ export async function AccessWorkspace({
           See who can reach a resource, what an identity can reach, and the access paths that explain why. An answer is
           always about one identity and one directory. Name both.
         </p>
+        {await CollectionNotice({ token: viewer.session.accessToken })}
         <div className="card">{composer}</div>
         {question.principal === "" && question.resource === "" && (
           <>
@@ -167,7 +169,7 @@ export async function AccessWorkspace({
       )}
       {tabs}
 
-      <CoverageCaveat caveat={coverageCaveat(coverageData)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
 
       {view === "answer" && (
         <>

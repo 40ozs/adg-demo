@@ -24,6 +24,7 @@ import {
   fetchRuntime,
 } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
+import { developmentSignInAvailable } from "@/lib/auth/development";
 import { RoleAdviceBanner } from "@/components/Banners";
 import {
   CoverageWarning,
@@ -73,7 +74,7 @@ export default async function OverviewPage({
     // A public demo opens with one action; every other deployment keeps the plain sign-in notice.
     if (viewer.status === "signed-out") {
       const auth = await fetchAuthConfig();
-      if (auth.ok && auth.data.development && auth.data.visitor_account) {
+      if (auth.ok && developmentSignInAvailable(auth.data) && auth.data.visitor_account) {
         const visitor = auth.data.visitor_account;
         return <DemoLanding account={visitor} others={auth.data.development_accounts.some((name) => name !== visitor)} />;
       }
@@ -84,9 +85,13 @@ export default async function OverviewPage({
         {params.error && (
           <div className="banner banner-error" role="alert">
             <h2>Sign-in did not complete</h2>
-            <p>{params.detail ?? "The identity provider returned an error."}</p>
+            <p>You are not signed in. Use Sign in to try again.</p>
             <p className="muted">
-              Reference: <code>{params.error}</code>
+              {/* The address is writable by anyone, and the text may be ADG's or the provider's: shown as unverified. */}
+              Details from the sign-in attempt (not verified): {params.detail ?? "none."}
+            </p>
+            <p className="muted">
+              If it keeps failing, give an administrator this reference: <code>{params.error}</code>
             </p>
           </div>
         )}

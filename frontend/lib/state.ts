@@ -21,6 +21,7 @@
  */
 
 import type { ApiFailure, ApiResult } from "@/lib/api/client";
+import { ageSentence } from "@/lib/collection-age";
 import type { CollectionStatus } from "@/lib/contracts";
 
 export type ViewState<T> =
@@ -174,6 +175,15 @@ function emptyState<T>(subject: string, coverage: CollectionStatus | null): View
         explanation: `${coverage.summary} Open Collectors for the detail.`,
       };
     case "healthy":
+      // Healthy by the API's verdict, but old by the clock: the emptiness is not yet an answer.
+      if (coverage.age !== undefined) {
+        return {
+          kind: "empty",
+          reason: "collection-incomplete",
+          headline: `No ${subject} found — collection is old`,
+          explanation: `${ageSentence(coverage.age)} This emptiness may be out of date. Open Collectors for the detail.`,
+        };
+      }
       return {
         kind: "empty",
         reason: "no-matches",
@@ -200,13 +210,13 @@ export function coverageCaveat(coverage: CollectionStatus | null): Caveat | null
       return {
         severity: "warning",
         headline: "Part of the estate is unobserved",
-        explanation: `${coverage.summary} What is shown may be only part of the picture.`,
+        explanation: `${coverage.summary} What is shown may be only part of the picture.${ageNote(coverage)}`,
       };
     case "incomplete":
       return {
         severity: "warning",
         headline: "Collection is incomplete",
-        explanation: coverage.summary,
+        explanation: `${coverage.summary}${ageNote(coverage)}`,
       };
     case "no_data":
       return {
@@ -215,6 +225,38 @@ export function coverageCaveat(coverage: CollectionStatus | null): Caveat | null
         explanation: coverage.summary,
       };
     case "healthy":
-      return null;
+      return ageCaveat(coverage);
   }
+}
+
+/** The warning for a collection whose scopes last ran long ago, whatever the API's verdict says; null when none did. */
+export function ageCaveat(coverage: CollectionStatus | null): Caveat | null {
+  return coverage?.age === undefined
+    ? null
+    : { severity: "warning", headline: "Collection is old", explanation: ageSentence(coverage.age) };
+}
+
+/** The caveat for a whole collection-status read: what the API's verdict says, or that it could not be read. Null for no read (a demo). */
+export function collectionCaveat(status: ApiResult<CollectionStatus> | null): Caveat | null {
+  if (status === null) {
+    return null;
+  }
+  return status.ok ? coverageCaveat(status.data) : unreadCaveat(status);
+}
+
+const ageNote = (coverage: CollectionStatus): string => (coverage.age === undefined ? "" : ` ${ageSentence(coverage.age)}`);
+
+const UNREAD: Caveat = {
+  severity: "warning",
+  headline: "Collection status could not be read",
+  explanation:
+    "ADG could not check whether collection has run, so what is shown here cannot be taken as complete, and an empty list cannot be interpreted.",
+};
+
+/** The warning for a status read that failed; null when it read, when it was not asked for (a demo), or when the account may not read it (the page's own refusal says so). */
+export function unreadCaveat(status: ApiResult<CollectionStatus> | null): Caveat | null {
+  if (status === null || status.ok) {
+    return null;
+  }
+  return status.failure.kind === "forbidden" || status.failure.kind === "unauthenticated" ? null : UNREAD;
 }

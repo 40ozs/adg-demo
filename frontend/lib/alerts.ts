@@ -114,8 +114,10 @@ export interface QueueNotice {
  * The order of the checks is the order of severity, and abandonment comes first: an
  * abandoned delivery is the one state that means somebody was meant to be told and was not,
  * and it does not clear itself.
+ *
+ * Outside a demo a quiet feed is never called a quiet estate: this reads delivery only, and says so.
  */
-export function queueNotice(queue: AlertQueueResponse): QueueNotice {
+export function queueNotice(queue: AlertQueueResponse, outsideDemo = false): QueueNotice {
   if (queue.abandoned > 0) {
     return {
       tone: "error",
@@ -147,9 +149,11 @@ export function queueNotice(queue: AlertQueueResponse): QueueNotice {
   return {
     tone: "ok",
     headline: "Everything raised has been delivered",
-    explanation:
-      "Nothing is waiting and nothing was abandoned. A quiet feed below therefore means a " +
-      "quiet estate rather than a pipeline that stopped.",
+    explanation: outsideDemo
+      ? "Nothing is waiting and nothing was abandoned. That covers delivery only: a quiet feed below does not " +
+        "mean nothing happened."
+      : "Nothing is waiting and nothing was abandoned. A quiet feed below therefore means a " +
+        "quiet estate rather than a pipeline that stopped.",
   };
 }
 

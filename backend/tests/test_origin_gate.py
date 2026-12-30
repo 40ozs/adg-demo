@@ -8,8 +8,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app import main as main_module
 from app import origin_gate
 from app.__main__ import LOOP_FACTORY
+from app.config import get_settings
 from app.origin_gate import OriginGate
 
 KEY = "k" * 40
@@ -84,9 +86,15 @@ def test_the_gated_api_is_served_like_python_m_app(monkeypatch: pytest.MonkeyPat
         captured.update(kwargs)
 
     monkeypatch.setenv("ADG_ORIGIN_KEY", KEY)
+    # The served API is built here, and development sign-in (the default) must be named.
+    monkeypatch.setenv("ADG_ENVIRONMENT", "development")
+    monkeypatch.setattr(main_module, "_app", None)
     monkeypatch.setattr("app.origin_gate.uvicorn.run", fake_run)
-
-    origin_gate.main(["--host", "0.0.0.0", "--port", "8000"])
+    get_settings.cache_clear()
+    try:
+        origin_gate.main(["--host", "0.0.0.0", "--port", "8000"])
+    finally:
+        get_settings.cache_clear()
 
     assert isinstance(captured["app"], OriginGate)
     assert (captured["host"], captured["port"]) == ("0.0.0.0", 8000)

@@ -14,7 +14,7 @@ import { recentOwner } from "@/lib/recent-owner";
 import type { NtfsResourceDetailView } from "@/lib/contracts";
 import { hrefWith } from "@/lib/paging";
 import { directoryHref, resourceBreadcrumb, shareHref } from "@/lib/resources";
-import { classify, coverageCaveat } from "@/lib/state";
+import { classify, collectionCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
 import { FactList, Maybe, NoteList, NotReported, Provenance } from "@/components/Facts";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -116,7 +116,7 @@ export default async function DirectoryPage({
         {resource.path} <span className="title-kind">{resource.resource_kind}</span>
       </h1>
 
-      <CoverageCaveat caveat={coverageCaveat(coverageData)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
 
       <NoteList notes={[...daclNotes(resource), ...storedEntryNotes(resource)]} />
 

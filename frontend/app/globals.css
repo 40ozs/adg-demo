@@ -21,7 +21,7 @@
  */
 /*
  * COLOURS. One token set for CSW, ADG and OGWA: tests/fixtures/ebm-design-tokens.json (the owner-supplied
- * brand identity guidebook p.10 plus the owner role table). These are the ONLY literal colours in this app's CSS;
+ * palette and role table). These are the ONLY literal colours in this app's CSS;
  * tests/colours-static.test.ts fails on any other, and tests/browser/colours-rendered.mjs reads the rendered values.
  * enterprise-ui's own palette (--eui-color-*) is replaced here; its styles.css loads after this file, so each block
  * has the higher specificity of :root[data-eui-theme] / :root:not([data-eui-theme]).
@@ -649,6 +649,7 @@ dl.facts dd {
 /* The one environment label, identical in CSW, ADG and OGWA (CSW's computed style): outlined on the header blue.
    The Menu panel's full wording (.nav-env) is the same label. */
 .demo-indicator summary,
+.env-label,
 .nav-extras .nav-env {
   display: inline-flex;
   gap: 6px;
@@ -666,6 +667,12 @@ dl.facts dd {
   white-space: nowrap;
   cursor: pointer;
   list-style: none;
+}
+
+/* Plain text, not a control: it keeps the demo label's look but not its pointer. */
+.env-label {
+  flex-shrink: 0;
+  cursor: default;
 }
 
 .demo-indicator summary::-webkit-details-marker {

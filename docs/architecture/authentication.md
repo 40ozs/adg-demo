@@ -93,6 +93,14 @@ PyJWT refuses to sign one — and asserts it is rejected. It does the same for `
 `Settings` refuses to construct rather than starting a process with a hole in it:
 
 - `ADG_AUTH_MODE=development` with `ADG_ENVIRONMENT=production`.
+- Development sign-in in production runtime mode unless `ADG_ENVIRONMENT=development` is set
+  explicitly: missing, blank, `test` or unknown refuse. `ADG_AUTH_MODE` defaults to development, so
+  this is what stops an API started with neither setting from serving a front door that checks
+  nothing. It is checked when the API is created (`create_app`), not when `Settings` is built, so
+  alembic and `app.operations` need no `ADG_ENVIRONMENT`; `app.main:app` is built when served, not
+  on import. The demo (`ADG_RUNTIME_MODE=demo`) is public by design and is not affected. The web
+  tier applies the same rule to `GET /auth/config`: development sign-in is offered only when the
+  API reports `development` and `environment` is exactly `development`.
 - `ADG_AUTH_MODE=oidc` without issuer, audience, and JWKS URL — all three named at once.
 - An issuer or JWKS URL that is not `https`.
 - A collector key shorter than 32 characters, or a duplicate key id.
@@ -115,6 +123,27 @@ The OIDC authorization-code flow with PKCE lives in `frontend/lib/auth/oidc.ts` 
 functions, with the route handlers in `frontend/app/api/auth/oidc/`. `state` is compared in
 constant time against a short-lived `httpOnly` cookie, and the handshake cookies are cleared
 on every path, success or failure.
+
+After sign-in the person returns to the page they asked for, filters included. The header's Sign in
+link, when clicked, stores the page's path, query and fragment in a five-minute cookie
+(`adg_oidc_return`, `Path=/api/auth/oidc`, `SameSite=Lax`, `Secure` on https). The path is never in
+the start address (proxies log addresses) and is never logged. The callback reads the cookie, clears
+it on every outcome, and on success redirects to it only if `safeReturnPath`
+(`frontend/lib/auth/return-path.ts`) accepts it: a path inside ADG, with no scheme or host, no `//`,
+no backslash, control character or whitespace, no encoded slash, backslash, dot segment or control
+character in the path at any depth of encoding, and not `/api`, `/auth`, `/login`, `/health` or
+`/_next`. Anything else, or a missing or malformed cookie, is the Overview, never a failed sign-in.
+The state, PKCE and token checks are unchanged. Without script the link still works and lands on the
+Overview.
+
+By default the sign-in asks for the API's `<client id>/.default` scope, which is Entra ID's
+form. For Okta or AD FS set `ADG_OIDC_REQUEST_SCOPES` on the web tier to the space-separated
+scopes the provider expects (for example `openid profile email adg.access` on an Okta custom
+authorization server). Exactly those scopes are sent in the authorize and token requests and
+nothing is appended. The token, issuer, audience, state and PKCE checks do not change.
+Once `ADG_OIDC_REQUEST_SCOPES` is set, the API's `ADG_OIDC_SCOPES` no longer affects the request.
+ADG sends no nonce and reads no ID token: it uses the access token only. A nonce check must be
+added if ADG ever reads an ID token.
 
 **Not verified against a real tenant.** The pure parts are unit-tested; the round trip
 through Entra ID has never been executed. See the Phase 6A handoff for what that leaves open.

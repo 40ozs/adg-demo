@@ -4,8 +4,10 @@ import { useRouter } from "next/navigation";
 import type { JSX } from "react";
 import { useId, useState } from "react";
 
+import { useDemoEntry } from "@/components/DemoEntry";
 import { SignOutButton } from "@/components/SignOutButton";
 import { accountOptionLabel, rolesStatement } from "@/lib/auth/accounts";
+import { returnCookie } from "@/lib/auth/return-path";
 import { signInAs } from "@/lib/auth/sign-in";
 
 /**
@@ -31,6 +33,7 @@ export function PersonaControl({
   enterprise: boolean;
 }): JSX.Element {
   const router = useRouter();
+  const opening = useDemoEntry()?.phase === "opening";
   const selectId = useId();
   const [selected, setSelected] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,7 +56,15 @@ export function PersonaControl({
     return (
       <div className="persona">
         <p className="persona-active persona-state">Not signed in</p>
-        <a className="button button-primary" href="/api/auth/oidc/start">
+        {/* The page asked for travels in a short-lived cookie, never in this address (proxies log addresses). Without
+            script the link still works and lands on the Overview. */}
+        <a
+          className="button button-primary"
+          href="/api/auth/oidc/start"
+          onClick={() => {
+            document.cookie = returnCookie(window.location);
+          }}
+        >
           Sign in
         </a>
       </div>
@@ -77,6 +88,17 @@ export function PersonaControl({
     } finally {
       setBusy(false);
     }
+  }
+
+  // The public demo is opening by itself: not "Not signed in" (the page body is the live region).
+  if (opening) {
+    return (
+      <div className="persona">
+        <p className="persona-active persona-state" aria-hidden="true">
+          Opening the demo…
+        </p>
+      </div>
+    );
   }
 
   // Nothing to choose (the hosted viewer-only demo offers only its visitor account): say so and show no dead picker.

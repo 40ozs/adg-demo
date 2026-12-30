@@ -138,6 +138,14 @@ describe("the queue notice", () => {
     expect(notice.tone).toBe("ok");
     expect(notice.explanation).toMatch(/quiet estate/);
   });
+
+  it("says a quiet feed covers delivery only when collection is in doubt", () => {
+    const notice = queueNotice(queue(), true);
+
+    expect(notice.explanation).toMatch(/covers delivery only/);
+    expect(notice.explanation).toMatch(/does not mean nothing happened/);
+    expect(notice.explanation).not.toMatch(/quiet estate/);
+  });
 });
 
 describe("the delivery destination notice", () => {

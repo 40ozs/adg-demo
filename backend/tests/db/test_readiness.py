@@ -26,11 +26,9 @@ def test_readiness_endpoint_reports_ready_against_the_migrated_database(
         "name": "postgresql",
         "ok": True,
         "latency_ms": postgresql["latency_ms"],
-        "error": None,
     }
     assert alembic_head == {
         "name": "alembic_head",
         "ok": True,
         "latency_ms": alembic_head["latency_ms"],
-        "error": None,
     }

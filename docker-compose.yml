@@ -31,7 +31,9 @@ services:
       context: .
       dockerfile: docker/Dockerfile.backend
     environment:
-      ADG_ENVIRONMENT: ${ADG_ENVIRONMENT:-development}
+      # No default, on purpose: development sign-in needs this named explicitly, so a missing value must refuse
+      # to start rather than quietly become development. Set it in .env (.env.example does).
+      ADG_ENVIRONMENT: ${ADG_ENVIRONMENT}
       # production | demo. A demo is started with docker-compose.demo.yml layered over this
       # file, never by flipping this value on a stack that holds real data.
       ADG_RUNTIME_MODE: ${ADG_RUNTIME_MODE:-production}
@@ -98,6 +100,11 @@ services:
       ADG_WEB_URL: ${ADG_WEB_URL:-http://localhost:3000}
       # Optional confidential-client secret. Never NEXT_PUBLIC_*: it must not reach a browser.
       ADG_OIDC_CLIENT_SECRET: ${ADG_OIDC_CLIENT_SECRET:-}
+      # Scopes to request instead of Entra's default. Blank keeps the default.
+      ADG_OIDC_REQUEST_SCOPES: ${ADG_OIDC_REQUEST_SCOPES:-}
+      # Header label such as DEV (blank: none), and how many days old a collection scope's latest run may be (blank: 7).
+      ADG_ENVIRONMENT_LABEL: ${ADG_ENVIRONMENT_LABEL:-}
+      ADG_COLLECTION_MAX_AGE_DAYS: ${ADG_COLLECTION_MAX_AGE_DAYS:-}
     ports:
       - "${ADG_WEB_PORT:-3000}:3000"
     depends_on:

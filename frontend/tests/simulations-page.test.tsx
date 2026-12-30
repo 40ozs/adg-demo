@@ -56,6 +56,8 @@ vi.mock("@/lib/api/adg", () => ({
   fetchSimulationVocabulary: vi.fn(),
   fetchDemoPolicy: vi.fn(async () => []),
 }));
+// The collection notice is covered in collection-notices.test.tsx.
+vi.mock("@/components/CollectionNotice", () => ({ CollectionNotice: vi.fn(() => Promise.resolve(null)) }));
 
 import * as adg from "@/lib/api/adg";
 import { mockApi } from "./list-support";

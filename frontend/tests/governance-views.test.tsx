@@ -584,6 +584,16 @@ describe("the campaign's item table", () => {
       `/governance/campaigns/c1?target=${encodeURIComponent("\\\\fs01\\finance")}`,
     );
   });
+
+  it("reads the items once, not on every render (the list used to request them in a loop)", async () => {
+    const api = itemsApi([item()]);
+    render(<CampaignItemsList campaignId="c1" commentRequirement="standard" canDecide={false} fixed={{}} />);
+
+    await screen.findByRole("link", { name: "CONTOSO\\alice" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(api.calls.filter((call) => call.path.endsWith("/items"))).toHaveLength(1);
+  });
 });
 
 describe("the decision history", () => {

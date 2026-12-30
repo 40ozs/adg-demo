@@ -137,7 +137,7 @@ async def measure(sizes: Sequence[int], repeat: int) -> list[Measurement]:
     # so nothing else will have brought it into being. Borrowed from graph_benchmark, which
     # has needed exactly this since it stopped sharing the test database.
     ensure_database(url)
-    settings = build_settings(database_url=url)
+    settings = build_settings(environment="development", database_url=url)
     database = Database(settings)
     application = create_app(settings)
     # Set directly rather than through the lifespan, which is the seam tests/db uses too.

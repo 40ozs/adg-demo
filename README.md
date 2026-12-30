@@ -542,13 +542,13 @@ cd C:\code\adg\backend
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /health/live` | Process liveness. Touches no dependency. |
-| `GET /health/ready` | Readiness; probes PostgreSQL. Returns 503 when a dependency is down. |
+| `GET /health/live` | Process liveness. Touches no dependency. Answers `{"status":"alive"}` only. |
+| `GET /health/ready` | Readiness; probes PostgreSQL. Returns 503 when a dependency is down. Names each dependency and whether it is up, never why: the reason (without secrets) is in the API log. |
 | `GET /version` | Application name, version, and environment. |
-| `GET /docs` | OpenAPI documentation (development). |
+| `GET /docs`, `/redoc`, `/openapi.json` | Interactive API documentation. **Demo mode only**: a production deployment answers 404. The API's contract is the checked-in `docs/contracts/v1/openapi.json` (regenerate with `python -m app.contracts.openapi`). |
 
-> **Everything below requires authentication.** The four endpoints above, plus
-> `GET /auth/config`, are the only ones that answer without a credential. Every other route
+> **Everything below requires authentication.** The endpoints above (the interactive docs in
+> demo mode only), plus `GET /auth/config`, are the only ones that answer without a credential. Every other route
 > needs a bearer token whose principal holds the capability that route declares; ingestion
 > additionally accepts a collector key. See
 > [`docs/architecture/authentication.md`](docs/architecture/authentication.md).
@@ -1055,8 +1055,10 @@ See [`SECURITY.md`](SECURITY.md) and
 belong in source control: `.env.example` is a template, and `.env` is ignored by Git.
 
 The API **refuses to start** with `ADG_AUTH_MODE=development` and
-`ADG_ENVIRONMENT=production`, so a deployment that verifies no credential cannot be shipped
-by accident.
+`ADG_ENVIRONMENT=production`, and with development sign-in in production runtime mode unless
+`ADG_ENVIRONMENT=development` is set explicitly (missing, blank, `test` or unknown refuse), so a
+deployment that verifies no credential cannot be shipped by accident. `ADG_AUTH_MODE` defaults to
+development: a local run needs `ADG_ENVIRONMENT=development` (`.env.example` sets it).
 
 Every log record passes a redaction filter before it is formatted: bearer tokens, JWTs,
 collector keys, `ADG_*` secrets and passwords inside connection strings are replaced with

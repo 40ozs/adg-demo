@@ -6,7 +6,7 @@
  * shared complete-response table over a whole, uncapped response, so their sort is offered.
  */
 import { render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/link", () => ({
   default: ({ children, href, prefetch: _p, ...rest }: { children: React.ReactNode; href: string; prefetch?: boolean }) => (
@@ -70,19 +70,119 @@ describe("Settings: roles and capabilities", () => {
   });
 });
 
+describe("Settings: the Scopes row", () => {
+  const api = { ok: true, data: { mode: "oidc", development: false, environment: "production", issuer: "https://login.example", client_id: "adg", authorization_endpoint: null, token_endpoint: null, scopes: ["openid", "profile"], development_accounts: [], roles: [] } } as never;
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("shows the request-scope override when it is set", async () => {
+    vi.stubEnv("ADG_OIDC_REQUEST_SCOPES", "openid  adg.access");
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue(api);
+    render(await SettingsPage());
+
+    expect(screen.getByText("Scopes").nextElementSibling).toHaveTextContent("openid adg.access");
+  });
+
+  it("shows the API's scopes when it is not set", async () => {
+    vi.stubEnv("ADG_OIDC_REQUEST_SCOPES", "");
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue(api);
+    render(await SettingsPage());
+
+    expect(screen.getByText("Scopes").nextElementSibling).toHaveTextContent("openid profile");
+  });
+});
+
+describe("Status: internal addresses", () => {
+  const REACHABLE = {
+    reachable: true,
+    version: { name: "adg", version: "2.2.0", environment: "production", runtime_mode: "production" },
+    readiness: {
+      status: "not_ready",
+      runtime_mode: "production",
+      data_source: "collectors",
+      dependencies: [{ name: "postgresql", ok: false, latency_ms: 0 }],
+    },
+  } as never;
+  const UNREACHABLE = { reachable: false, error: "Could not reach the ADG API at http://api.internal:8000: connect ECONNREFUSED 10.0.0.5:8000" } as never;
+  const config = (development: boolean) => ({ ok: true, data: { development } }) as never;
+  const UNREADABLE = { ok: false, failure: { kind: "unreachable", status: null, message: "" } } as never;
+
+  beforeEach(() => {
+    vi.stubEnv("NEXT_PUBLIC_ADG_API_URL", "https://adg.example.test");
+    vi.stubEnv("ADG_INTERNAL_API_URL", "http://api.internal:8000");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  const signedIn = (capabilities: string[]) =>
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-in", session: { accessToken: "t" }, principal: { capabilities } } as never);
+  const signedOut = () => vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session" } as never);
+
+  it("shows the addresses under development authentication, signed out", async () => {
+    vi.mocked(fetchBackendStatus).mockResolvedValue(REACHABLE);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue(config(true));
+    signedOut();
+    render(await StatusPage());
+
+    expect(screen.getByText(/Browser API base URL/)).toBeInTheDocument();
+    expect(screen.getByText(/Server-side API base URL/)).toBeInTheDocument();
+    expect(screen.getByText("The API's log has the detail.")).toBeInTheDocument();
+  });
+
+  it("shows them to an enterprise viewer who holds settings:read", async () => {
+    vi.mocked(fetchBackendStatus).mockResolvedValue(REACHABLE);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue(config(false));
+    signedIn(["settings:read"]);
+    render(await StatusPage());
+
+    expect(screen.getByText(/Server-side API base URL/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["signed out", () => signedOut()],
+    ["signed in without settings:read", () => signedIn(["risks:read"])],
+  ])("hides the addresses from an enterprise viewer %s, and keeps the state and the log pointer visible", async (_name, who) => {
+    vi.mocked(fetchBackendStatus).mockResolvedValue(REACHABLE);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue(config(false));
+    who();
+    render(await StatusPage());
+
+    expect(screen.getByText("not_ready")).toBeInTheDocument();
+    expect(screen.getByText("down")).toBeInTheDocument();
+    expect(screen.getByText("The API's log has the detail.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/api\.internal|db\.internal|example\.test|base URL/);
+  });
+
+  it("with the API unreachable (so the mode is unknown): no address on the page, the diagnosis in the server log once", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(fetchBackendStatus).mockResolvedValue(UNREACHABLE);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue(UNREADABLE);
+    vi.mocked(currentViewer).mockResolvedValue({ status: "unavailable", failure: { kind: "unreachable", status: null, message: "" } } as never);
+    render(await StatusPage());
+
+    expect(screen.getByText("Backend unreachable")).toBeInTheDocument();
+    expect(screen.getByText(/The ADG API did not respond\. The web server's log has the address it tried and the error\./)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/api\.internal|10\.0\.0\.5|example\.test|stack-up|base URL/);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(log.mock.calls[0][0] as string)).toEqual({
+      event: "adg.status.api_unreachable",
+      error: "Could not reach the ADG API at http://api.internal:8000: connect ECONNREFUSED 10.0.0.5:8000",
+    });
+    log.mockRestore();
+  });
+});
+
 describe("Status: dependencies", () => {
   it("shows each dependency's state, latency and detail", async () => {
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: { development: true } } as never);
     vi.mocked(fetchBackendStatus).mockResolvedValue({
       reachable: true,
       version: { name: "adg", version: "2.2.0", environment: "demo", runtime_mode: "demo" },
       readiness: {
         status: "not_ready",
-        version: "2.2.0",
         runtime_mode: "demo",
         data_source: "synthetic",
         dependencies: [
-          { name: "database", ok: true, latency_ms: 4, error: null },
-          { name: "queue", ok: false, latency_ms: 250, error: "connection refused" },
+          { name: "database", ok: true, latency_ms: 4 },
+          { name: "queue", ok: false, latency_ms: 250 },
         ],
       },
     } as never);
@@ -93,8 +193,29 @@ describe("Status: dependencies", () => {
     const queue = within(table).getByRole("row", { name: /queue/ });
     expect(within(queue).getByText("down")).toBeInTheDocument();
     expect(within(queue).getByText("250 ms")).toBeInTheDocument();
-    expect(within(queue).getByText("connection refused")).toBeInTheDocument();
-    expect(within(within(table).getByRole("row", { name: /database/ })).getByText("up")).toBeInTheDocument();
+    expect(within(queue).getByText("The API's log has the detail.")).toBeInTheDocument();
+    const database = within(table).getByRole("row", { name: /database/ });
+    expect(within(database).getByText("up")).toBeInTheDocument();
+    expect(within(database).getByText("—")).toBeInTheDocument();
+  });
+
+  it("never shows raw failure text, even one that slipped into the body, to a signed-out enterprise visitor", async () => {
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: { development: false } } as never);
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session" } as never);
+    vi.mocked(fetchBackendStatus).mockResolvedValue({
+      reachable: true,
+      version: { name: "adg", version: "2.2.0", environment: "production", runtime_mode: "production" },
+      readiness: {
+        status: "not_ready",
+        runtime_mode: "production",
+        data_source: "collectors",
+        dependencies: [{ name: "database", ok: false, latency_ms: 4, error: "failed to resolve host 'sql.corp.internal'" }],
+      },
+    } as never);
+    render(await StatusPage());
+
+    expect(screen.getByText("down")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/sql\.corp\.internal/);
   });
 });
 
@@ -107,6 +228,16 @@ const side = (outcome: AccessSideView["outcome"], mask: string, label: string): 
   rights: rights(mask, label),
   certainty: outcome === "indeterminate" ? "uncertain" : "certain",
   reason: outcome === "granted" ? "an Allow entry" : "no entry",
+});
+
+describe("Why access changed: a kind from the address", () => {
+  it.each(["constructor", "toString", "__proto__"])("is shown as written when it is an inherited property name (%s)", async (kind) => {
+    vi.mocked(adg.fetchChangeImpact).mockResolvedValue({ ok: false, failure: { kind: "invalid_request", status: 422, message: "Unknown kind." } } as never);
+
+    render(await ChangeImpactPage({ searchParams: Promise.resolve({ kind, key: "k", at: "2026-09-14T09:00:00Z" }) }));
+
+    expect(screen.getByText(new RegExp(`^${kind} ·`))).toBeInTheDocument();
+  });
 });
 
 describe("Why access changed: before and after", () => {

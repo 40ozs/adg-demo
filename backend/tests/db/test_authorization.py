@@ -38,7 +38,7 @@ RUN = {
 @pytest.fixture
 def keyed_settings(migrated_database: str) -> Settings:
     return build_settings(
-        environment="test",
+        environment="development",
         log_format="text",
         database_url=migrated_database,
         collector_api_keys=f"fs01:{COLLECTOR_KEY}",

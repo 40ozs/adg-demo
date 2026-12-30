@@ -168,7 +168,8 @@ const KIND_WORDS: Record<string, string> = {
 };
 
 export function kindWords(kind: string): string {
-  return KIND_WORDS[kind] ?? kind;
+  // The kind can come from the address: an inherited name such as "constructor" is not a kind.
+  return Object.hasOwn(KIND_WORDS, kind) ? KIND_WORDS[kind] : kind;
 }
 
 /** The headline and the sentence a comparison's outcome panel opens with. */

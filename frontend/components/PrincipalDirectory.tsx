@@ -2,6 +2,7 @@ import type { JSX } from "react";
 
 import { currentViewer } from "@/lib/auth/current";
 import type { DirectoryKind } from "@/lib/contracts";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { PrincipalsList } from "@/components/lists/PrincipalsList";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 
@@ -35,6 +36,7 @@ async function render(kind: DirectoryKind): Promise<JSX.Element> {
           Active Directory groups and stay when local groups are excluded.
         </p>
       )}
+      {await CollectionNotice({ token: viewer.session.accessToken })}
       <PrincipalsList kind={kind} />
     </>
   );

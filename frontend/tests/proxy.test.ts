@@ -180,6 +180,16 @@ describe("what the proxy answers", () => {
     expect(sent.searchParams.get("limit")).toBe("5");
   });
 
+  it("forwards a parameter named __proto__ like any other, not as the query object's prototype", async () => {
+    upstream.mockResolvedValue(Response.json({ items: [] }));
+
+    await proxied("/api/adg/api/v1/risks/findings?__proto__=x&constructor=y");
+
+    const sent = new URL(String(upstream.mock.calls[0][0]));
+    expect(sent.searchParams.get("__proto__")).toBe("x");
+    expect(sent.searchParams.get("constructor")).toBe("y");
+  });
+
   it("passes an upstream envelope through byte for byte, with its status and id", async () => {
     const raw =
       '{"detail":"No scan run x.","error":{"code":"not_found",' +

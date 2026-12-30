@@ -11,6 +11,7 @@ import { fetchReportingClock } from "@/lib/reporting-clock";
 import { classify } from "@/lib/state";
 import { ReferenceNotice, StateMessage } from "@/components/Banners";
 import { ChangeTimeline } from "@/components/Changes";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { ChangesList, type ScopeName } from "@/components/lists/ChangesList";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 
@@ -86,6 +87,7 @@ export default async function ChangesPage({
       <p className="muted">
         <Link href="/changes/compare">Compare two points in time</Link>
       </p>
+      {await CollectionNotice({ token: viewer.session.accessToken })}
       <ChangesList clock={clock} scope={scope.scope} />
     </>
   );

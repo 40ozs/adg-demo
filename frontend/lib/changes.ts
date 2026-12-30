@@ -138,7 +138,8 @@ export function kindWording(kind: string): string {
     ntfs_resource: "Directory",
     ntfs_ace: "File-system permission",
   };
-  return names[kind] ?? kind;
+  // The kind can come from the address: an inherited name such as "constructor" is not a kind.
+  return Object.hasOwn(names, kind) ? names[kind] : kind;
 }
 
 /**

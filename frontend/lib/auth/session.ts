@@ -13,6 +13,12 @@
 
 export const SESSION_COOKIE = "adg_session";
 
+/**
+ * Set by Sign out, cleared by a successful sign-in: while it is present a public demo does not sign the visitor straight
+ * back in (owner decision 01 §3). A session cookie (no Max-Age), httpOnly, with the session cookie's own options.
+ */
+export const SIGNED_OUT_COOKIE = "adg_signed_out";
+
 /** Set in production; omitted over plain http so local development works. */
 export const SESSION_COOKIE_OPTIONS = {
   httpOnly: true,

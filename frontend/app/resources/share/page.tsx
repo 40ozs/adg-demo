@@ -9,7 +9,7 @@ import { recentOwner } from "@/lib/recent-owner";
 import type { ShareDetailView } from "@/lib/contracts";
 import { hrefWith } from "@/lib/paging";
 import { directoryHref, serverHref } from "@/lib/resources";
-import { classify, coverageCaveat } from "@/lib/state";
+import { classify, collectionCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
 import { FactList, Maybe, NoteList, Provenance, TriState } from "@/components/Facts";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -113,7 +113,7 @@ export default async function SharePage({
         {share.unc_path} <span className="title-kind">share</span>
       </h1>
 
-      <CoverageCaveat caveat={coverageCaveat(coverageData)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
 
       <Identity share={share} />
 

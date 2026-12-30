@@ -1,4 +1,4 @@
-# ADG demo release `genesee-press-2.2.0-0974da83ef3a`
+# ADG demo release `genesee-press-2.2.0-f5fb5dac1204`
 
 This repository is a **one-way release mirror**. It is generated from a verified application
 integration commit and the Genesee Press synthetic world; it is not a development repository.
@@ -6,12 +6,12 @@ Changes are made upstream and arrive here only through a new release export.
 
 | | |
 |---|---|
-| Application source | `40ozs/adg` `ebm/integration` @ `0974da83ef3a6c41214885656d3f07620d5e7c93` |
+| Application source | `40ozs/adg` `ebm/integration` @ `f5fb5dac12046aabd0c867f4b141c02a408d6146` |
 | Synthetic world | `40ozs/synthetic-enterprise` @ `f010f1a9863fa3e67b1b393f5020b609f85692aa` |
 | Dataset / contract | `synthetic-enterprise-world@2.2.0` / `0.2.0` |
 | Projection | `adg@0.4.0` (lock `backend/vendor/synthetic-enterprise/SYNTHETIC_ENTERPRISE.lock`, commit `f010f1a9863fa3e67b1b393f5020b609f85692aa`) |
 | Integration record | `docs/demo/reports/SYNTH-CROSSAPP-01-report.md` @ `f010f1a9863fa3e67b1b393f5020b609f85692aa` |
-| Release generated | 2026-12-29T00:00:00Z by `tools/cutover/demo_release.py` (EBM-B21-DEMO-RELEASE-2.2.0) |
+| Release generated | 2026-12-30T00:00:00Z by `tools/cutover/demo_release.py` (EBM-B21-DEMO-RELEASE-2.2.0) |
 
 Machine-readable provenance: [`demo-release.json`](demo-release.json). Every file's digest:
 [`demo-release/files.sha256`](demo-release/files.sha256).

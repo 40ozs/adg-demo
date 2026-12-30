@@ -504,7 +504,7 @@ async def run_query_suite(suite: Suite, url: str, keys: dict[str, Any]) -> None:
     """Every read endpoint, at two page sizes, counting statements rather than trusting them."""
     from urllib.parse import quote
 
-    settings = build_settings(environment="test", database_url=url)
+    settings = build_settings(environment="development", database_url=url)
     database = Database(settings)
     app = create_app(settings)
     app.state.database = database

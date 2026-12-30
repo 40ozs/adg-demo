@@ -98,7 +98,7 @@ class ExplodingDatabase:
 @pytest.fixture
 def auth_settings() -> Settings:
     return build_settings(
-        environment="test",
+        environment="development",
         log_format="text",
         dev_auth_secret="a-fixed-secret-for-these-tests-only",
     )
@@ -595,7 +595,7 @@ class TestWhatCountsAsACredential:
         self, anonymous: AsyncClient
     ) -> None:
         other = build_settings(
-            environment="test",
+            environment="development",
             dev_auth_secret="a-different-process-with-its-own-long-secret",
         )
         response = await anonymous.get(
@@ -663,7 +663,7 @@ class TestCollectorKeys:
     @pytest.fixture
     def keyed_settings(self) -> Settings:
         return build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             dev_auth_secret="a-fixed-secret-for-these-tests-only",
             collector_api_keys=f"fs01:{self.KEY}",
@@ -734,7 +734,7 @@ class TestTheDevelopmentLoginRoute:
         """Absent, not forbidden. A 403 would still advertise that this deployment knows
         how to mint its own identities."""
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             auth_mode="oidc",
             oidc_issuer="https://login.microsoftonline.com/tenant/v2.0",
@@ -767,7 +767,7 @@ class TestClientIdentity:
     @staticmethod
     def _settings(**overrides: Any) -> Settings:
         return build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             dev_auth_secret="a-fixed-secret-for-these-tests-only",
             **overrides,
@@ -1004,7 +1004,7 @@ class TestTheDevelopmentLogoutRoute:
 
     async def test_it_does_not_exist_in_a_tenant_deployment(self) -> None:
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             auth_mode="oidc",
             oidc_issuer="https://login.microsoftonline.com/tenant/v2.0",
@@ -1088,7 +1088,7 @@ class TestTheAuthConfigEndpoint:
         record = tmp_path / "demo-release.json"
         record.write_text("{}", encoding="utf-8")
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             runtime_mode="demo",
             database_url="postgresql+psycopg://adg:pw@localhost:5432/adg_demo",
@@ -1106,7 +1106,7 @@ class TestTheAuthConfigEndpoint:
 
     async def test_a_tenant_deployment_reports_no_development_accounts(self) -> None:
         settings = build_settings(
-            environment="test",
+            environment="development",
             log_format="text",
             auth_mode="oidc",
             oidc_issuer="https://login.microsoftonline.com/tenant/v2.0",

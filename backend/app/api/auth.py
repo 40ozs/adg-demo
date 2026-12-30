@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import math
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -167,6 +168,30 @@ async def me(principal: CurrentPrincipal) -> PrincipalView:
     return _principal_view(principal)
 
 
+def _limit_signins(request: Request, settings: Settings) -> None:
+    """Public demo only: at most N sign-ins a minute per proven client; the rest share one bucket.
+
+    Runs first, so every attempt counts. No address, header or key is logged.
+    """
+    limiter = request.app.state.signin_limiter
+    if limiter is None:
+        return
+    wait = limiter.take(client_key(request.headers, settings) or "*")
+    if wait > 0.0:
+        logger.info(
+            "auth.development_login.limited",
+            extra={"request_id": getattr(request.state, "request_id", None)},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Too many sign-ins from your network in the last minute. "
+                "Wait a minute, then choose Explore the demo."
+            ),
+            headers={"Retry-After": str(max(1, math.ceil(wait)))},
+        )
+
+
 async def development_login(
     payload: DevelopmentLoginRequest, request: Request
 ) -> DevelopmentLoginResponse:
@@ -175,6 +200,7 @@ async def development_login(
     Registered only when ``ADG_AUTH_MODE=development``; see :func:`build_auth_router`.
     """
     settings: Settings = request.app.state.settings
+    _limit_signins(request, settings)
     requested = payload.username.strip().casefold()
     user = next(
         (item for item in settings.development_users if item.username == requested),
@@ -262,7 +288,10 @@ def build_auth_router(settings: Settings) -> APIRouter:
             status_code=status.HTTP_200_OK,
             summary="DEVELOPMENT ONLY: sign in as a configured account without a credential",
             tags=["auth"],
-            responses={404: {"description": "No such development account."}},
+            responses={
+                404: {"description": "No such development account."},
+                429: {"description": "Too many sign-ins from this client (public demo only)."},
+            },
         )
         router.add_api_route(
             "/auth/dev/logout",

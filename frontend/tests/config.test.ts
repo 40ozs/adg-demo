@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_API_URL, resolveApiUrl, resolveServerApiUrl } from "../lib/config";
+import { DEFAULT_API_URL, resolveApiUrl, resolveCollectionMaxAgeDays, resolveEnvironmentLabel, resolveRequestScopes, resolveServerApiUrl } from "../lib/config";
 
 describe("resolveApiUrl", () => {
   it("falls back to the local development API when unset", () => {
@@ -53,5 +53,38 @@ describe("resolveServerApiUrl", () => {
     expect(() => resolveServerApiUrl({ ADG_INTERNAL_API_URL: "api:8000" })).toThrow(
       /ADG_INTERNAL_API_URL must use http or https/,
     );
+  });
+});
+
+describe("resolveRequestScopes", () => {
+  it("is null when unset or blank", () => {
+    expect(resolveRequestScopes({})).toBeNull();
+    expect(resolveRequestScopes({ ADG_OIDC_REQUEST_SCOPES: " \t " })).toBeNull();
+  });
+
+  it("collapses whitespace between scopes", () => {
+    expect(resolveRequestScopes({ ADG_OIDC_REQUEST_SCOPES: "  openid   adg.access\n" })).toBe(
+      "openid adg.access",
+    );
+  });
+});
+
+describe("resolveEnvironmentLabel", () => {
+  it("is the trimmed label, or null when unset or blank", () => {
+    expect(resolveEnvironmentLabel({ ADG_ENVIRONMENT_LABEL: " DEV " })).toBe("DEV");
+    expect(resolveEnvironmentLabel({ ADG_ENVIRONMENT_LABEL: "  " })).toBeNull();
+    expect(resolveEnvironmentLabel({})).toBeNull();
+  });
+});
+
+describe("resolveCollectionMaxAgeDays", () => {
+  it("defaults to 7 when unset, blank, invalid or not positive", () => {
+    for (const value of [undefined, "", "soon", "0", "-3", "Infinity"]) {
+      expect(resolveCollectionMaxAgeDays({ ADG_COLLECTION_MAX_AGE_DAYS: value })).toBe(7);
+    }
+  });
+
+  it("reads a positive number of days", () => {
+    expect(resolveCollectionMaxAgeDays({ ADG_COLLECTION_MAX_AGE_DAYS: " 30 " })).toBe(30);
   });
 });

@@ -51,6 +51,8 @@ vi.mock("@/lib/api/adg", () => ({
   fetchRuntime: vi.fn(),
 }));
 vi.mock("@/lib/api/explain", () => ({ fetchAccessExplanation: vi.fn() }));
+// The collection notice is covered in collection-notices.test.tsx.
+vi.mock("@/components/CollectionNotice", () => ({ CollectionNotice: vi.fn(() => Promise.resolve(null)) }));
 
 import * as adg from "@/lib/api/adg";
 import * as explain from "@/lib/api/explain";

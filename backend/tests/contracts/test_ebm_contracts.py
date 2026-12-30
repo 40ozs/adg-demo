@@ -176,7 +176,7 @@ def _demo_settings(dataset: str, record: Path | None) -> Settings:
 
 @pytest.fixture
 def production() -> Settings:
-    return build_settings(environment="test", log_format="text")
+    return build_settings(environment="development", log_format="text")
 
 
 @pytest.fixture

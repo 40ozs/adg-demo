@@ -11,6 +11,10 @@
  *
  * The handshake cookies are cleared on every path, success or failure, so a stale verifier
  * cannot be reused.
+ *
+ * On success the person goes back to the page they asked for, if the return cookie holds a path inside ADG
+ * (lib/auth/return-path.ts); otherwise to the Overview. That cookie is never required and never logged, and a
+ * malformed one is the Overview, not a failed sign-in. It does not touch the state, PKCE or token checks above.
  */
 
 import { NextResponse } from "next/server";
@@ -25,13 +29,20 @@ import {
   stateMatches,
   type TokenResponse,
 } from "@/lib/auth/oidc";
+import { OIDC_RETURN_COOKIE, OIDC_RETURN_COOKIE_PATH, safeReturnPath } from "@/lib/auth/return-path";
 import {
   SESSION_COOKIE,
   SESSION_COOKIE_OPTIONS,
   cookieMaxAge,
   encodeSession,
 } from "@/lib/auth/session";
-import { resolveAppUrl, resolveClientSecret, resolveRedirectUri, secureCookiesEnabled } from "@/lib/config";
+import {
+  resolveAppUrl,
+  resolveClientSecret,
+  resolveRedirectUri,
+  resolveRequestScopes,
+  secureCookiesEnabled,
+} from "@/lib/config";
 
 export async function GET(request: Request): Promise<NextResponse> {
   const requestId = requestIdFor(request);
@@ -104,6 +115,7 @@ async function complete(request: Request): Promise<NextResponse> {
         clientSecret: resolveClientSecret(),
         scopes: config.data.scopes,
         audience: clientId,
+        requestScopes: resolveRequestScopes(),
       }),
       cache: "no-store",
     });
@@ -127,7 +139,7 @@ async function complete(request: Request): Promise<NextResponse> {
   }
 
   const expiresAt = expiryFrom(token);
-  const response = NextResponse.redirect(resolveAppUrl());
+  const response = NextResponse.redirect(new URL(returnPathFrom(cookieHeader), resolveAppUrl()));
   response.cookies.set({
     name: SESSION_COOKIE,
     value: encodeSession({ accessToken: token.access_token, expiresAt, mode: "oidc" }),
@@ -145,6 +157,14 @@ function failed(code: string, detail: string): NextResponse {
   return clearHandshake(NextResponse.redirect(destination));
 }
 
+function returnPathFrom(cookieHeader: string): string {
+  try {
+    return safeReturnPath(readCookie(cookieHeader, OIDC_RETURN_COOKIE), resolveAppUrl());
+  } catch {
+    return "/"; // a malformed cookie value
+  }
+}
+
 function clearHandshake(response: NextResponse): NextResponse {
   for (const name of [OIDC_STATE_COOKIE, OIDC_VERIFIER_COOKIE]) {
     response.cookies.set({
@@ -157,6 +177,14 @@ function clearHandshake(response: NextResponse): NextResponse {
       maxAge: 0,
     });
   }
+  response.cookies.set({
+    name: OIDC_RETURN_COOKIE,
+    value: "",
+    sameSite: "lax",
+    path: OIDC_RETURN_COOKIE_PATH,
+    secure: secureCookiesEnabled(),
+    maxAge: 0,
+  });
   return response;
 }
 

@@ -2,13 +2,14 @@ import type { JSX } from "react";
 import { notFound } from "next/navigation";
 
 import { currentViewer } from "@/lib/auth/current";
+import type { ApiResult } from "@/lib/api/client";
 import type { CollectionStatus } from "@/lib/contracts";
 import {
   PRINCIPAL_VIEW_IDS,
   principalHrefForKey,
   principalViews,
 } from "@/lib/identity";
-import { coverageCaveat } from "@/lib/state";
+import { collectionCaveat } from "@/lib/state";
 import { CoverageCaveat } from "@/components/Banners";
 import { EffectiveLayer, FactSection, RawLayer } from "@/components/Layer";
 import { ReachList } from "@/components/lists/AccessLists";
@@ -69,7 +70,7 @@ export default async function PrincipalViewPage({
         token,
         basePath,
         include: single(query.include),
-        coverage: coverage.ok ? coverage.data : null,
+        coverage,
       })}
     </>
   );
@@ -85,7 +86,7 @@ interface PanelOptions {
   /** This view's own path, which paging and filtering stay on. */
   basePath: string;
   include: string | undefined;
-  coverage: CollectionStatus | null;
+  coverage: ApiResult<CollectionStatus>;
 }
 
 async function panel(options: PanelOptions): Promise<JSX.Element> {
@@ -170,7 +171,7 @@ async function reachPanel(
   const title = subject === "share" ? "Shares this identity can reach" : "Directories this identity can reach";
   return (
     <EffectiveLayer title={title} id={`panel-${subject}s`}>
-      <CoverageCaveat caveat={coverageCaveat(options.coverage)} />
+      <CoverageCaveat caveat={collectionCaveat(options.coverage)} />
       <ReachList principalKey={options.key} subject={subject} />
     </EffectiveLayer>
   );

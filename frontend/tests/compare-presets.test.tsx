@@ -13,6 +13,8 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
 vi.mock("@/lib/api/adg", () => ({ compareInstants: vi.fn(), fetchRuntime: vi.fn() }));
+// The collection notice is covered in collection-notices.test.tsx.
+vi.mock("@/components/CollectionNotice", () => ({ CollectionNotice: vi.fn(() => Promise.resolve(null)) }));
 vi.mock("@/lib/reporting-clock", async (original) => ({ ...(await original<typeof import("@/lib/reporting-clock")>()), fetchReportingClock: vi.fn() }));
 
 import ComparePage from "@/app/changes/compare/page";

@@ -5,7 +5,7 @@ import { currentViewer } from "@/lib/auth/current";
 import { CoverageCaveat } from "@/components/Banners";
 import { ServersList } from "@/components/lists/ResourceLists";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
-import { coverageCaveat } from "@/lib/state";
+import { collectionCaveat } from "@/lib/state";
 
 /**
  * Resources.
@@ -35,7 +35,7 @@ export default async function ResourcesPage() {
         every share and every directory in one searchable table each.
       </p>
 
-      <CoverageCaveat caveat={coverageCaveat(coverage.ok ? coverage.data : null)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
       <ServersList />
     </>
   );

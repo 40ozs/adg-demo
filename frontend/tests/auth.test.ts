@@ -19,6 +19,7 @@ import {
   scopeString,
   stateMatches,
 } from "@/lib/auth/oidc";
+import { resolveRequestScopes } from "@/lib/config";
 import { cookieMaxAge, decodeSession, encodeSession } from "@/lib/auth/session";
 
 const NOW = new Date("2026-09-14T12:00:00.000Z");
@@ -162,6 +163,43 @@ describe("scopeString", () => {
 
   it("leaves the scope list alone when no audience is given", () => {
     expect(scopeString(["openid"], null)).toBe("openid");
+  });
+});
+
+describe("provider scope formats", () => {
+  const client = "11111111-1111-1111-1111-111111111111";
+  const base = {
+    authorizationEndpoint: "https://idp.example.com/authorize",
+    clientId: client,
+    redirectUri: "https://adg.example.com/api/auth/oidc/callback",
+    scopes: ["openid", "profile", "email"],
+    audience: client,
+  };
+  const tokenBase = {
+    clientId: client,
+    code: "c",
+    redirectUri: base.redirectUri,
+    codeVerifier: "v",
+    scopes: base.scopes,
+    audience: client,
+  };
+  const cases = [
+    ["Entra (unset)", null, `openid profile email ${client}/.default`],
+    ["Okta", "openid profile email adg.access", "openid profile email adg.access"],
+    ["AD FS", "  openid\tapi://adg/user_impersonation \n", "openid api://adg/user_impersonation"],
+  ] as const;
+
+  it.each(cases)("%s: the authorize URL and the token body carry the same scopes", (_name, setting, expected) => {
+    const requestScopes = resolveRequestScopes({ ADG_OIDC_REQUEST_SCOPES: setting ?? undefined });
+    const url = new URL(buildAuthorizationRequest({ ...base, requestScopes }).url);
+
+    expect(url.searchParams.get("scope")).toBe(expected);
+    expect(buildTokenRequestBody({ ...tokenBase, requestScopes }).get("scope")).toBe(expected);
+  });
+
+  it("leaves the unset output exactly as it was before the setting existed", () => {
+    expect(scopeString(["openid"], client, null)).toBe(scopeString(["openid"], client));
+    expect(scopeString(["openid"], client, "")).toBe(`openid ${client}/.default`);
   });
 });
 

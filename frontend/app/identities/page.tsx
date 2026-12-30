@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { currentViewer } from "@/lib/auth/current";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 
@@ -25,6 +26,8 @@ export default async function IdentitiesPage() {
         names are metadata, and a SID that no longer resolves still has the name the ACE
         carried.
       </p>
+
+      {await CollectionNotice({ token: viewer.session.accessToken })}
 
       <div className="card">
         <h2>Browse</h2>

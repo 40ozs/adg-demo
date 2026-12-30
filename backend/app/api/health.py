@@ -4,6 +4,10 @@
 ``/health/ready`` answers "can this process serve traffic?" and therefore probes
 PostgreSQL. Orchestrators use the two differently: a failing liveness check restarts the
 container, a failing readiness check only removes it from rotation.
+
+Both answer without a token, so their bodies say only what a monitor needs: no version, no
+server name or address, no error text. The reason a dependency is down goes to the server log
+(through the log handler's redaction), never to the caller.
 """
 
 from __future__ import annotations
@@ -14,7 +18,6 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field
 
-from app import __version__
 from app.db import EXPECTED_SCHEMA_REVISION, ConnectivityResult, Database
 
 logger = logging.getLogger("adg.api.health")
@@ -24,19 +27,16 @@ router = APIRouter(prefix="/health", tags=["health"])
 
 class LivenessResponse(BaseModel):
     status: Literal["alive"] = "alive"
-    version: str = Field(description="ADG backend version")
 
 
 class DependencyStatus(BaseModel):
     name: str
     ok: bool
     latency_ms: float
-    error: str | None = None
 
 
 class ReadinessResponse(BaseModel):
     status: Literal["ready", "not_ready"]
-    version: str
     runtime_mode: str = Field(description="production or demo. Fixed by deployment.")
     data_source: str = Field(description="collectors, or synthetic on a demo deployment.")
     dependencies: list[DependencyStatus]
@@ -44,7 +44,7 @@ class ReadinessResponse(BaseModel):
 
 @router.get("/live", response_model=LivenessResponse, summary="Liveness probe")
 async def live() -> LivenessResponse:
-    return LivenessResponse(version=__version__)
+    return LivenessResponse()
 
 
 @router.get(
@@ -61,28 +61,28 @@ async def ready(request: Request, response: Response) -> ReadinessResponse:
     revision = (
         await database.check_schema_revision(EXPECTED_SCHEMA_REVISION)
         if result.ok
-        else ConnectivityResult(
-            ok=False, latency_ms=0.0, error="not checked: postgresql unavailable"
-        )
+        else ConnectivityResult(ok=False, latency_ms=0.0)
     )
 
     if not result.ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        # The detail is in the message too: the text log format prints only the message.
         logger.warning(
-            "health.ready.dependency_unavailable",
+            "health.ready.dependency_unavailable dependency=postgresql error=%s",
+            result.error,
             extra={"dependency": "postgresql", "error": result.error},
         )
     elif not revision.ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         logger.warning(
-            "health.ready.schema_revision_mismatch",
+            "health.ready.schema_revision_mismatch dependency=alembic_head error=%s",
+            revision.error,
             extra={"dependency": "alembic_head", "error": revision.error},
         )
 
     mode = request.app.state.settings.runtime_mode
     return ReadinessResponse(
         status="ready" if result.ok and revision.ok else "not_ready",
-        version=__version__,
         runtime_mode=mode.value,
         data_source=mode.data_source,
         dependencies=[
@@ -90,13 +90,11 @@ async def ready(request: Request, response: Response) -> ReadinessResponse:
                 name="postgresql",
                 ok=result.ok,
                 latency_ms=result.latency_ms,
-                error=result.error,
             ),
             DependencyStatus(
                 name="alembic_head",
                 ok=revision.ok,
                 latency_ms=revision.latency_ms,
-                error=revision.error,
             ),
         ],
     )

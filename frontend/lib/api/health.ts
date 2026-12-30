@@ -13,12 +13,10 @@ export interface DependencyStatus {
   name: string;
   ok: boolean;
   latency_ms: number;
-  error: string | null;
 }
 
 export interface ReadinessResponse {
   status: "ready" | "not_ready";
-  version: string;
   runtime_mode: "production" | "demo";
   data_source: "collectors" | "synthetic";
   dependencies: DependencyStatus[];
@@ -38,8 +36,8 @@ export type BackendStatus =
 /**
  * Readiness and version together.
  *
- * A 503 from `/health/ready` still carries a well-formed body naming the failed dependency,
- * and that body is the whole point of the page — so it is rendered rather than treated as an
+ * A 503 from `/health/ready` still carries a well-formed body naming the failed dependency
+ * (never why: the API's log has the reason) — so it is rendered rather than treated as an
  * unreachable API.
  */
 export async function fetchBackendStatus(
@@ -62,18 +60,12 @@ export async function fetchBackendStatus(
       version: version.data,
       readiness: {
         status: "not_ready",
-        version: version.data.version,
         // The 503 body is not re-parsed here, so the mode is taken from /version, which
         // answered: both report the same deployment setting.
         runtime_mode: version.data.runtime_mode,
         data_source: version.data.runtime_mode === "demo" ? "synthetic" : "collectors",
         dependencies: [
-          {
-            name: "postgresql",
-            ok: false,
-            latency_ms: 0,
-            error: readiness.failure.detail ?? readiness.failure.message,
-          },
+          { name: "postgresql", ok: false, latency_ms: 0 },
         ],
       },
     };

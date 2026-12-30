@@ -212,6 +212,15 @@ a permission on that share; twelve across several collectors is the service acco
 that ran cleanly and wrote nothing reports `succeeded` everywhere in the product except in a
 count of zero.
 
+**Old collection.** The API calls a successful scan healthy however long ago it ran. Outside a
+demo the web tier therefore also compares each scope's latest run with the API's own clock and,
+when any is older than `ADG_COLLECTION_MAX_AGE_DAYS` (default 7), says so on the pages that show
+collection status instead of calling it current. A server that is no longer scanned keeps the
+notice on, because ADG has no way to retire a scope.
+
+**Environment label.** `ADG_ENVIRONMENT_LABEL` (for example `DEV`) is shown in the header, signed
+in or out. Leave it unset for no label. A demo shows only its own indicator.
+
 ---
 
 ## 6. Operating it
@@ -282,7 +291,10 @@ the contract, not by release: a 1.2 collector can post to a 1.3 API.
 ### Going to production
 
 The API **refuses to start** with `ADG_ENVIRONMENT=production` and development
-authentication, so a deployment cannot accidentally ship with no front door. For a real
+authentication, and refuses development authentication in production runtime mode unless
+`ADG_ENVIRONMENT=development` is set explicitly (missing, blank, `test` and unknown all refuse;
+`ADG_AUTH_MODE` defaults to development), so a deployment cannot accidentally ship with no front
+door. A local run therefore needs `ADG_ENVIRONMENT=development` (`.env.example` sets it). For a real
 deployment:
 
 ```powershell

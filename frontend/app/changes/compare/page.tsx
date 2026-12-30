@@ -9,6 +9,7 @@ import type { ChangeComparisonResponse } from "@/lib/contracts";
 import { comparisonOutcome, kindWords } from "@/lib/coverage";
 import { hrefWith } from "@/lib/paging";
 import { classify } from "@/lib/state";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { StateMessage } from "@/components/Banners";
 import { ChangeSummaryStrip, ChangeTimeline } from "@/components/Changes";
 import { ComparisonOutcomePanel, NarrowComparisonForm } from "@/components/Comparison";
@@ -58,10 +59,18 @@ export default async function ComparePage({
   const to = single(params.to)?.trim() ?? "";
 
   if (from === "" || to === "") {
-    return <Prompt clock={await fetchReportingClock(fetchRuntime(), new Date())} />;
+    return (
+      <Prompt
+        notice={await CollectionNotice({ token: viewer.session.accessToken })}
+        clock={await fetchReportingClock(fetchRuntime(), new Date())}
+      />
+    );
   }
 
   const request = comparisonRequest(params);
+  // An unreadable mode is not a demo.
+  const runtime = await fetchRuntime();
+  const outsideDemo = !(runtime.ok && runtime.data.runtime_mode === "demo");
   const result = await compareInstants(viewer.session.accessToken, {
     from,
     to,
@@ -114,6 +123,8 @@ export default async function ComparePage({
         <Link href="/changes">Back to changes</Link>
       </p>
 
+      {await CollectionNotice({ token: viewer.session.accessToken })}
+
       {state.kind !== "ready" ? (
         <>
           {result.ok === false && result.failure.kind === "timeout" ? (
@@ -126,6 +137,8 @@ export default async function ComparePage({
       ) : (
         <ComparisonResult
           comparison={state.data}
+          outsideDemo={outsideDemo}
+          limit={{ scopeName: request.scopeName, scopeKey: request.scopeKey, kind: request.kind }}
           hrefFor={hrefFor}
           narrowForm={narrowForm}
         />
@@ -136,15 +149,21 @@ export default async function ComparePage({
 
 function ComparisonResult({
   comparison,
+  outsideDemo,
+  limit,
   hrefFor,
   narrowForm,
 }: {
   comparison: ChangeComparisonResponse;
+  outsideDemo: boolean;
+  limit: Limit;
   hrefFor: (parameters: Record<string, string>) => string;
   narrowForm: JSX.Element;
 }): JSX.Element {
   const outcome = comparisonOutcome(comparison);
   const presented = outcome === "complete" || outcome === "incomplete";
+  // Nothing was read at either instant: outside a demo that is an estate with no collected data, not one that is unchanged.
+  const nothingRead = outsideDemo && outcome === "complete" && comparison.objects_read_from === 0 && comparison.objects_read_to === 0;
   return (
     <>
       <ComparisonOutcomePanel comparison={comparison} hrefFor={hrefFor} />
@@ -182,12 +201,16 @@ function ComparisonResult({
         (comparison.changes.length === 0 ? (
           <div className="card">
             <h2>
-              {outcome === "complete"
-                ? "Nothing is different"
-                : "Nothing is different in the part that was compared"}
+              {nothingRead
+                ? "Nothing to compare"
+                : outcome === "complete"
+                  ? "Nothing is different"
+                  : "Nothing is different in the part that was compared"}
             </h2>
             <p>
-              {outcome === "complete" ? (
+              {nothingRead ? (
+                <NothingRead limit={limit} />
+              ) : outcome === "complete" ? (
                 <>
                   Every object covered at both instants holds the same state. Anything that
                   changed and changed back inside the interval is, correctly, not here — the{" "}
@@ -223,6 +246,41 @@ function ComparisonResult({
             />
           </section>
         ))}
+    </>
+  );
+}
+
+interface Limit {
+  scopeName: ScopeName | "";
+  scopeKey: string;
+  kind: string;
+}
+
+/**
+ * An empty answer says what it was limited to: with a scope or a kind, ADG may well hold other data. With both, it says only
+ * what the comparison read, because some kinds are never read inside some scopes (backend/app/changes/scope.py).
+ */
+function NothingRead({ limit }: { limit: Limit }): JSX.Element {
+  const kind = limit.kind === "" ? null : kindWords(limit.kind);
+  const scope =
+    limit.scopeName === "" ? null : (
+      <>
+        {limit.scopeName} <code>{limit.scopeKey}</code>
+      </>
+    );
+  if (kind !== null && scope !== null) {
+    return (
+      <>
+        This comparison read no {kind} for {scope} at either instant, so there is nothing to compare. This does not mean
+        nothing changed.
+      </>
+    );
+  }
+  return (
+    <>
+      ADG holds no collected data for {kind ?? scope ?? "either instant"}
+      {kind === null && scope === null ? "" : " at either instant"}, so there is nothing to compare. This does not mean
+      nothing changed.
     </>
   );
 }
@@ -300,11 +358,12 @@ const PRESETS = [
  * The comparison prompt. Its preset is measured from the data clock (a demo's declared time, else the API's own
  * response time), never from the browser's: where nothing names the data's time there is no preset to offer.
  */
-function Prompt({ clock }: { clock: ReportingClock }): JSX.Element {
+function Prompt({ notice, clock }: { notice: JSX.Element | null; clock: ReportingClock }): JSX.Element {
   return (
     <>
       <h1>Compare two points in time</h1>
       <p className="muted">What is different between two instants, from the collected directory and file-server data.</p>
+      {notice}
       <div className="card">
         <h2>Pick two instants</h2>
         <p>

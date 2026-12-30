@@ -32,7 +32,7 @@ import pathlib
 import pytest
 
 from app.auth.roles import RESERVED_CAPABILITIES, ROLE_CAPABILITIES, Capability, Role
-from app.config import Settings
+from app.config import Settings, build_settings
 from app.domain.remediation import ExecutionMode
 from app.main import create_app
 from app.models import schema
@@ -280,7 +280,7 @@ class TestTheApiExposesNoExecutionRoute:
     def test_no_path_offers_to_carry_a_plan_out(self) -> None:
         """Read off the OpenAPI document -- what the application actually serves -- rather
         than a list of routes somebody maintains."""
-        spec = create_app().openapi()
+        spec = create_app(build_settings(environment="development")).openapi()
 
         suspicious = [
             path
@@ -296,7 +296,7 @@ class TestTheApiExposesNoExecutionRoute:
 
     def test_every_remediation_route_is_a_read_or_a_document(self) -> None:
         """The most dangerous thing any remediation route produces is a signed document."""
-        spec = create_app().openapi()
+        spec = create_app(build_settings(environment="development")).openapi()
         remediation = {
             path: set(methods)
             for path, methods in spec["paths"].items()

@@ -33,7 +33,7 @@ estate at once, which is a better target list than the file servers themselves.
 | Area | Finding |
 | --- | --- |
 | Production mode | OIDC / Entra ID. Tokens verified against the tenant JWKS with an explicit **asymmetric** algorithm allow-list (`RS256/384/512`, `ES256/384`), plus issuer, audience and expiry with a bounded leeway. `alg` is never taken from the token — the classic JWT forgery is foreclosed by passing `algorithms=` (`app/auth/tokens.py`). |
-| Development mode | Issues its own tokens and verifies no credential. **The API refuses to start** with `ADG_AUTH_MODE=development` and `ADG_ENVIRONMENT=production`, and `POST /auth/dev/login` is *not registered at all* outside development mode — so a production OpenAPI document does not even describe one. |
+| Development mode | Issues its own tokens and verifies no credential. **The API refuses to start** with `ADG_AUTH_MODE=development` and `ADG_ENVIRONMENT=production`, and, in production runtime mode, unless `ADG_ENVIRONMENT=development` is set explicitly (missing, blank, `test` and unknown refuse; the web app applies the same rule). And `POST /auth/dev/login` is *not registered at all* outside development mode — so a production OpenAPI document does not even describe one. |
 | Development secret | Generated per process when unset, so no constant exists in the repository to be reused somewhere real, and a restart invalidates every development session. |
 | Discovery | Every OIDC endpoint is configured explicitly rather than discovered. A startup that reaches out to the network to learn where to verify signatures is a startup whose security depends on DNS. |
 | Issuer/JWKS scheme | Both must be `https`, refused at startup otherwise. |
@@ -216,6 +216,7 @@ Verified by reading the validators in `app/config.py`; each refuses at **startup
 process does not begin rather than beginning wrong.
 
 * `ADG_AUTH_MODE=development` + `ADG_ENVIRONMENT=production` → refused.
+* Production runtime mode + development sign-in + `ADG_ENVIRONMENT` not exactly `development` → refused when the API is created (`create_app`), not by `Settings`, so alembic and the operations commands are unaffected.
 * Development database URL + production → refused.
 * `ADG_REMEDIATION_EXECUTION_MODE` other than `disabled` + production → refused. (Stated
   twice on purpose — here and in `remediator_for` — because a guard written once is a guard

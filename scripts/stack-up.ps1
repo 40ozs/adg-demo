@@ -33,7 +33,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $envFile = Join-Path $repoRoot '.env'
 if (-not (Test-Path $envFile)) {
-    Write-Host 'No .env found; compose will use the development defaults.' -ForegroundColor DarkGray
+    Write-Host 'No .env found; ADG_ENVIRONMENT is unset and the API will refuse to start. Copy .env.example to .env.' -ForegroundColor DarkGray
 }
 
 $arguments = @('compose', 'up', '-d')

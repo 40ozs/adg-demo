@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { currentViewer } from "@/lib/auth/current";
 import { SIMULATE_PATH } from "@/lib/simulation";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { SimulationsList } from "@/components/lists/GovernanceLists";
 import { SimulationNotice } from "@/components/Simulation";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
@@ -27,6 +28,8 @@ export default async function SimulationsPage(): Promise<JSX.Element> {
       <p className="muted">
         Ask what a permission change would do, before anybody makes it.
       </p>
+
+      {await CollectionNotice({ token: viewer.session.accessToken })}
 
       <SimulationNotice
         notice={

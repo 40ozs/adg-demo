@@ -523,8 +523,8 @@ const EXPECTED: Record<string, string[]> = {
     "operating_system",
     "share_count",
   ],
-  ReadinessResponse: ["status", "version", "runtime_mode", "data_source", "dependencies"],
-  DependencyStatus: ["name", "ok", "latency_ms", "error"],
+  ReadinessResponse: ["status", "runtime_mode", "data_source", "dependencies"],
+  DependencyStatus: ["name", "ok", "latency_ms"],
   VersionResponse: ["name", "version", "environment", "runtime_mode"],
 
   // Detail views. These are long on purpose: the second assertion below fails when the API

@@ -118,7 +118,7 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "vendor" / "ebm-contracts" / "e
 
 @pytest.fixture
 def production() -> Settings:
-    return build_settings(environment="test", log_format="text")
+    return build_settings(environment="development", log_format="text")
 
 
 @pytest.fixture

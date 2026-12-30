@@ -177,7 +177,7 @@ class Sample(Measurement):
 
 
 async def measure(sizes: Sequence[int], repeat: int) -> list[Sample]:
-    settings = build_settings(database_url=bench_database_url())
+    settings = build_settings(environment="development", database_url=bench_database_url())
     database = Database(settings)
     application = create_app(settings)
     application.state.database = database

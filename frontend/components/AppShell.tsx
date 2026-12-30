@@ -7,7 +7,8 @@ import { fetchAuthConfig, fetchRuntime } from "@/lib/api/adg";
 import { dataClockText, fetchReportingClock } from "@/lib/reporting-clock";
 import { currentViewer } from "@/lib/auth/current";
 import { VisitorEntry } from "@/app/login/LoginForm";
-import { DemoEnvironmentIndicator, DemoEnvironmentWording, DevelopmentAuthBanner } from "@/components/Banners";
+import { DemoEntryProvider } from "@/components/DemoEntry";
+import { DemoEnvironmentIndicator, DemoEnvironmentWording, DevelopmentAuthBanner, EnvironmentLabel } from "@/components/Banners";
 import { ListStateMemory, RouteBreadcrumbs } from "@/components/Breadcrumbs";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { PageFrame } from "@/components/PageFrame";
@@ -17,6 +18,8 @@ import { PendingNavProvider } from "@/components/PendingNav";
 import { PersonaControl } from "@/components/PersonaControl";
 import { SignInModeProvider } from "@/components/SignInMode";
 import { API_DOWN_SENTENCE } from "@/lib/auth/accounts";
+import { developmentSignInAvailable } from "@/lib/auth/development";
+import { resolveEnvironmentLabel } from "@/lib/config";
 import { NAV_ITEMS } from "@/lib/nav";
 import { SuiteSwitcher } from "@/components/SuiteSwitcher";
 import { PermissionsProvider } from "@/components/table/permissions";
@@ -56,6 +59,8 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
     fetchRuntime(),
   ]);
   const demo = runtime.ok && runtime.data.runtime_mode === "demo";
+  // The operator's label (DEV, UAT, ...), shown signed in or out; a demo keeps only its own indicator.
+  const environmentLabel = demo ? null : resolveEnvironmentLabel();
   const capabilities = viewer.status === "signed-in" ? viewer.principal.capabilities : [];
   // The sidebar shows every section to someone who is not signed in (a courtesy list: the API decides access).
   const navCapabilities =
@@ -66,16 +71,27 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
   const clockText = dataClockText(await fetchReportingClock(Promise.resolve(runtime), new Date()));
   // Local sign-in exists only where the API offers development accounts (and never for the public demo's visitor account).
   const visitor = config.ok ? (config.data.visitor_account ?? null) : null;
-  const accounts = config.ok && config.data.development ? config.data.development_accounts.filter((account) => account !== visitor) : [];
+  const developmentOffered = config.ok && developmentSignInAvailable(config.data);
+  const accounts = developmentOffered ? config.data.development_accounts.filter((account) => account !== visitor) : [];
   const enterprise = config.ok && !config.data.development;
-  // "Explore the demo" is offered only where the API names a visitor account in development mode, never in enterprise mode.
-  const demoVisitor = config.ok && config.data.development ? visitor : null;
+  // The API reports development sign-in but does not name itself development: no accounts are offered (the banner still warns).
+  const closed = config.ok && config.data.development && !developmentOffered;
+  // "Explore the demo" is offered only where development sign-in is offered and the API names a visitor account: never in
+  // enterprise mode, and never where development is reported but refused.
+  const demoVisitor = developmentOffered ? visitor : null;
+  // A public demo opens by itself for a visitor who is signed out and did not choose to sign out. Decided here, on the
+  // server, so the first paint is already the loading state. Enterprise, closed and no-visitor deployments: never.
+  const autoEntry = viewer.status === "signed-out" && demoVisitor !== null && viewer.markedSignedOut !== true;
   // Nobody can sign in: say so in the header and in the signed-out card, never "choose a persona".
   const authDown = viewer.status === "unavailable" || (viewer.status === "signed-out" && !config.ok);
 
   return (
     <ThemeProvider>
-      <SignInModeProvider mode={authDown ? "unavailable" : enterprise ? "enterprise" : "development"} visitor={demoVisitor}>
+      <SignInModeProvider
+        mode={authDown ? "unavailable" : enterprise ? "enterprise" : closed ? "closed" : "development"}
+        visitor={demoVisitor}
+      >
+        <ConditionalEntry account={demoVisitor} auto={autoEntry} signedIn={viewer.status === "signed-in"}>
         <NavMenuProvider>
           <PendingNavProvider>
           <div className="shell">
@@ -94,6 +110,7 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
               <SuiteSwitcher />
 
               {runtime.ok && <DemoEnvironmentIndicator runtime={runtime.data} />}
+              {environmentLabel !== null && <EnvironmentLabel label={environmentLabel} className="env-label" />}
 
               <div className="header-controls">
                 {viewer.status === "anonymous" && (
@@ -121,7 +138,7 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
                   />
                 )}
                 {!authDown && viewer.status === "signed-out" && demoVisitor !== null && (
-                  <VisitorEntry account={demoVisitor} errorClassName="persona-error" />
+                  <VisitorEntry account={demoVisitor} errorClassName="persona-error" header />
                 )}
                 {viewer.status === "signed-in" && visitor !== null && <StartOverButton account={visitor} />}
                 <ThemeToggle />
@@ -135,6 +152,7 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
                   <>
                     <div className="nav-extras">
                       {runtime.ok && <DemoEnvironmentWording runtime={runtime.data} />}
+                      {environmentLabel !== null && <EnvironmentLabel label={environmentLabel} className="nav-env" />}
                       <SuiteSwitcher />
                       <ThemeToggle />
                     </div>
@@ -170,7 +188,29 @@ export async function AppShell({ children }: { children: React.ReactNode }): Pro
           </div>
           </PendingNavProvider>
         </NavMenuProvider>
+        </ConditionalEntry>
       </SignInModeProvider>
     </ThemeProvider>
+  );
+}
+
+/** The entry provider only where there is a visitor account; elsewhere the shell is exactly as before. */
+function ConditionalEntry({
+  account,
+  auto,
+  signedIn,
+  children,
+}: {
+  account: string | null;
+  auto: boolean;
+  signedIn: boolean;
+  children: React.ReactNode;
+}): JSX.Element {
+  return account === null ? (
+    <>{children}</>
+  ) : (
+    <DemoEntryProvider account={account} auto={auto} signedIn={signedIn}>
+      {children}
+    </DemoEntryProvider>
   );
 }

@@ -17,6 +17,7 @@ import {
   evidenceWords,
   incompleteScopes,
   isExhaustive,
+  kindWords,
   outcomeNotice,
   outcomeWords,
   recoveryLabel,
@@ -230,5 +231,16 @@ describe("the client's own deadline", () => {
       // A-7: the words reach signed-out visitors, so they carry no address of the deployment.
       expect(result.failure.message).toBe("The ADG API did not respond.");
     }
+  });
+});
+
+describe("kindWords", () => {
+  it("names the seven kinds", () => {
+    expect(kindWords("ntfs_ace")).toBe("folder permission entries");
+  });
+
+  // A kind arrives in the address; an inherited property name must come back as itself, not as the property.
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])("returns %s as written", (kind) => {
+    expect(kindWords(kind)).toBe(kind);
   });
 });

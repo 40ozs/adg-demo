@@ -38,9 +38,12 @@ vi.mock("next/link", () => ({
   useLinkStatus: () => ({ pending: linkStatus.pending }),
 }));
 vi.mock("@/lib/auth/current", () => ({ currentViewer: vi.fn() }));
-vi.mock("@/lib/api/adg", () => ({ compareInstants: vi.fn() }));
+vi.mock("@/lib/api/adg", () => ({ compareInstants: vi.fn(), fetchRuntime: vi.fn() }));
+// The collection notice is covered in collection-notices.test.tsx.
+vi.mock("@/components/CollectionNotice", () => ({ CollectionNotice: vi.fn(() => Promise.resolve(null)) }));
 
 import * as adg from "@/lib/api/adg";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { currentViewer } from "@/lib/auth/current";
 import ComparePage from "@/app/changes/compare/page";
 import { DRILL, fromAnOlderServer, incomplete, recovered, timedOut } from "./coverage-factories";
@@ -84,6 +87,7 @@ function params(href: string | null): URLSearchParams {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(currentViewer).mockResolvedValue(VIEWER);
+  vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "production" } } as never);
 });
 
 describe("start: the request the page makes", () => {
@@ -96,6 +100,12 @@ describe("start: the request the page makes", () => {
       time_budget_ms: "1",
       significance: ["security", "undetermined"],
     });
+  });
+
+  it.each(["constructor", "toString", "__proto__"])("a kind in the address that is an inherited property name (%s) is shown as written", async (kind) => {
+    await open(ok(recovered()), { from: DRILL.at_from, to: DRILL.at_to, kind });
+
+    expect(screen.getByText(new RegExp(`· ${kind} only`))).toBeInTheDocument();
   });
 
   it("forwards every scope the API accepts, not only share and directory", async () => {
@@ -317,5 +327,134 @@ describe("keyboard", () => {
     expect(document.activeElement).toBe(narrow);
     await user.tab();
     expect(document.activeElement?.tagName).toBe("SUMMARY");
+  });
+});
+
+describe("the collection notice and an estate with no data", () => {
+  const NOTHING_READ = () => ({ ...recovered(), changes: [], unchanged: 0, unobserved_at_from: 0, unobserved_at_to: 0, objects_read_from: 0, objects_read_to: 0 });
+  const QUERY = { from: DRILL.at_from, to: DRILL.at_to };
+
+  it("is on the result, above the answer", async () => {
+    const real = vi.mocked(CollectionNotice).getMockImplementation();
+    vi.mocked(CollectionNotice).mockImplementation((() => Promise.resolve(<p>the collection notice</p>)) as never);
+    try {
+      await open(ok(recovered()), QUERY);
+
+      expect(screen.getByText("the collection notice")).toBeInTheDocument();
+      expect(vi.mocked(CollectionNotice)).toHaveBeenCalledWith({ token: "token" });
+    } finally {
+      vi.mocked(CollectionNotice).mockImplementation(real as never);
+    }
+  });
+
+  it("outside a demo, a complete comparison that read nothing at either instant does not say nothing is different", async () => {
+    await open(ok(NOTHING_READ()), QUERY);
+
+    expect(screen.getByRole("heading", { name: "Nothing to compare" })).toBeInTheDocument();
+    expect(screen.getByText(/ADG holds no collected data for either instant, so there is nothing to compare\. This does not mean nothing changed\./)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/Nothing is different|holds the same state/);
+  });
+
+  describe("limited to a scope or a kind, the empty answer says what it was limited to", () => {
+    const sentence = () => screen.getByText(/ADG holds no collected data for|This comparison read no/).closest("p")?.textContent ?? "";
+    const END = ", so there is nothing to compare. This does not mean nothing changed.";
+
+    it.each([
+      ["server", "FS01"],
+      ["share", "FS01|finance"],
+      ["directory", "\\\\FS01\\finance\\q3"],
+      ["principal", "S-1-5-21-1-2-3-1104"],
+      ["group", "S-1-5-21-1-2-3-513"],
+    ])("a %s names the scope and its key", async (scope, key) => {
+      await open(ok(NOTHING_READ()), { ...QUERY, [scope]: key });
+
+      expect(sentence()).toBe(`ADG holds no collected data for ${scope} ${key} at either instant${END}`);
+      expect(within(screen.getByText(/ADG holds no collected data for/)).getByText(key, { selector: "code" })).toBeInTheDocument();
+    });
+
+    it("takes the scope the narrowing form sends as a pair", async () => {
+      await open(ok(NOTHING_READ()), { ...QUERY, scope: "server", key: "FS01" });
+
+      expect(sentence()).toBe(`ADG holds no collected data for server FS01 at either instant${END}`);
+    });
+
+    it.each([
+      ["principal", "identities"],
+      ["membership_edge", "group memberships"],
+      ["server", "servers"],
+      ["smb_share", "shares"],
+      ["smb_ace", "share permission entries"],
+      ["ntfs_resource", "folders"],
+      ["ntfs_ace", "folder permission entries"],
+    ])("a kind alone (%s) names the kind: %s", async (kind, words) => {
+      await open(ok(NOTHING_READ()), { ...QUERY, kind });
+
+      expect(sentence()).toBe(`ADG holds no collected data for ${words} at either instant${END}`);
+    });
+
+    it.each([
+      ["server", "FS01", "smb_share", "shares"],
+      ["share", "FS01|finance", "smb_ace", "share permission entries"],
+      ["directory", "\\\\FS01\\finance\\q3", "ntfs_ace", "folder permission entries"],
+      ["principal", "S-1-5-21-1-2-3-1104", "membership_edge", "group memberships"],
+      ["group", "S-1-5-21-1-2-3-513", "principal", "identities"],
+    ])("a %s and a kind say only what was read", async (scope, key, kind, words) => {
+      await open(ok(NOTHING_READ()), { ...QUERY, [scope]: key, kind });
+
+      expect(sentence()).toBe(`This comparison read no ${words} for ${scope} ${key} at either instant${END}`);
+    });
+
+    it.each(["constructor", "toString", "__proto__"])("an inherited property name as the kind (%s) is named as written", async (kind) => {
+      await open(ok(NOTHING_READ()), { ...QUERY, kind });
+
+      expect(sentence()).toBe(`ADG holds no collected data for ${kind} at either instant${END}`);
+    });
+
+    it("never says ADG holds no data at all when limited", async () => {
+      await open(ok(NOTHING_READ()), { ...QUERY, share: "FS01|finance", kind: "ntfs_ace" });
+
+      expect(document.body.textContent).not.toMatch(/no collected data for either instant/);
+    });
+
+    it("keeps the wording in a demo", async () => {
+      vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "demo" } } as never);
+
+      await open(ok(NOTHING_READ()), { ...QUERY, server: "FS01" });
+
+      expect(screen.getByRole("heading", { name: "Nothing is different" })).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/no collected data/);
+    });
+  });
+
+  it.each([
+    ["only the earlier instant", { objects_read_from: 5, objects_read_to: 0 }],
+    ["only the later instant", { objects_read_from: 0, objects_read_to: 5 }],
+  ])("objects read at %s are not 'nothing to compare'", async (_which, read) => {
+    await open(ok({ ...NOTHING_READ(), ...read }), QUERY);
+
+    expect(screen.queryByRole("heading", { name: "Nothing to compare" })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/no collected data|read no|nothing to compare/);
+  });
+
+  it("says the same when the mode cannot be read", async () => {
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: false, failure: { kind: "unreachable", status: null, message: "" } } as never);
+
+    await open(ok(NOTHING_READ()), QUERY);
+
+    expect(screen.getByRole("heading", { name: "Nothing to compare" })).toBeInTheDocument();
+  });
+
+  it("in a demo keeps the accepted wording", async () => {
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: { runtime_mode: "demo" } } as never);
+
+    await open(ok(NOTHING_READ()), QUERY);
+
+    expect(screen.getByRole("heading", { name: "Nothing is different" })).toBeInTheDocument();
+  });
+
+  it("keeps it when objects were read and nothing differs", async () => {
+    await open(ok({ ...recovered(), changes: [] }), QUERY);
+
+    expect(screen.getByRole("heading", { name: "Nothing is different" })).toBeInTheDocument();
   });
 });

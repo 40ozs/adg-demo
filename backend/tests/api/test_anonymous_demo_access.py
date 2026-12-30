@@ -188,7 +188,9 @@ class TestActivation:
         assert (await anon.get("/auth/me")).status_code == 401
 
     async def test_production_never_serves_anonymous(self) -> None:
-        settings = build_settings(environment="test", log_format="text", dev_auth_secret=SECRET)
+        settings = build_settings(
+            environment="development", log_format="text", dev_auth_secret=SECRET
+        )
         async with serving(settings, start=False) as client:
             for method, template in sorted(ANONYMOUS_ALLOWLIST):
                 response = await client.request(method, template, params={"limit": "5"})

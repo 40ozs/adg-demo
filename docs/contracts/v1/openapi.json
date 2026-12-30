@@ -4754,17 +4754,6 @@
       },
       "DependencyStatus": {
         "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
           "latency_ms": {
             "title": "Latency Ms",
             "type": "number"
@@ -12628,16 +12617,8 @@
             "default": "alive",
             "title": "Status",
             "type": "string"
-          },
-          "version": {
-            "description": "ADG backend version",
-            "title": "Version",
-            "type": "string"
           }
         },
-        "required": [
-          "version"
-        ],
         "title": "LivenessResponse",
         "type": "object"
       },
@@ -16744,15 +16725,10 @@
             ],
             "title": "Status",
             "type": "string"
-          },
-          "version": {
-            "title": "Version",
-            "type": "string"
           }
         },
         "required": [
           "status",
-          "version",
           "runtime_mode",
           "data_source",
           "dependencies"
@@ -41779,6 +41755,21 @@
               }
             },
             "description": "Validation Error",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EbmError"
+                }
+              }
+            },
+            "description": "Too many sign-ins from this client (public demo only).",
             "headers": {
               "X-Request-ID": {
                 "$ref": "#/components/headers/XRequestId"

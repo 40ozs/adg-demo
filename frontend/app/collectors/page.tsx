@@ -1,14 +1,16 @@
 import type { JSX } from "react";
 
 import { fetchCollectionOperations, fetchRuntime } from "@/lib/api/adg";
+import { ageSentence } from "@/lib/collection-age";
+import { collectionStatusOutsideDemo } from "@/lib/collection-notice";
 import { fetchReportingClock } from "@/lib/reporting-clock";
 import { currentViewer } from "@/lib/auth/current";
-import { StateMessage } from "@/components/Banners";
+import { CoverageCaveat, StateMessage } from "@/components/Banners";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
 import { ErrorGroupsList } from "@/components/lists/ErrorGroupsList";
 import { ScanRunsList } from "@/components/lists/ScanRunsList";
 import { SortableTable, type SortableRow } from "@/components/SortableTable";
-import { classify } from "@/lib/state";
+import { classify, unreadCaveat } from "@/lib/state";
 import type { ReportingClock } from "@/lib/clock";
 import { rankOf } from "@/lib/sort-orders";
 import type { RunOutcome, ScopeOperations } from "@/lib/contracts";
@@ -55,7 +57,7 @@ export default async function CollectorsPage() {
   }
 
   const token = viewer.session.accessToken;
-  const operations = await fetchCollectionOperations(token);
+  const [operations, status] = await Promise.all([fetchCollectionOperations(token), collectionStatusOutsideDemo(token)]);
 
   if (!operations.ok) {
     return (
@@ -73,6 +75,9 @@ export default async function CollectorsPage() {
   // disagree by a minute and read as a bug.
   const clock = await fetchReportingClock(fetchRuntime(), new Date());
   const tally = tallyScopes(report.scopes);
+  // The API calls an old success healthy; the web tier's age (not in a demo) says otherwise, and "current" gives way to it.
+  const age = status?.ok ? status.data.age : undefined;
+  const oldHealthy = age !== undefined && report.health === "healthy";
 
   return (
     <>
@@ -83,19 +88,32 @@ export default async function CollectorsPage() {
         className={
           report.health === "failed"
             ? "banner banner-error"
-            : isAlarming(report)
+            : isAlarming(report) || oldHealthy
               ? "banner banner-warning"
               : "banner banner-info"
         }
-        role={isAlarming(report) ? "alert" : "status"}
+        role={isAlarming(report) || oldHealthy ? "alert" : "status"}
       >
         <h2>
           Collection: <span className="visually-hidden">status </span>
-          {report.health.replace("_", " ")}
+          {oldHealthy ? "old" : report.health.replace("_", " ")}
         </h2>
-        <p>{coverageSentence(tally)}</p>
-        <p className="muted">{report.summary}</p>
+        {oldHealthy ? (
+          <>
+            <p>{ageSentence(age)}</p>
+            {/* "All N are current" is the one coverage sentence that cannot stand beside the age. */}
+            {tally.complete !== tally.total && <p>{coverageSentence(tally)}</p>}
+          </>
+        ) : (
+          <>
+            <p>{coverageSentence(tally)}</p>
+            <p className="muted">{report.summary}</p>
+            {age !== undefined && <p>{ageSentence(age)}</p>}
+          </>
+        )}
       </div>
+
+      <CoverageCaveat caveat={unreadCaveat(status)} />
 
       {report.notes.length > 0 && (
         <div className="card">

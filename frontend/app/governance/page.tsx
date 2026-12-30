@@ -5,6 +5,7 @@ import { fetchReviewerQueue } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import { classify } from "@/lib/state";
 import { StateMessage } from "@/components/Banners";
+import { CollectionNotice } from "@/components/CollectionNotice";
 import { ReviewerQueue } from "@/components/Governance";
 import { CampaignsList } from "@/components/lists/GovernanceLists";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
@@ -42,6 +43,8 @@ export default async function GovernancePage(): Promise<JSX.Element> {
         ADG records the conclusion beside the observation without ever changing the
         observation: a revoke decision produces a proposal, and ADG performs none of them.
       </p>
+
+      {await CollectionNotice({ token })}
 
       <section className="card" aria-labelledby="queue">
         <h2 id="queue">Your queue</h2>

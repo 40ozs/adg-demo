@@ -115,7 +115,7 @@ edge-served. A Mac build, by contrast, differs from a Linux one in most chunk na
 | `ADG_ENVIRONMENT` | `development` (development sign-in is refused in `production`) |
 | `ADG_AUTH_MODE` | `development` |
 | `ADG_DEV_AUTH_SECRET` | secret, ≥ 32 characters; keeps sessions valid across restarts |
-| `ADG_DEV_AUTH_USERS` | `viewer:viewer:Demo Viewer,planner:remediation_planner:Demo Remediation Planner` — **the public account list** (§8) |
+| `ADG_DEV_AUTH_USERS` | `viewer:viewer:Demo Viewer` — **the public account list** (§8). Viewer only since the 2026-12-08 interim mitigation; offering `planner` again needs the owner's authorization, a strict sign-in request check (SL-1) and a limit on the simulation preview |
 | `ADG_LOG_LEVEL` / `ADG_LOG_FORMAT` | `INFO` / `json` |
 
 **Added at B21 (LIVE_READ_ONLY, B12F; not applied to the running service, which is unchanged until
@@ -128,6 +128,7 @@ B21 deploys under the owner's authorization):**
 | `ADG_DEV_AUTH_TOKEN_LIFETIME_MINUTES` | `120` (recommended) |
 | `ADG_CLIENT_IP_TRUST` | `true`: partition sign-out revocations per visitor address ([B12-sessions §2](../ebm/B12-sessions.md)) |
 | `ADG_CLIENT_IP_EDGE_SECRET` | secret, ≥ 32 characters, the same value as the Worker's `ADG_CLIENT_IP_EDGE_SECRET`. Provisioning it is credential work under the B21 authorization. Without it, `ADG_CLIENT_IP_TRUST=true` refuses to start |
+| `ADG_DEV_AUTH_SIGNIN_LIMIT_PER_MINUTE` | optional, default `20` (1 to 6000). Sign-ins per visitor address on `POST /auth/dev/login`, counted as a token bucket: up to 20 at once, then one more every 3 s (the setting divided by 60, each second), so the bucket is full again after a quiet minute. The 21st sign-in in a burst gets 429 with `Retry-After`, and the page shows the "Explore the demo" button with a plain message. It is not a strict cap on every 60 s window: spread over the first minute, up to about 40 can pass (20 at once, then 20 more as the bucket refills). Active only on a demo release. Counts are kept in memory only (no address is stored or logged), a restart resets them, and the limit assumes one Render instance. A request without a proven address (no or wrong edge secret, missing or invalid address) shares one bucket. It does not protect the Worker's 100,000 requests a day |
 
 Next.js receives only `ADG_WEB_URL`, `NEXT_PUBLIC_ADG_API_URL` (= `ADG_WEB_URL`),
 `ADG_INTERNAL_API_URL`, `PATH`, `HOME` and its own port settings (`webEnvironment` in
@@ -344,9 +345,9 @@ does is stored:
 
 | Visitor | Can | Cannot |
 | --- | --- | --- |
-| anonymous | load the page shells, the Demo indicator, `/runtime`, `/version`, `/health/*`, `/auth/config`; **Explore the demo** (one click signs in as `viewer`) | read any ADG data (every `/api/v1` data route → 401), write anything |
-| `viewer` (the default visitor) | read the estate: resources, identities, access explanations, risks, changes, collector status; **Start over** (a fresh visitor session) | write anything |
-| `planner` (`remediation_planner`, optional persona) | everything `viewer` reads, plus governance, simulation and remediation reads; **preview a simulation** (computed, never stored) | store, re-run or delete a simulation; write, edit, simulate, submit, cancel, approve or export a change plan; manage alert watches; run governance campaigns or review decisions; run a synthetic scan; ingest scans; execute remediation (no such route). Each is `403 demo_only`; the UI's only write controls, *Save this proposal* and *Run this proposal again*, are disabled with the reason |
+| anonymous | load the page shells, the Demo indicator, `/runtime`, `/version`, `/health/*`, `/auth/config`; the browser then signs the visitor in as Demo Viewer by itself (one POST, never on a GET, limited per client address), with **Explore the demo** as the fallback button when that fails or after Sign out. The browser gives up on that sign-in after 90 s (the whole response; longer than a Render Free cold start), then shows the button; it never retries by itself. Known limit: the page refresh that follows a successful sign-in has no time limit of its own, so a server that stops answering at that moment leaves "Opening the demo…" until it answers | read any ADG data (every `/api/v1` data route → 401), write anything |
+| `viewer` (the default visitor, signed in automatically as Demo Viewer) | read the estate: resources, identities, access explanations, risks, changes, collector status; **Start over** (a fresh visitor session) | write anything |
+| `planner` (`remediation_planner`; **not offered** on the hosted demo, see `ADG_DEV_AUTH_USERS`) | everything `viewer` reads, plus governance, simulation and remediation reads; **preview a simulation** (computed, never stored) | store, re-run or delete a simulation; write, edit, simulate, submit, cancel, approve or export a change plan; manage alert watches; run governance campaigns or review decisions; run a synthetic scan; ingest scans; execute remediation (no such route). Each is `403 demo_only`; the UI's only write controls, *Save this proposal* and *Run this proposal again*, are disabled with the reason |
 
 `admin`, `auditor`, `reviewer`, `governance` and `approver` are not in the list: signing in as
 any of them is a 404, and the smoke checks assert that on every deploy. Visitors share no mutable

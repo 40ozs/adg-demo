@@ -167,3 +167,48 @@ describe("the shell", () => {
     expect(screen.queryByText("DEMO ENVIRONMENT")).toBeNull();
   });
 });
+
+describe("the operator's environment label", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it("shows in the header and at the top of the Menu panel, signed out, as plain text with accessible words", async () => {
+    vi.stubEnv("ADG_ENVIRONMENT_LABEL", "DEV");
+    await renderShell(production);
+
+    const header = within(screen.getByRole("banner")).getByText("DEV").closest(".env-label") as HTMLElement;
+    expect(header).toHaveTextContent("Environment: DEV");
+    expect(header.closest("details")).toBeNull();
+    const extras = document.querySelector(".nav-extras") as HTMLElement;
+    expect(extras.firstElementChild).toHaveClass("nav-env");
+    expect(extras.firstElementChild).toHaveTextContent("Environment: DEV");
+  });
+
+  it("shows when the viewer is signed in", async () => {
+    vi.stubEnv("ADG_ENVIRONMENT_LABEL", "DEV");
+    vi.mocked(currentViewer).mockResolvedValue({
+      status: "signed-in",
+      session: { accessToken: "t", expiresAt: "2099-01-01T00:00:00Z", mode: "oidc" },
+      principal: { subject: "u1", display_name: "Ada", roles: ["viewer"], capabilities: [], source: "oidc", development: false },
+    } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: oidc });
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: true, data: production });
+    render(await AppShell({ children: <p>page</p> }));
+
+    expect(within(screen.getByRole("banner")).getByText("DEV")).toBeInTheDocument();
+  });
+
+  it("is absent when unset, and never shown in a demo, which keeps only its own indicator", async () => {
+    await renderShell(production);
+    expect(document.querySelector(".env-label")).toBeNull();
+
+    vi.stubEnv("ADG_ENVIRONMENT_LABEL", "DEV");
+    document.body.innerHTML = "";
+    await renderShell(demo);
+    expect(document.querySelector(".env-label")).toBeNull();
+    expect(document.querySelector(".nav-extras")?.textContent).not.toMatch(/Environment: DEV/);
+    expect(screen.getAllByText("DEMO ENVIRONMENT").length).toBeGreaterThan(0);
+  });
+});

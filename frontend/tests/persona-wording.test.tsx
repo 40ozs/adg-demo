@@ -61,15 +61,29 @@ describe("when nobody can sign in (the auth config or the API is down)", () => {
 });
 
 describe("enterprise users", () => {
-  it("sign in through the organization's identity provider, and their roles come from the tenant", () => {
+  it("sign in through the organization's identity provider, and their roles come from it", () => {
     render(
       <SignInModeProvider mode="enterprise">
         <SignedOutNotice viewer={signedOut} />
       </SignInModeProvider>,
     );
     expect(screen.getByText(/Enterprise users sign in only through the organization's identity provider/)).toBeInTheDocument();
-    expect(screen.getByText(/app role or group assignment in the tenant/)).toBeInTheDocument();
+    expect(screen.getByText(/role or group assignment in that provider/)).toBeInTheDocument();
     // An enterprise deployment has no persona list to choose from.
     expect(document.body.textContent).not.toMatch(/Choose a demo persona/);
+  });
+
+  it("are told that signing out of ADG does not sign them out of the provider, and no one else is", () => {
+    const said = /Signing out of ADG does not sign you out of your organization's sign-in provider\. On a shared computer, sign out there too\./;
+    const { unmount } = render(
+      <SignInModeProvider mode="enterprise">
+        <SignedOutNotice viewer={signedOut} />
+      </SignInModeProvider>,
+    );
+    expect(screen.getByText(said)).toBeInTheDocument();
+    unmount();
+
+    render(<SignedOutNotice viewer={signedOut} />);
+    expect(document.body.textContent).not.toMatch(/sign-in provider/);
   });
 });

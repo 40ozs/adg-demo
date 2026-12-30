@@ -3,7 +3,7 @@ import { currentViewer } from "@/lib/auth/current";
 import { CoverageCaveat } from "@/components/Banners";
 import { DirectoriesList } from "@/components/lists/ResourceLists";
 import { SignedOutNotice } from "@/components/SignedOutNotice";
-import { coverageCaveat } from "@/lib/state";
+import { collectionCaveat } from "@/lib/state";
 
 /**
  * Directories (A-4): every current NTFS directory the caller may read, one searchable, sortable list. Global search's
@@ -26,7 +26,7 @@ export default async function DirectoriesPage() {
         about the directory.
       </p>
 
-      <CoverageCaveat caveat={coverageCaveat(coverage.ok ? coverage.data : null)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
       <DirectoriesList />
     </>
   );

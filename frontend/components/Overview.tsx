@@ -12,6 +12,7 @@ import type {
   RiskSummaryResponse,
   RuntimeInfo,
 } from "@/lib/contracts";
+import { ageSentence } from "@/lib/collection-age";
 import { groupChanges, headline, truncationNotice } from "@/lib/changes";
 import { totalsNotice, type Notice, type StateWords } from "@/lib/coverage";
 import { dueWording, queueHeadline } from "@/lib/governance";
@@ -63,7 +64,7 @@ export function evidenceNeedsAttention(
   status: ApiResult<CollectionStatus>,
   risk: ApiResult<RiskSummaryResponse> | null,
 ): boolean {
-  if (!status.ok || status.data.health !== "healthy") {
+  if (!status.ok || status.data.health !== "healthy" || status.data.age !== undefined) {
     return true;
   }
   return risk !== null && risk.ok && riskReading(risk.data).tone !== "ok";
@@ -79,6 +80,9 @@ const COLLECTION_LEAD: Record<CollectionHealth, string> = {
   failed: "Collection failed.",
   no_data: "Nothing has been collected.",
 };
+
+/** A healthy collection whose scopes last ran long ago is not "complete" (`lib/collection-age.ts`). */
+const OLD_LEAD = "Collection is old.";
 
 /**
  * The one coverage warning, between the title and the number tiles (the same place CSW's "Coverage incomplete" sits).
@@ -104,9 +108,9 @@ export function CoverageWarning({
           <strong>{collection.headline}.</strong>{" "}
         </>
       ) : (
-        collection.data.health !== "healthy" && (
+        (collection.data.health !== "healthy" || collection.data.age !== undefined) && (
           <>
-            <strong>{COLLECTION_LEAD[collection.data.health]}</strong>{" "}
+            <strong>{collection.data.health !== "healthy" ? COLLECTION_LEAD[collection.data.health] : OLD_LEAD}</strong>{" "}
           </>
         )
       )}
@@ -376,6 +380,7 @@ const HEALTH_WORDS: Record<CollectionHealth, StateWords> = {
   failed: { word: "Failed", symbol: "✕", tone: "bad" },
   no_data: { word: "Never collected", symbol: "∅", tone: "warn" },
 };
+const OLD_WORDS: StateWords = { word: "Old", symbol: "◐", tone: "warn" };
 
 /** How many concerns the section names before pointing at the collector page. */
 const CONCERN_LIMIT = 3;
@@ -427,7 +432,10 @@ function HealthFacts({
       <dl className="facts">
         <dt>Collection</dt>
         <dd>
-          <StateBadge words={HEALTH_WORDS[status.health]} /> {status.summary}
+          <StateBadge words={status.health === "healthy" && status.age !== undefined ? OLD_WORDS : HEALTH_WORDS[status.health]} />{" "}
+          {/* An old collection is never also called current: the API's summary says "current", so it gives way. */}
+          {status.health === "healthy" && status.age !== undefined ? ageSentence(status.age) : status.summary}
+          {status.health !== "healthy" && status.age !== undefined && <> {ageSentence(status.age)}</>}
         </dd>
         {scopes > 0 && (
           <>

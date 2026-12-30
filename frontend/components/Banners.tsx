@@ -118,6 +118,19 @@ export function DemoEnvironmentWording({ runtime }: { runtime: RuntimeInfo }): J
 }
 
 /**
+ * The operator's environment label (ADG_ENVIRONMENT_LABEL), as plain text in the demo indicator's outlined style: in the
+ * header, and with `.nav-env` in the Menu panel. Never rendered in a demo, which has its own indicator.
+ */
+export function EnvironmentLabel({ label, className }: { label: string; className: string }): JSX.Element {
+  return (
+    <span className={className}>
+      <span className="visually-hidden">Environment: </span>
+      <strong>{label}</strong>
+    </span>
+  );
+}
+
+/**
  * A demo's default window ends at its dataset's declared clock, not today (EBM PR-02). Said
  * wherever such a window is counted, so "the last 7 days" is never read as this week.
  */

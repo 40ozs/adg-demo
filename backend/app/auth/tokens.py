@@ -126,11 +126,19 @@ class OidcTokenVerifier:
         try:
             signing_key = self._jwks.get_signing_key_from_jwt(token)
         except jwt.PyJWKClientError as exc:
-            # A key ADG cannot fetch is an availability problem, not a bad token, and the
-            # distinction matters when every request starts failing at once.
+            # The text of a failed fetch names the address and the network error, so it goes to
+            # the log (message too: the text format prints only the message), not to a caller.
+            # The library also puts the caller's own `kid` in it: cut to a fixed length, and
+            # %r so a newline or escape in a kid cannot start a line of its own.
+            detail = str(exc)[:500]
+            logger.warning(
+                "auth.jwks.key_not_retrieved error=%r",
+                detail,
+                extra={"error": detail},
+            )
             raise TokenError(
                 "The signing key for this token could not be retrieved from the identity "
-                f"provider's JWKS endpoint: {exc}"
+                "provider; the API's log has the detail."
             ) from exc
         except jwt.exceptions.InvalidTokenError as exc:
             raise TokenError(f"This is not a well-formed JWT: {exc}") from exc

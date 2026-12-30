@@ -205,3 +205,30 @@ describe("coverageCaveat", () => {
     expect(coverageCaveat(coverage("no_data"))?.severity).toBe("info");
   });
 });
+
+describe("a healthy collection that is old", () => {
+  const OLD: CollectionStatus = {
+    ...coverage("healthy"),
+    age: { old: 2, scopes: 5, maxDays: 7, oldest: { collector: "ntfs", target: "FS01", at: "2026-03-04T02:00:00Z" } },
+  };
+  const SENTENCE = "2 of 5 collection scopes were last run more than 7 days ago. The oldest is ntfs on FS01, from 2026-03-04.";
+
+  it("is a warning above data, with the age sentence", () => {
+    expect(coverageCaveat(OLD)).toEqual({ severity: "warning", headline: "Collection is old", explanation: SENTENCE });
+  });
+
+  it("never calls an empty list current or an answer", () => {
+    const state = classify(EMPTY, { isEmpty, subject: "shares", coverage: OLD });
+
+    expect(state.kind === "empty" && state.reason).toBe("collection-incomplete");
+    expect(JSON.stringify(state)).not.toMatch(/Collection is current|is an answer/);
+    expect(state.kind === "empty" && state.explanation).toContain(SENTENCE);
+  });
+
+  it("is added to the failed and incomplete cautions", () => {
+    expect(coverageCaveat({ ...OLD, health: "failed", summary: "FS02 failed." })?.explanation).toBe(
+      `FS02 failed. What is shown may be only part of the picture. ${SENTENCE}`,
+    );
+    expect(coverageCaveat({ ...OLD, health: "incomplete", summary: "Partly done." })?.explanation).toBe(`Partly done. ${SENTENCE}`);
+  });
+});

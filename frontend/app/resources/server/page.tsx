@@ -6,7 +6,7 @@ import { fetchCollectionStatus, fetchServer } from "@/lib/api/adg";
 import { currentViewer } from "@/lib/auth/current";
 import { recentOwner } from "@/lib/recent-owner";
 import type { CollectionStatus, ServerDetail } from "@/lib/contracts";
-import { classify, coverageCaveat } from "@/lib/state";
+import { classify, collectionCaveat } from "@/lib/state";
 import { CoverageCaveat, StateMessage } from "@/components/Banners";
 import { FactList, Maybe, NotReported, Provenance, TriState } from "@/components/Facts";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -95,7 +95,7 @@ export default async function ServerPage({
         {server.name} <span className="title-kind">server</span>
       </h1>
 
-      <CoverageCaveat caveat={coverageCaveat(coverageData)} />
+      <CoverageCaveat caveat={collectionCaveat(coverage)} />
 
       <Identity server={server} coverage={coverageData} />
 

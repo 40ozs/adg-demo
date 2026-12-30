@@ -15,7 +15,7 @@ import { REQUEST_ID_HEADER, requestIdFor } from "@/lib/api/relay";
 import { developmentLogout } from "@/lib/api/adg";
 import { currentSession } from "@/lib/auth/current";
 import { crossSiteRefusal, isSameOrigin } from "@/lib/auth/origin";
-import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from "@/lib/auth/session";
+import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS, SIGNED_OUT_COOKIE } from "@/lib/auth/session";
 import { secureCookiesEnabled } from "@/lib/config";
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -36,5 +36,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     secure: secureCookiesEnabled(),
     maxAge: 0,
   });
+  // A public demo signs a visitor in by itself; this marker (a session cookie) says this one chose to leave.
+  response.cookies.set({ name: SIGNED_OUT_COOKIE, value: "1", ...SESSION_COOKIE_OPTIONS, secure: secureCookiesEnabled() });
   return response;
 }

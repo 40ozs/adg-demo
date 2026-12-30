@@ -308,7 +308,10 @@ class TestRefusals:
     ) -> None:
         """Simulate a production database: filled by the production ingestion path, unmarked."""
         production = build_settings(
-            environment="test", log_format="text", log_level="WARNING", database_url=demo_database
+            environment="development",
+            log_format="text",
+            log_level="WARNING",
+            database_url=demo_database,
         )
         database = Database(production)
         try:

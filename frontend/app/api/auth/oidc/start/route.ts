@@ -19,7 +19,7 @@ import {
   OIDC_VERIFIER_COOKIE,
   buildAuthorizationRequest,
 } from "@/lib/auth/oidc";
-import { resolveRedirectUri, secureCookiesEnabled } from "@/lib/config";
+import { resolveRedirectUri, resolveRequestScopes, secureCookiesEnabled } from "@/lib/config";
 
 /** Five minutes is longer than any honest sign-in and shorter than any useful replay. */
 const HANDSHAKE_SECONDS = 300;
@@ -65,6 +65,7 @@ export async function GET(incoming: Request): Promise<NextResponse> {
     redirectUri: resolveRedirectUri(),
     scopes: config.data.scopes,
     audience: config.data.issuer ? clientId : null,
+    requestScopes: resolveRequestScopes(),
   });
 
   const response = NextResponse.redirect(request.url);

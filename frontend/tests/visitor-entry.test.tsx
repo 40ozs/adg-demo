@@ -26,8 +26,12 @@ import { RERUN_ROUTE, STORE_ROUTE, demoRefusal } from "@/lib/simulation";
 import { simReport } from "./simulation-factories";
 
 const push = vi.fn();
+const replace = vi.fn();
 const refresh = vi.fn();
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push, refresh }), usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push, replace, refresh }),
+  usePathname: () => window.location.pathname,
+}));
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
 }));
@@ -43,6 +47,7 @@ const fetchSpy = vi.fn(() => Promise.resolve(Response.json({ principal: {} })));
 beforeEach(() => {
   sessionStorage.clear();
   push.mockClear();
+  replace.mockClear();
   refresh.mockClear();
   fetchSpy.mockClear();
   vi.stubGlobal("fetch", fetchSpy);
@@ -55,7 +60,7 @@ afterEach(() => {
 const development = (over: Partial<AuthConfig> = {}): AuthConfig => ({
   mode: "development",
   development: true,
-  environment: "test",
+  environment: "development",
   issuer: null,
   client_id: null,
   authorization_endpoint: null,
@@ -68,7 +73,7 @@ const development = (over: Partial<AuthConfig> = {}): AuthConfig => ({
 
 describe("the header on a public demo release", () => {
   async function shellOnRelease(over: Partial<AuthConfig>): Promise<void> {
-    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session" } as never);
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session", markedSignedOut: true } as never);
     vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: development(over) });
     vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: false, failure: { kind: "unavailable" } } as never);
     render(await AppShell({ children: <p>page</p> }));
@@ -83,8 +88,11 @@ describe("the header on a public demo release", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: "viewer" }),
+      signal: expect.any(AbortSignal),
     });
-    expect(push).toHaveBeenCalledWith("/");
+    // Already on the page asked for: refreshed in place, never navigated.
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalled();
   });
 
@@ -95,6 +103,19 @@ describe("the header on a public demo release", () => {
     expect(options).toContain("Development Remediation Planner (Remediation planner)");
     expect(options.join("|")).not.toContain("Development Viewer");
     expect(document.body.textContent).not.toMatch(/ADG_ENVIRONMENT|ADG_DEV_AUTH_USERS/);
+  });
+
+  it("is closed, with no persona list and the closed wording, when the environment is not development", async () => {
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session", markedSignedOut: true } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: development({ environment: "production" }) });
+    vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: false, failure: { kind: "unavailable" } } as never);
+    render(await AppShell({ children: <SignedOutNoticeView facts={{ kind: "signed-out", expired: false, detail: null }} /> }));
+
+    expect(screen.queryByLabelText("Demo persona")).toBeNull();
+    expect(screen.getByText("Not signed in")).toBeInTheDocument();
+    expect(screen.getAllByRole("alert").map((a) => a.textContent).join(" ")).toContain("Development authentication.");
+    expect(screen.getByText(/Sign-in is not offered here/)).toBeInTheDocument();
+    expect(screen.queryByText(/Choose a demo persona in the header/)).toBeNull();
   });
 
   it("LT-1: on a viewer-only release the header has no persona list at all", async () => {
@@ -250,6 +271,19 @@ describe("the landing page of a public demo", () => {
     expect(document.body.textContent).not.toMatch(/presentation|ADG_|persona/i);
   });
 
+  it("offers no landing action when development sign-in is reported but the environment is not development", async () => {
+    const { default: Overview } = await import("@/app/page");
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "none", detail: null } as never);
+    vi.mocked(adg.fetchAuthConfig).mockResolvedValue({
+      ok: true,
+      data: development({ visitor_account: "viewer", environment: "production" }),
+    });
+    render(await Overview({ searchParams: Promise.resolve({}) }));
+
+    expect(screen.queryByRole("button", { name: "Explore the demo" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sign in to view the overview" })).toBeInTheDocument();
+  });
+
   it("is the plain sign-in notice when there is no visitor account", async () => {
     const { default: Overview } = await import("@/app/page");
     vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "none", detail: null } as never);
@@ -266,7 +300,7 @@ describe("signed out on a deep link of a public demo", () => {
 
   async function deepLink(path: string, config: AuthConfig): Promise<void> {
     window.history.pushState({}, "", path);
-    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session" } as never);
+    vi.mocked(currentViewer).mockResolvedValue({ status: "signed-out", reason: "no-session", markedSignedOut: true } as never);
     vi.mocked(adg.fetchAuthConfig).mockResolvedValue({ ok: true, data: config });
     vi.mocked(adg.fetchRuntime).mockResolvedValue({ ok: false, failure: { kind: "unavailable" } } as never);
     render(await AppShell({ children: <SignedOutNoticeView facts={notice} noun="this page" /> }));
@@ -295,7 +329,10 @@ describe("signed out on a deep link of a public demo", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledWith("/api/auth/dev-login", expect.objectContaining({ body: JSON.stringify({ username: "viewer" }) }));
-    expect(push).toHaveBeenCalledWith("/risks?severity=critical&sort=-severity#row-3");
+    // The address already says where to be, filters included: no navigation that could double or drop the fragment.
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe("/risks?severity=critical&sort=-severity#row-3");
     expect(refresh).toHaveBeenCalled();
   });
 
@@ -305,7 +342,8 @@ describe("signed out on a deep link of a public demo", () => {
       window.history.pushState({}, "", path);
       render(<VisitorEntry account="viewer" />);
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Explore the demo" })));
-      expect(push).toHaveBeenCalledWith("/");
+      expect(replace).toHaveBeenCalledWith("/");
+      expect(push).not.toHaveBeenCalled();
     },
   );
 
@@ -314,7 +352,8 @@ describe("signed out on a deep link of a public demo", () => {
     await deepLink("/risks", viewerOnly());
     const card = document.querySelector(".card.signed-out") as HTMLElement;
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Explore the demo" })));
-    expect(within(card).getByRole("alert")).toHaveTextContent("Sign-in refused.");
+    expect(within(card).getByRole("alert")).toHaveTextContent("The demo could not open. Choose Explore the demo to try again.");
+    expect(within(card).getByText("Sign-in refused.")).toHaveClass("muted");
     expect(push).not.toHaveBeenCalled();
   });
 
@@ -323,6 +362,14 @@ describe("signed out on a deep link of a public demo", () => {
     expect(screen.getByText("Choose a demo persona in the header to sign in.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Explore the demo" })).toBeNull();
     expect(document.body.textContent).not.toContain("read-only demo of synthetic data");
+  });
+
+  it("a deployment that reports development but is not named development offers no demo entry, in the header or the notice", async () => {
+    await deepLink("/risks", development({ environment: "production", visitor_account: "viewer", development_accounts: ["viewer"] }));
+
+    expect(screen.getByText(/Sign-in is not offered here/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Explore the demo" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Explore the demo|read-only demo of synthetic data|Demo Viewer/);
   });
 
   it("enterprise mode never shows the demo button or demo text, even if a visitor account were named", async () => {

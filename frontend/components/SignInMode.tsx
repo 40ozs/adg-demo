@@ -10,8 +10,8 @@ import { createContext, useContext } from "react";
  */
 const Context = createContext<SignInModeName>("development");
 
-/** "unavailable": the sign-in options could not be read, so nobody can sign in (the header says so). */
-type SignInModeName = "development" | "enterprise" | "unavailable";
+/** "unavailable": the sign-in options could not be read, so nobody can sign in (the header says so). "closed": development sign-in is reported but refused (the deployment does not name itself development). */
+type SignInModeName = "development" | "enterprise" | "unavailable" | "closed";
 
 /** The public demo's visitor account ("Explore the demo"), or null: always null outside development mode. */
 const VisitorContext = createContext<string | null>(null);
